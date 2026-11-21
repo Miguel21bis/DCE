@@ -2,7 +2,7 @@
 --Initiated by DEBRIEF_Master.lua
 -------------------------------------------------------------------------------------------------------
 if not versionDCE then versionDCE = {} end
-versionDCE["DEBRIEF_StatsEvaluation.lua"] = "2.9.72"
+versionDCE["DEBRIEF_StatsEvaluation.lua"] = "2.9.78"
 ------------------------------------------------------------------------------------------------------- 
 
 if Debug.debug then
@@ -367,6 +367,37 @@ local function addPackstats(unitname, event, eventTable)
 		end
 	end
 end
+
+--registre des destructions du sol (cle = nom de l'objet) : un meme objet n'est credite qu'une fois, quel que soit le chemin
+--(evenement "dead" ici, ou proximite d'un impact plus bas). Relu par DEBRIEF_ExportMap.lua.
+KillLedger = {}
+
+--l'evenement dead/unit lost de cet objet a ete vu (credite ou non : une destruction en chaine n'est creditee a personne)
+local function ledgerSeen(name, t)
+	if name and not KillLedger[name] then
+		KillLedger[name] = { path = "A", t = t, credited = false }
+	end
+end
+
+--sacs de sable et filets de camouflage : detruits (dead / dead_last) mais jamais comptes comme kill
+--"bag" doit etre un mot entier (Sandbag_02, bag-1, FARP_bag... mais pas Bagram) ; la casse est ignoree
+function isDecorStatic(obj)																	--GLOBAL : DEBRIEF_ExportMap.lua utilise la meme fonction
+	if type(obj) ~= "table" then return false end
+	local txt = string.lower(tostring(obj.type or "") .. " " .. tostring(obj.name or ""))
+	return (txt:find("camouflage", 1, true) or txt:find("sandbag", 1, true) or txt:find("%f[%w]bag%f[%W]")) and true or false
+end
+local isNoKill = isDecorStatic
+
+--l'objet a ete credite a un tireur
+local function ledgerCredit(name, hitter, squad)
+	local k = KillLedger[name]
+	if k then
+		k.killer = hitter
+		k.squad = squad and squad.name
+		k.credited = true
+	end
+end
+
 
 local c_b = os.clock()
 
@@ -919,6 +950,7 @@ for e = 1, #events do
 			if unit.class == "vehicle" then
 				unit.dead = true														--mark unit as dead in oob_ground
 				unit.dead_last = true													--mark unit as died in last mission
+				ledgerSeen(initiator, events[e].t)
 				unit.CheckDay = camp.date.CampTotalTimeS                            -- ajoute la date de destruction		 Miguel21 modification M19 : Repair SAM	
 
 				--award ground kill to air unit
@@ -930,6 +962,7 @@ for e = 1, #events do
 							killer_unit.score.kills_ground = killer_unit.score.kills_ground + 1				--award ground kill to air unit
 							killer_unit.score_last.kills_ground = killer_unit.score_last.kills_ground + 1
 							addPackstats(hitTbl_KillerByTarget[initiator], "kill_ground", events[e])						--check if kill was in player package
+							ledgerCredit(initiator, hitTbl_KillerByTarget[initiator], killer_unit)
 
 							--award ground kill to client
 							if client_hit_table[initiator] then									--if dead vehicle was hit by a client
@@ -958,6 +991,7 @@ for e = 1, #events do
 
 				unit.dead = true														--mark unit as dead in oob_ground
 				unit.dead_last = true													--mark unit as died in last mission
+				ledgerSeen(initiator, events[e].t)
 				unit.CheckDay = camp.date.CampTotalTimeS  
 
 				--award ship kill to air unit
@@ -973,6 +1007,7 @@ for e = 1, #events do
 							killer_unit.score.kills_ship = killer_unit.score.kills_ship + 1					--award ship kill to air unit
 							killer_unit.score_last.kills_ship = killer_unit.score_last.kills_ship + 1
 							addPackstats(hitTbl_KillerByTarget[initiator], "kill_ship", events[e])						--check if kill was in player package
+							ledgerCredit(initiator, hitTbl_KillerByTarget[initiator], killer_unit)
 
 							--award ship kill to client
 							if client_hit_table[initiator] then									--if dead ship was hit by a client
@@ -1004,6 +1039,7 @@ for e = 1, #events do
 					-- group.hidden = true	--TODO si le vehicle revit, il faudrait lui coller le hidden d'origine											--hide dead static object
 					unit.dead = true												--mark unit as dead in oob_ground (this is for the targetlist)
 					unit.dead_last = true											--mark unit as died in last mission
+					ledgerSeen(initiator, events[e].t)
 					unit.CheckDay = camp.date.CampTotalTimeS                            -- ajoute la date de destruction		 Miguel21 modification M19 : Repair SAM	
 
 					--award ground kill to air unit
@@ -1014,12 +1050,13 @@ for e = 1, #events do
 						-- 			if side_name ~= killer_side_name then												--make sure that hitting unit is not on same side as dead unit (friendly fire gives no kills)
 										
 						local killer_unit = resolveAirSquad(hitTbl_KillerByTarget[initiator])
-						if killer_unit then
+						if killer_unit and not isNoKill(unit) then									--sacs de sable / camouflages : detruits mais pas comptes
 							if unit.side ~= killer_unit.side then
 						
 								killer_unit.score.kills_ground = killer_unit.score.kills_ground + 1				--award ground kill to air unit
 								killer_unit.score_last.kills_ground = killer_unit.score_last.kills_ground + 1
 								addPackstats(hitTbl_KillerByTarget[initiator], "kill_ground", events[e])						--check if kill was in player package
+								ledgerCredit(initiator, hitTbl_KillerByTarget[initiator], killer_unit)
 
 								--award ground kill to client
 								if client_hit_table[initiator] then									--if dead static was hit by a client
@@ -1219,21 +1256,84 @@ for _, sides in pairs(targetlist) do
 	end
 end
 
+--============================================================================================
+-- v2.9.79 : Kills_Audit.txt : section scoreboard par pilote (cumul campagne = avant + mission), aucun changement de comptage.
+-- v2.9.78 : recopie des kills confirmes par DCS (evenement dead / unit lost) vers les elements de la target list.
+-- Ces evenements marquent l'unite de oob_ground (unit.dead), jamais l'element de la target list qui porte le meme nom :
+-- DC_UpdateTargetlist (updateAlive) ne voyait donc pas ces morts et la cible restait a 100 % (ex. VC_Ho_Chi_Minh_Convoy-1).
+-- Seuls les kills de CETTE mission sont recopies (registre KillLedger, chemin "A") ; rien n'est retire, rien n'est credite ici.
+--============================================================================================
+do
+	local elementsByName = {}
+	for _, targets in pairs(targetlist) do
+		for _, target in pairs(targets) do
+			if type(target) == "table" and target.elements then
+				for _, element in pairs(target.elements) do
+					if type(element) == "table" and element.name then
+						elementsByName[element.name] = elementsByName[element.name] or {}
+						table.insert(elementsByName[element.name], element)
+					end
+				end
+			end
+		end
+	end
+
+	for name, k in pairs(KillLedger) do
+		if k.path == "A" and elementsByName[name] then
+			for _, element in ipairs(elementsByName[name]) do
+				if not element.dead then
+					element.dead = true
+					element.dead_last = true
+					element.CheckDay = camp.date.CampTotalTimeS
+				end
+			end
+		end
+	end
+end
+
 -- construction de la grille spatiale
 local spatialGrid = buildSpatialGrid(targetlist)
 
 -- local c_bomb = os.clock()
 
+--============================================================================================
+-- DESTRUCTIONS PAR PROXIMITE : decors de la carte et elements "virtuels" des cibles (groupes caches)
+-- DCS ne dit pas qui detruit un batiment de la carte : le tireur est deduit des impacts (rayon BlastRadiusMin ou masse d explosif).
+--
+-- v2.9.78 : recopie des kills 'dead / unit lost' vers les elements de la target list (pourcentage des cibles).
+-- v2.9.77 : helper unique isDecorStatic (global), reutilise par DEBRIEF_ExportMap.lua ; isNoKill en est l'alias local.
+-- v2.9.76 : rayon d'un impact = max(25 m, 4 * m^(1/3)) pour tous les evenements, bombes comprises (avant : 50 m fixe pour BOMB_IMPACT).
+-- v2.9.75 : le registre garde, pour les destructions par proximite, l'heure, la distance et le rayon de l'impact le plus proche (export carte).
+-- v2.9.74 : sacs de sable et camouflages (isNoKill) ne sont plus comptes comme kills.
+-- v2.9.73 : avant, chaque impact declarait morts ET creditait tous les elements a moins de RayonDamaged,
+-- meme ceux deja detruits (mission precedente, ou evenement "dead" deja credite plus haut) : kills comptes
+-- deux fois. Regles maintenant :
+--   1) un element deja mort au chargement n'est jamais recredite
+--   2) un objet deja traite par l'evenement "dead" (KillLedger, voir plus haut) n'est pas recredite
+--   3) pour chaque element, l'impact LE PLUS PROCHE compte (avant : le premier rencontre par pairs(), au hasard)
+-- Le registre KillLedger est relu par DEBRIEF_ExportMap.lua ; Debug/Kills_Audit.txt compare ancienne et nouvelle regle.
+--============================================================================================
+--rayon minimum (m) d'un impact : 25 m (avant v2.9.76 : RayonDamaged = 50 m pour toutes les bombes, sans tenir compte de la masse)
+--si le rayon de la masse d'explosif (4 * m^(1/3) : 17,7 m pour 87 kg, 29,5 m pour 400 kg) depasse ce minimum, c'est lui qui est utilise
+--global : relu par DEBRIEF_ExportMap.lua
+BlastRadiusMin = 25
+
+local nearestNew = {}					--[element] = { scen, scenName, d2, target } : impact le plus proche
+local nearestHit = {}					--[element] = idem, mais seulement les impacts qui ont un tireur
+local legacyHit = {}					--[element] = idem, SANS aucun filtre (ancienne regle, pour l'audit)
+local skipReason = {}					--[element] = raison pour laquelle la nouvelle regle ne le recredite pas
+
+--passe 1 : pour chaque element, retrouve l'impact le plus proche (sans rien modifier)
 for scenName, scen in pairs(scen_log) do
 
 	if not (scen.sceneryTypeName and scen.sceneryTypeName:find("FOREST", 1, true)) then
 		if scen.x and scen.y then
 
-			-- radius calculé une fois
-			if scen.explosiveMass and scen.event ~= "BOMB_IMPACT" then
-				scen.correctedRadius = 4.0 * (scen.explosiveMass)^(1/3)
-			else
-				scen.correctedRadius = RayonDamaged
+			-- radius calculé une fois : le plus grand entre le rayon minimum (BlastRadiusMin) et celui de la masse d'explosif (4 * m^(1/3))
+			scen.correctedRadius = BlastRadiusMin
+			if scen.explosiveMass and scen.explosiveMass > 0 then
+				local massRadius = 4.0 * (scen.explosiveMass)^(1/3)
+				if massRadius > scen.correctedRadius then scen.correctedRadius = massRadius end
 			end
 			local radius2 = scen.correctedRadius * scen.correctedRadius
 
@@ -1245,91 +1345,45 @@ for scenName, scen in pairs(scen_log) do
 			local cx = getCellIndex(scen.x)
 			local cy = getCellIndex(scen.y)
 
-
-			-- if scen.initiator then print("A scen "..tostring(scenName).." at ("..tostring(scen.x)..","..tostring(scen.y)..") initiated by "..tostring(scen.initiator).." with radius "..tostring(scen.correctedRadius)) end
-
 			-- récupération de la cellule du scen et de ses voisines
 			-- utile car une explosion ne peut affecter que les zones proches
 			-- seules 9 cellules maximum sont analysées
-			-- réduit drastiquement le nombre de calculs de distance
 			for dx = -1, 1 do
 				for dy = -1, 1 do
 					local col = spatialGrid[cx + dx]
-					if col then
-						local cell = col[cy + dy]
-						if cell then
-							for _, entry in pairs(cell) do
-								
-								local element = entry.element
-								local target = entry.target
-								-- local sideName = entry.sideName
+					local cell = col and col[cy + dy]
+					if cell then
+						for _, entry in pairs(cell) do
 
-								if element.x and not element.lasthit then --and not element.dead 
-									local dx2 = scen.x - element.x
-									local dy2 = scen.y - element.y
-									local dist2 = dx2*dx2 + dy2*dy2
-									-- if scen.initiator then print("G element "..tostring(element.name).." scen.name: "..tostring(scen.name).." distance2 "..tostring(dist2).." radius2 "..tostring(radius2)) end
-									
-									if dist2 <= radius2 then
-										
-										-- if scen.initiator then print("H element "..tostring(element.name).." is within radius at distance "..tostring(math.sqrt(dist2))) end
-										-- print("H element.dead = true "..tostring(element.name)..", destroying it: scenName: "..scenName.." is within radius at distance "..tostring(math.sqrt(dist2)))
+							local element = entry.element
 
-										element.dead = true
-										element.dead_last = true
-										element.CheckDay = camp.date.CampTotalTimeS
-										scen.lifePourcent = 0
+							if element.x and not element.lasthit then
+								local dx2 = scen.x - element.x
+								local dy2 = scen.y - element.y
+								local dist2 = dx2*dx2 + dy2*dy2
 
-										-- destruction du static associé
-										if target.isStructure then
-											-- if scen.initiator then print("I target "..tostring(target.titleName).." is a structure, destroying static "..tostring(element.name)) end
-											
-											local foundElement = oobStaticByName[element.name]
-											if foundElement then
+								if dist2 <= radius2 then
+									local cand = { scen = scen, scenName = scenName, d2 = dist2, target = entry.target }
 
-												-- if scen.initiator then print("J found oob static "..tostring(foundElement.name)..", destroying it") end
-												
-												foundElement.dead = true
-												foundElement.dead_last = true
-												foundElement.CheckDay = camp.date.CampTotalTimeS
-											end
-										end
+									--ancienne regle (audit seulement) : l'impact le plus proche qui a un tireur
+									if scen.lasthit then
+										local l = legacyHit[element]
+										if not l or dist2 < l.d2 then legacyHit[element] = cand end
+									end
 
-										-- print("H0 element.name "..tostring(element.name).." destroyed by scen "..tostring(scenName).." at ("..tostring(scen.x)..","..tostring(scen.y)..")")
-										-- print("H1 element.lasthit "..tostring(element.lasthit).." scen.lasthit "..tostring(scen.lasthit))
-										
-										
-										-- attribution kill------------------------
-										-- attribution kill-------------------------
-										-- attribution kill-------------------------
-										if not element.lasthit and scen.lasthit then
-											element.lasthit = scen.lasthit
+									--nouvelle regle
+									if KillLedger[element.name] then
+										skipReason[element] = "deja traite par l'evenement dead"
+									elseif element.dead then
+										skipReason[element] = "mort avant la mission"
+									else
+										if isNoKill(element) then skipReason[element] = "decor sans kill (sac / camouflage)" end
+										local n = nearestNew[element]
+										if not n or dist2 < n.d2 then nearestNew[element] = cand end
 
-											-- print("I element.lasthit set to scen.lasthit "..tostring(scen.lasthit))
-
-											local killerSquad = resolveAirSquad(scen.lasthit)
-											-- print("perte structure scen.lasthit "..tostring(scen.lasthit).." killerSquad "..tostring(killerSquad and killerSquad.name))
-											if killerSquad then
-												
-												-- print("K killerSquad "..tostring(killerSquad.name).." destroyed element "..tostring(element.name).." of target "..tostring(target.titleName))
-												
-												killerSquad.score.kills_ground = killerSquad.score.kills_ground + 1
-												killerSquad.score_last.kills_ground = killerSquad.score_last.kills_ground + 1
-												addPackstats(scen.lasthit, "kill_ground", nil)
-
-												if clientControl[scen.lasthit] then
-													local cid = clientControl[scen.lasthit]
-													clientstats[cid].kills_ground = clientstats[cid].kills_ground + 1
-													clientstats[cid].score_last.kills_ground = clientstats[cid].score_last.kills_ground + 1
-
-													clientstatsDetail[cid] = clientstatsDetail[cid] or {}
-													table.insert(clientstatsDetail[cid], {
-														event = scenName,
-														target_name = target.titleName,
-														element = element,
-													})
-												end
-											end
+										if scen.lasthit then
+											local h = nearestHit[element]
+											if not h or dist2 < h.d2 then nearestHit[element] = cand end
 										end
 									end
 								end
@@ -1339,6 +1393,177 @@ for scenName, scen in pairs(scen_log) do
 				end
 			end
 		end
+	end
+end
+
+--passe 2 : applique, une seule fois par element
+local bCredits = {}						--pour l'audit
+for element, c in pairs(nearestNew) do
+
+	local scen = c.scen
+	local target = c.target
+
+	element.dead = true
+	element.dead_last = true
+	element.CheckDay = camp.date.CampTotalTimeS
+	scen.lifePourcent = 0
+
+	-- destruction du static associé
+	if target.isStructure then
+		local foundElement = oobStaticByName[element.name]
+		if foundElement then
+			foundElement.dead = true
+			foundElement.dead_last = true
+			foundElement.CheckDay = camp.date.CampTotalTimeS
+		end
+	end
+
+	-- attribution kill (impact le plus proche qui a un tireur)
+	local h = nearestHit[element]
+	if isNoKill(element) then h = nil end						--sacs de sable / camouflages : detruits mais pas comptes
+	--t / dist / radius : heure, distance et rayon de l'impact le plus proche (relus par DEBRIEF_ExportMap.lua pour la carte)
+	local entryLedger = { path = "B", credited = false, t = scen.time, dist = math.floor(math.sqrt(c.d2) + 0.5), radius = scen.correctedRadius }
+	if h and h.scen.lasthit then
+		local hitter = h.scen.lasthit
+		element.lasthit = hitter
+		entryLedger.killer = hitter
+
+		local killerSquad = resolveAirSquad(hitter)
+		if killerSquad then
+			entryLedger.squad = killerSquad.name
+			entryLedger.credited = true
+
+			killerSquad.score.kills_ground = killerSquad.score.kills_ground + 1
+			killerSquad.score_last.kills_ground = killerSquad.score_last.kills_ground + 1
+			addPackstats(hitter, "kill_ground", nil)
+
+			if clientControl[hitter] then
+				local cid = clientControl[hitter]
+				clientstats[cid].kills_ground = clientstats[cid].kills_ground + 1
+				clientstats[cid].score_last.kills_ground = clientstats[cid].score_last.kills_ground + 1
+
+				clientstatsDetail[cid] = clientstatsDetail[cid] or {}
+				table.insert(clientstatsDetail[cid], {
+					event = h.scenName,
+					target_name = target.titleName,
+					element = element,
+				})
+			end
+		end
+		table.insert(bCredits, { element = element, killer = hitter, dist = math.sqrt(h.d2), event = h.scenName, credited = entryLedger.credited })
+	end
+	KillLedger[element.name] = entryLedger
+end
+
+--============================================================================================
+-- AUDIT : Debug/Kills_Audit.txt = comparaison ancienne regle / nouvelle regle (kills au sol)
+-- "ancienne" = chemin A (evenement dead) + toutes les proximites sans filtre
+-- "nouvelle" = chemin A + proximites filtrees par les 3 regles ci-dessus
+-- Hors avions touches au sol et "Manhunt". Le tireur de l'ancienne regle est indicatif (l'ancien ordre etait aleatoire).
+--============================================================================================
+do
+	local function norm(n) return (tostring(n):gsub("Recovery ", "")) end
+
+	local aBy, bBy, oldBBy = {}, {}, {}				--par nom d'unite tireuse
+	local aSq, bSq, oldBSq = {}, {}, {}				--par escadron
+	local nA, nB, nOldB = 0, 0, 0
+
+	for name, k in pairs(KillLedger) do
+		if k.path == "A" and k.credited and k.killer then
+			local u = norm(k.killer)
+			aBy[u] = (aBy[u] or 0) + 1
+			nA = nA + 1
+			if k.squad then aSq[k.squad] = (aSq[k.squad] or 0) + 1 end
+		elseif k.path == "B" and k.credited and k.killer then
+			local u = norm(k.killer)
+			bBy[u] = (bBy[u] or 0) + 1
+			nB = nB + 1
+			if k.squad then bSq[k.squad] = (bSq[k.squad] or 0) + 1 end
+		end
+	end
+
+	local refused = {}
+	for element, l in pairs(legacyHit) do
+		local hitter = l.scen.lasthit
+		local u = norm(hitter)
+		oldBBy[u] = (oldBBy[u] or 0) + 1
+		nOldB = nOldB + 1
+		local sq = resolveAirSquad(hitter)
+		if sq then oldBSq[sq.name] = (oldBSq[sq.name] or 0) + 1 end
+
+		if skipReason[element] then
+			table.insert(refused, { element = element, reason = skipReason[element], killer = hitter, dist = math.sqrt(l.d2) })
+		end
+	end
+
+	local out = {}
+	local function line(s) out[#out + 1] = s end
+
+	line("Audit des kills sol - mission " .. tostring(camp.mission) .. " (DEBRIEF_StatsEvaluation " .. tostring(versionDCE["DEBRIEF_StatsEvaluation.lua"]) .. ")")
+	line("==========================================================================")
+	line(string.format("Credits chemin A (evenement dead + dernier tireur)      : %d", nA))
+	line(string.format("Credits chemin B, nouvelle regle (proximite filtree)    : %d", nB))
+	line(string.format("Credits chemin B, ANCIENNE regle (sans filtre)          : %d", nOldB))
+	line(string.format("Total nouvelle regle : %d   |   total ancienne regle : %d   |   ecart : %d", nA + nB, nA + nOldB, nOldB - nB))
+	line("")
+	line("Par escadron (kills sol : nouveau / ancien)")
+	local sqNames = {}
+	local seenSq = {}
+	for _, tb in ipairs({ aSq, bSq, oldBSq }) do
+		for n in pairs(tb) do
+			if not seenSq[n] then seenSq[n] = true; sqNames[#sqNames + 1] = n end
+		end
+	end
+	table.sort(sqNames)
+	for _, n in ipairs(sqNames) do
+		local newV = (aSq[n] or 0) + (bSq[n] or 0)
+		local oldV = (aSq[n] or 0) + (oldBSq[n] or 0)
+		line(string.format("  %-28s %4d / %4d   (A=%d  B nouveau=%d  B ancien=%d)", n, newV, oldV, aSq[n] or 0, bSq[n] or 0, oldBSq[n] or 0))
+	end
+	line("")
+	line("Par avion du package joueur (Kills Ground du debrief : nouveau / ancien)")
+	local unitNames = {}
+	for n in pairs(packstats) do unitNames[#unitNames + 1] = n end
+	table.sort(unitNames)
+	for _, n in ipairs(unitNames) do
+		local a, b, ob = aBy[n] or 0, bBy[n] or 0, oldBBy[n] or 0
+		if a + b + ob > 0 then
+			line(string.format("  %-52s %4d / %4d   (A=%d  B nouveau=%d  B ancien=%d)", n, a + b, a + ob, a, b, ob))
+		end
+	end
+	line("")
+	line("Comptes que la nouvelle regle REFUSE (l'ancienne les aurait comptes) : " .. #refused)
+	table.sort(refused, function(x, y) return tostring(x.element.name) < tostring(y.element.name) end)
+	for _, r in ipairs(refused) do
+		line(string.format("  %-42s %-34s tireur ancien : %s (%.0f m)", tostring(r.element.name), r.reason, tostring(r.killer), r.dist))
+	end
+	line("")
+	line("Credits chemin B retenus : " .. #bCredits .. "  (inOob = l'objet existe dans oob_ground : si oui, il a un vrai evenement dead en jeu)")
+	table.sort(bCredits, function(x, y) return tostring(x.element.name) < tostring(y.element.name) end)
+	for _, r in ipairs(bCredits) do
+		line(string.format("  %-42s tireur : %-40s %5.0f m  %s  inOob=%s%s", tostring(r.element.name), tostring(r.killer), r.dist, tostring(r.event),
+			tostring(GroundUnitByName[r.element.name] ~= nil), r.credited and "" or "  (tireur sans escadron)"))
+	end
+
+	-- SCOREBOARD : cumul de campagne (clientstats.kills_ground) = avant + (+mission). C'est le (+N) qui se compare au debrief / DCE_Manager.
+	line("")
+	line("Scoreboard par pilote (clientstats) : cumul campagne = avant + mission")
+	local pilotNames = {}
+	for pname, _ in pairs(clientstats) do table.insert(pilotNames, tostring(pname)) end
+	table.sort(pilotNames)
+	for _, pname in ipairs(pilotNames) do
+		local cs = clientstats[pname]
+		if cs and cs.score_last then
+			line(string.format("  %-26s sol : %3d = %3d + %3d   air : %3d (+%d)   navire : %3d (+%d)", pname,
+				cs.kills_ground or 0, (cs.kills_ground or 0) - (cs.score_last.kills_ground or 0), cs.score_last.kills_ground or 0,
+				cs.kills_air or 0, cs.score_last.kills_air or 0, cs.kills_ship or 0, cs.score_last.kills_ship or 0))
+		end
+	end
+
+	local auditFile = io.open("Debug/Kills_Audit.txt", "w")
+	if auditFile then
+		auditFile:write(table.concat(out, "\r\n") .. "\r\n")
+		auditFile:close()
 	end
 end
 

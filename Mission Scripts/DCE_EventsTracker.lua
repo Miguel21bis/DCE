@@ -871,13 +871,15 @@ local DCE_EventsTracker_Whitelist = {
 -------------------------------------------------
 -- But : ecrire PENDANT la mission la trajectoire des unites pilotees par un joueur, pour que
 -- DCE_Manager dessine la trace sur la carte du debriefing.
--- Option : campL.flightTracks = false coupe tout (aucun fichier, aucun timer). Absente ou true = actif.
+-- Options (camp_status) : campL.debugTracePlayers = false coupe les traces des joueurs/clients,
+--   campL.debugTraceAI = false coupe celles des IA. Seul false desactive (absente ou true = actif).
+--   Les deux a false : aucun fichier, aucun timer.
 -- Fichier : PathDCE .. "MissionTracks.txt", la ou sont ecrits les autres fichiers de fin de mission.
 --
 -- Format : lignes simples separees par ";" (jamais de syntaxe Lua : une derniere ligne coupee
 -- par un crash est simplement ignoree par le lecteur).
 --   H;1                                     version du format
---   U;<id>;<unite>;<joueur>;<type>;<camp>   une fois par "session" (une unite), camp = blue / red. joueur vide = IA (mode test)
+--   U;<id>;<unite>;<joueur>;<type>;<camp>   une fois par "session" (une unite), camp = blue / red. joueur vide = IA
 --   T;<t>;<id>;<x>;<y>;<z>                  un point. t = secondes entieres (meme base que le t de MissionEventsLog)
 --   F;<t>                                   derniere ligne, ecrite a la fin propre de la mission
 -- Coordonnees : convention des events (x = vec3.x nord, y = vec3.z est, z = altitude MSL), en metres entiers.
@@ -890,18 +892,21 @@ local DCE_EventsTracker_Whitelist = {
 --   Un point n'est ecrit que si l'unite a bouge d'au moins 50 m depuis le dernier point ecrit,
 --   ou si MAX_WAIT secondes se sont ecoulees (un joueur au parking ne produit presque rien).
 -- Securite : tout est sous pcall, une erreur ici ne doit jamais gener le reste du script.
--- MODE TEST : ALL_AIRCRAFT = true (juste en dessous) suit TOUS les avions / helicos, IA comprise.
--- Une fois la validation faite, le passer a false pour ne suivre que les joueurs.
+-- IA : tous les avions / helicos IA sont suivis aussi (champ joueur vide dans la ligne U).
+--   campL.debug actif : IA relevees a chaque tick, comme les joueurs.
+--   campL.debug inactif : IA relevees 1 tick sur AI_DIVIDER (5), soit toutes les 25 s.
+--   Les joueurs / clients gardent toujours la meme precision (un releve toutes les PERIOD secondes).
 
 local FlightTracks = {}
 
 do
-	local ALL_AIRCRAFT = true		-- TEST : true = tous les avions/helicos (IA comprise) ; false = joueurs seulement
-	local PERIOD = 5				-- secondes entre deux releves
+	local PERIOD = 5				-- secondes entre deux releves (joueurs)
+	local AI_DIVIDER = 5			-- IA : 1 releve sur AI_DIVIDER quand campL.debug est inactif
 	local FLUSH_EVERY = 30			-- secondes entre deux ecritures dans le fichier
 	local MIN_MOVE2 = 50 * 50		-- distance mini (50 m) au carre : evite une racine carree
 	local MAX_WAIT = 60				-- secondes maxi sans ecrire de point pour une unite
-	local GAP = 12					-- unite non vue pendant plus que ca = nouvelle session
+	local GAP = 12					-- joueur non vu pendant plus que ca = nouvelle session
+	local GAP_AI = 60				-- idem pour une IA (relevee moins souvent : doit rester > 2 x PERIOD x AI_DIVIDER)
 	local MAX_FAIL = 10				-- releves complets rates de suite avant d'arreter la fonction
 
 	local file = nil				-- fichier ouvert (nil = fonction inactive)
@@ -911,13 +916,16 @@ do
 	local lastId = 0
 	local lastFlush = 0
 	local sides = nil
-	local cats = nil				-- categories de groupes scannees en mode test (avions, helicos)
+	local cats = nil				-- categories de groupes scannees pour les IA (avions, helicos)
+	local wantPlayers = true		-- campL.debugTracePlayers ~= false
+	local wantAI = true				-- campL.debugTraceAI ~= false
+	local aiTick = AI_DIVIDER		-- compteur de ticks pour le rythme des IA (demarre plein : 1er releve immediat)
 	local failCount = 0				-- releves complets rates de suite
 	local errLogged = 0				-- erreurs "unite" deja loguees (evite d'inonder le log)
 	local nbLines = 0				-- statistiques, loguees a l'arret
 	local nbFlush = 0
 	local maxFlush = 0
-	local nbRun = 0					-- duree des releves (utile surtout en mode test)
+	local nbRun = 0					-- duree des releves (juge le cout du suivi des IA)
 	local sumRun = 0
 	local maxRun = 0
 
@@ -983,15 +991,21 @@ do
 	local function sample(u, camp, now)
 		if not u:isExist() then return end
 		local player = u:getPlayerName()
-		if not ALL_AIRCRAFT and (not player or player == "") then return end	-- mode normal : joueurs seulement
-		player = player or ""								-- mode test : une IA a un nom de joueur vide
+		player = player or ""								-- une IA a un nom de joueur vide
+		if player == "" then
+			if not wantAI then return end
+		elseif not wantPlayers then
+			return											-- un joueur aussi present dans les groupes IA
+		end
 		local name = u:getName()
 		local p = u:getPoint()
 		if not name or not p then return end
 
 		local oid = u.id_									-- identifiant de l'objet : change si l'unite est recreee
+		local gap = GAP
+		if player == "" then gap = GAP_AI end				-- une IA est relevee moins souvent
 		local s = sessions[name]
-		if not s or s.oid ~= oid or s.player ~= player or now - s.seen > GAP then
+		if not s or s.oid ~= oid or s.player ~= player or now - s.seen > gap then
 			lastId = lastId + 1
 			s = { id = lastId, oid = oid, player = player, seen = now }
 			sessions[name] = s
@@ -1041,7 +1055,7 @@ do
 		if not ok then noteError(err) end
 	end
 
-	-- mode test : releve de toutes les unites d'un groupe
+	-- IA : releve de toutes les unites d'un groupe
 	local function sampleGroup(grp, camp, now)
 		local units = grp:getUnits()
 		if units then
@@ -1054,19 +1068,28 @@ do
 	-- un releve complet (appele sous pcall par tick)
 	local function run()
 		local now = timer.getTime()
+
+		-- IA : a chaque tick si campL.debug, sinon 1 tick sur AI_DIVIDER
+		aiTick = aiTick + 1
+		local scanAI = false
+		if wantAI and (campL.debug or aiTick >= AI_DIVIDER) then scanAI = true end
+		if aiTick >= AI_DIVIDER then aiTick = 0 end
+
 		for i = 1, #sides do
 			local camp = sides[i].camp
 
-			-- les joueurs : toujours (une unite deja relevee dans le meme tick ne produit pas de doublon)
-			local list = coalition.getPlayers(sides[i].id)
-			if list then
-				for j = 1, #list do
-					trySample(list[j], camp, now)
+			-- les joueurs : a chaque tick (une unite deja relevee dans le meme tick ne produit pas de doublon)
+			if wantPlayers then
+				local list = coalition.getPlayers(sides[i].id)
+				if list then
+					for j = 1, #list do
+						trySample(list[j], camp, now)
+					end
 				end
 			end
 
-			-- mode test : tous les avions et helicos du camp
-			if ALL_AIRCRAFT then
+			-- IA : tous les avions et helicos du camp
+			if scanAI then
 				for c = 1, #cats do
 					local groups = coalition.getGroups(sides[i].id, cats[c])
 					if groups then
@@ -1107,11 +1130,13 @@ do
 
 	-- demarrage (appele une fois, sous pcall, en bas du fichier)
 	function FlightTracks.start()
-		if campL and campL.flightTracks == false then
-			env.info("DCE_FlightTracks inactif (campL.flightTracks = false)")
+		if campL and campL.debugTracePlayers == false then wantPlayers = false end
+		if campL and campL.debugTraceAI == false then wantAI = false end
+		if not wantPlayers and not wantAI then
+			env.info("DCE_FlightTracks inactif (debugTracePlayers et debugTraceAI = false)")
 			return
 		end
-		if type(coalition.getPlayers) ~= "function" or (ALL_AIRCRAFT and type(coalition.getGroups) ~= "function") then
+		if type(coalition.getPlayers) ~= "function" or type(coalition.getGroups) ~= "function" then
 			env.info("DCE_FlightTracks inactif : fonction coalition.getPlayers / getGroups absente")
 			return
 		end
@@ -1133,9 +1158,12 @@ do
 		cats = { Group.Category.AIRPLANE, Group.Category.HELICOPTER }
 		lastFlush = timer.getTime()
 		timer.scheduleFunction(tick, nil, timer.getTime() + PERIOD)
-		local mode = "joueurs seulement"
-		if ALL_AIRCRAFT then mode = "MODE TEST : tous les avions et helicos" end
-		env.info("DCE_FlightTracks actif (" .. mode .. ") : " .. path)
+		local mode = "IA : 1 releve sur " .. AI_DIVIDER
+		if campL and campL.debug then mode = "debug : IA a chaque releve" end
+		if not wantAI then mode = "IA : non" end
+		local pmode = "joueurs a chaque releve"
+		if not wantPlayers then pmode = "joueurs : non" end
+		env.info("DCE_FlightTracks actif (" .. pmode .. ", " .. mode .. ") : " .. path)
 	end
 
 	-- fin de mission (appele depuis S_EVENT_MISSION_END, AVANT le lancement du debriefing) :
