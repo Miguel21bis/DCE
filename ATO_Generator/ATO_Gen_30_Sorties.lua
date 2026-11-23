@@ -5,7 +5,7 @@
 --Utilise les globales de Main : multiPlaneSet, draftSorties, baseFARP, priorityMaxValue, targetAssignedFirepower, status_counter_sorties ; et celles de ATO_Gen_20_Eligibility.lua.
 -------------------------------------------------------------------------------------------------------
 if not versionDCE then versionDCE = {} end
-versionDCE["ATO_Gen_30_Sorties.lua"] = "1.21.141"
+versionDCE["ATO_Gen_30_Sorties.lua"] = "1.21.142"
 --1.21.141 : trace MP (MP_TRACE) : fichier Debug/Wargame/ScriptsModPart/MP_Trace.log, ecrit seulement en multijoueur (Multi.NbGroup >= 1).
 --1.21.140 : MP, un seul draft par (squad, loadout, variante) avec TOUT le nombre demande par le joueur (avant : boucle par paquets de 4 -> 6 demandes = 6 + 2 avions),
 --           nombre force EXACTEMENT a la demande, sans limite de stock (MP_IGNORE_STOCK). Les drafts MP ne comptent plus dans targetAssignedFirepower
@@ -410,6 +410,7 @@ local function buildDraftSorties(
 	until draftContext.state.futureAircraftAssign <= 0
 end
 
+
 --Traite un loadout entièrement validé jusqu'à la génération des sorties
 --Pourquoi: supprimer une énorme profondeur d'indentation du pipeline principal
 function processEligibleLoadout(draftContext, sideName, task, target, target_name, unit, currentLoadout, Daytime, airbasePoint, draftId, isDebugModeA3, i_timmer01 )
@@ -584,6 +585,7 @@ function processEligibleLoadout(draftContext, sideName, task, target, target_nam
 			end
 
 			--selectionne une escadrille CSAR la plus proche de l'EjectedPilot
+			--(selectedUnitSAR est recalcule juste avant la generation : voir RecomputeSelectedUnitSAR dans ATO_Gen_Main.lua)
 			local proxiCSAR = true
 			if task == "CSAR" and target.selectedUnitSAR and target.selectedUnitSAR ~= "" then
 				if unit.name ~= target.selectedUnitSAR then
@@ -593,6 +595,20 @@ function processEligibleLoadout(draftContext, sideName, task, target, target_nam
 
 			if draftContext.overideMP_A or unit.player or unit.client then
 				proxiCSAR = true
+			end
+
+			--ETAPE 2 (diagnostic) : ce refus etait silencieux (aucun rejectStep), donc invisible dans le FINAL SQUAD REPORT.
+			--Il n'arrete rien ici (le test "weatherEligible and proxiCSAR" plus bas fait le travail), il laisse juste une trace.
+			if not proxiCSAR then
+				rejectStep( draftContext, "csar", "csar_not_selected_unit",
+					{
+						target = target.titleName,
+						selectedUnitSAR = target.selectedUnitSAR,
+						unit = unit.name,
+					},
+					"BLOCK_A",
+					SafeGetLine()
+				)
 			end
 
 			if isDebugModeA3 then
@@ -763,7 +779,7 @@ function processEligibleLoadout(draftContext, sideName, task, target, target_nam
 							tempDebug = tempDebug.."\n"..("                    AtoG variant" )
 							if draftContext.state.variant == 1 or draftContext.state.variant == 4 then
 								tempDebug = tempDebug.."\n"..("AtoG passe  A_27a day")
-														-- GetRoute(basePoint, target, profile,		sideName,	task, time,	multipackn,	multipackmax, unit,	viaFARP)
+													-- GetRoute(basePoint, target, profile,		sideName,	task, time,	multipackn,	multipackmax, unit,	viaFARP)
 								draftContext.state.route = GetRoute(airbasePoint, target, currentLoadout, sideName, task, "day", math.random(1,multipack), multipack,    unit, draftContext.state.viaFARP)	or {}
 
 							elseif draftContext.state.variant == 2 or draftContext.state.variant == 3 then

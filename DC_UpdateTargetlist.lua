@@ -107,7 +107,7 @@ for countryName, countries in pairs(oob_ground) do
 end
 
 
--- modification M38 : Debug Name of TargetList 
+-- modification M38 : Debug Name of TargetList
 local function checkBug(name, origine, category)
 
 	if not Debug.debug then return end
@@ -145,7 +145,7 @@ end
 local function checkElementXY(nameSearch, targetside)
 	--pour eviter les doubles target comme base strategique
 	--recherche position xy dans oob_ground
-	
+
 	-- local c_XY_a = os.clock()
 	-- local c_XY_b = os.clock()
 
@@ -192,7 +192,7 @@ local function updateAlive(target)
 		end
 	end
 
-	if nbDead > 0 then	
+	if nbDead > 0 then
 		target.alive = 100 - (nbDead/ nbMainObjective)*100
 	end
 
@@ -248,7 +248,7 @@ end
 		-- condition = 'Return.Mission() < 2 and Return.TargetAlive("North Cyprus Force 2") > 7',
 		-- action = {
 		-- [1] = 'Action.TemplateActive("North Cyprus Force 2 T1.stm")',
-		-- [2] = 'Action.TargetActive("North Cyprus Force 2", true)',		
+		-- [2] = 'Action.TargetActive("North Cyprus Force 2", true)',
 		-- [3] = 'Action.Text("North Cyprus columns crossed the No man s land and are coming from the north of Nicosia")',
 		-- },
 	-- },
@@ -268,7 +268,7 @@ local function tabFileTemplate()
 
 	arrayFileTemplate = {}
 	local camp_triggersTemPlaTe =  camp_triggers
-	
+
 	for nTrigger, trigger in pairs(camp_triggersTemPlaTe) do
 		if type(trigger.action) == "table" then
 			-- Étape 1 : collecter et trier les clés numériques
@@ -353,7 +353,7 @@ end
 
 
 
--- ["requiredModules"] = 
+-- ["requiredModules"] =
 -- {
 -- 	["WWII Armour and Technics"] = "WWII Armour and Technics",
 -- }, -- end of ["requiredModules"]
@@ -412,7 +412,7 @@ local newTargetEjecPilot = {
 for side, targets in pairs(targetlist) do
 	for targetN, target in pairs(targets) do
 		if target.task == "CSAR" and target.elements then
-			
+
 			for elementN, element in ipairs(target.elements) do
 				if element and type(element) == 'table' then
 
@@ -427,7 +427,7 @@ for side, targets in pairs(targetlist) do
 
 					entrie["ATO"] = true
 					entrie["isStructure"] = false
-					entrie["firepower"] = 
+					entrie["firepower"] =
 					{
 						["min"] = 1,
 						["max"] = 1,
@@ -526,7 +526,7 @@ if camp_ZoneSAR and camp_ZoneSAR ~= nil then
 						newTarget.MGRS_Chute_1km = GetFuzzyMGRS(zPilots[i].grid, 1000)
 						newTarget.MGRS_Chute_10KM = GetFuzzyMGRS(zPilots[i].grid, 10000)
 						newTarget.selectedUnitSAR = zPilots[i].selectedUnitSAR or zPilots[1].selectedUnitSAR
-						
+
 
 						table.insert(targets,newTarget )
 					end
@@ -537,7 +537,7 @@ if camp_ZoneSAR and camp_ZoneSAR ~= nil then
 end
 
 
---suppression des éléments inutile (rescued ou POW)	
+--suppression des éléments inutile (rescued ou POW)
 --supprime de la table targetlist tous les targets ayant comme task : "CSAR_OLD"
 for side, targets in pairs(targetlist) do
 	for i = #targets, 1, -1 do
@@ -623,7 +623,7 @@ for sideName, targets in pairs(targetlist) do													--Iterate through all 
 		target.ATO = true																	--add target to ATO boolean
 
 		if  target.task ~= "Runway Attack" then
-			target.alive = nil																	--clear target alive value
+			target.alive = nil																--clear target alive value
 		end
 
 		local targetside = "red"															--variable which side the target is on
@@ -631,10 +631,10 @@ for sideName, targets in pairs(targetlist) do													--Iterate through all 
 			targetside = "blue"
 		end
 
-		
-		--target position by refpoint 
+
+		--target position by refpoint
 		if target.refpoint then																--target coordinates are referenced by a refpoint
-			
+
 			if Refpoint then																--global Refpoint is not available when UpdateTargelist is called by DEBRIEF_Master. In this case updating the target coordinates can be ignored as this is not needed for Debriefing.
 
 				if type(target.refpoint) == "table" then									--multiple refpoints
@@ -664,7 +664,7 @@ for sideName, targets in pairs(targetlist) do													--Iterate through all 
 		end
 
 		--target position slaved to group/unit
-		if target.slaved then																--target coordinates are slaved relative to a group/unit
+		if target.slaved then															--target coordinates are slaved relative to a group/unit
 
 			local master = target.slaved[1]
 			local bearing = target.slaved[2]
@@ -674,7 +674,7 @@ for sideName, targets in pairs(targetlist) do													--Iterate through all 
 			local master_y
 
 			--find either master group or units (vehicle or ship) and get master  x-y coordinates
-			for countryN, country in pairs(oob_ground[sideName]) do										--go through sides(red/blue)	
+			for countryN, country in pairs(oob_ground[sideName]) do										--go through sides(red/blue)
 				if country.vehicle then													--country has vehicles
 					for group_n,group in ipairs(country.vehicle.group) do				--go through groups
 						if group.name == master then
@@ -723,7 +723,7 @@ for sideName, targets in pairs(targetlist) do													--Iterate through all 
 		local debugTxt = ""
 
 		if target.task == "Strike" then
-			
+
 			-- local c_st = os.clock()
 
 			if target.wargameFormation then
@@ -768,14 +768,14 @@ for sideName, targets in pairs(targetlist) do													--Iterate through all 
 				end
 				target.range = maxRange
 
-			elseif target.class == nil or target.class == "vehicle" or  target.class == "static"  then														--For scenery object targets
-				
-				target.alive = 100															--Introduce percentage of alive target elements
-				target.x = 0																--Introduce x coordinate for target
-				target.y = 0																--Introduce y coordinate for target
-				target.alive_last = nil														--Introduce percentage of elements that died in last mission (for Debriefing)
+			elseif target.class == nil or target.class == "vehicle" or  target.class == "static"  then										--For scenery object targets
+
+				target.alive = 100														--Introduce percentage of alive target elements
+				target.x = 0															--Introduce x coordinate for target
+				target.y = 0															--Introduce y coordinate for target
+				target.alive_last = nil													--Introduce percentage of elements that died in last mission (for Debriefing)
 				target.targetDead_last = nil
-				
+
 				if target.name == nil then
 					_affiche(target, "target nil")
 				end
@@ -831,7 +831,7 @@ for sideName, targets in pairs(targetlist) do													--Iterate through all 
 					-- end
 
 					if not target.elements then target.elements = {} end	--add elements table
-					
+
 					-- local tu = os.clock()
 
 					for unit_n, unit in pairs(group.units) do				--Iterate through all units of group
@@ -911,27 +911,27 @@ for sideName, targets in pairs(targetlist) do													--Iterate through all 
 						target.foundOobGround = true
 					end
 				end
-				
+
 				target.range = maxRange
 
 				if target.elements then
 					--permet de rechercher les elements déjà present dans targetList, car renseigné par campaignMaker
-					for elementN, element in pairs(target.elements) do														
+					for elementN, element in pairs(target.elements) do
 						if element.fromGroupName == nil and element.fromUnitName == nil  then
 
 							-- local c_elemA = os.clock()
 							local temp = {x=0,y=0,class=""}
 							temp.x, temp.y, temp.class = checkElementXY(element.name, targetside)
-							
+
 							-- local c_elemB = os.clock()
 							if temp.x == nil and element.name then
-		
+
 								temp.x, temp.y, temp.class = checkElementXY(element.name.."-1", targetside)
 								if temp.x ~= nil then
 									element.name = element.name.."-1"
 								end
 							end
-							
+
 
 							if temp.x == nil then
 								element.class = "MapObject"
@@ -945,7 +945,7 @@ for sideName, targets in pairs(targetlist) do													--Iterate through all 
 								target.x = element.x
 								target.y = element.y
 							end
-						
+
 						end
 
 						if not target.inactive and (element.x == 0 or not element.x)  then
@@ -978,11 +978,11 @@ for sideName, targets in pairs(targetlist) do													--Iterate through all 
 						AddLog("DC_UT checkBug_xy :"..txt)
 					end
 				end
-			
+
 			elseif target.class == "airbase" then											--target consists of aircraft on ground
-				target.ATO = false															--remove target from ATO (gets reverted further down if there are ready planes at target airbase)
+				target.ATO = false														--remove target from ATO (gets reverted further down if there are ready planes at target airbase)
 				-- target.alive = 0
-				for n = 1, #oob_air[targetside] do											--iterate through enemy aviation units
+				for n = 1, #oob_air[targetside] do										--iterate through enemy aviation units
 					checkBug(oob_air[targetside][n].base, "oob_air", "airbase")
 					if oob_air[targetside][n].base == target.name then						--aviation unit is on target base
 						if db_airbases[target.name] then									--if the target airbase has an entry in db_airbases table
@@ -1016,8 +1016,8 @@ for sideName, targets in pairs(targetlist) do													--Iterate through all 
 			-- 	if country.ship then
 			-- 		for group_n, group in pairs(country.ship.group) do						--Iterate through groups in country.ship.group table
 			-- 			checkBug(group.name, "base_mission", "ship")
-						-- if group.name == target.name then									--If the target is found in group table
-							
+					-- if group.name == target.name then									--If the target is found in group table
+
 			local group = oobGroupIndex[target.name]
 			if group then
 				target.foundOobGround = true
@@ -1056,7 +1056,7 @@ for sideName, targets in pairs(targetlist) do													--Iterate through all 
 				end
 				for unit_n, unit in pairs(group.units) do						--Iterate through all units of group
 					if unit.dead then											--Unit is dead
-						target.alive = target.alive - 100 / #target.elements	--reduce target alive percentage	
+						target.alive = target.alive - 100 / #target.elements	--reduce target alive percentage
 					end
 					if unit.dead_last then
 						target.alive_last = target.alive_last + 100 / #target.elements	--add target died in last mission percentage
@@ -1109,14 +1109,14 @@ for sideName, targets in pairs(targetlist) do													--Iterate through all 
 			target.y = db_airbases[target.destination].y
 
 		elseif target.task == "CSAR" then
-			target.alive = 100	
+			target.alive = 100
 			target.alive_last = 0
 
 			if not target.x then
 				checkBug3(" Error_10: The x and y positions of this CSAR position are missing:  '" .. target.titleName .. "!")
 			end
-			if target.dead then											--if target element is dead		
-				target.alive = target.alive - 100 / #target.elements				--reduce target alive percentage	
+			if target.dead then															--if target element is dead
+				target.alive = target.alive - 100 / #target.elements				--reduce target alive percentage
 			end
 			if target.dead_last then
 				target.alive_last = target.alive_last + 100 / #target.elements		--add target died in last mission percentage
@@ -1129,16 +1129,16 @@ for sideName, targets in pairs(targetlist) do													--Iterate through all 
 			--creation des parties de Runway à bombarder, crée à partir des info runway.hdg et runway.length x et y
 			-- la mise a jour du target runway se fait dans le fichier DEBRIEF_StatsEvaluation.lua
 			-- en fonction du runway.life qui doit etre de 3600 point lorsqu'il est intacte.
-			
-			
+
+
 			-- local t_ru = os.clock()
-			
+
 			debugTxt = debugTxt.." 0 "..target.db_airbaseName
 
 			if db_airbases[target.db_airbaseName] then									--if the target airbase has an entry in db_airbases table
 
 				target.foundOobGround = true
-				
+
 
 				target.x = db_airbases[target.db_airbaseName].x						--add x coordinate of target
 				target.y = db_airbases[target.db_airbaseName].y						--add y coordinate of target
@@ -1182,7 +1182,7 @@ for sideName, targets in pairs(targetlist) do													--Iterate through all 
 
 									end
 
-								-- elseif camp.theatre and string.lower(camp.theatre) == "syria" then 
+								-- elseif camp.theatre and string.lower(camp.theatre) == "syria" then
 								else
 									debugTxt = debugTxt.." Ad2 "
 									--pour la map Syria
@@ -1282,8 +1282,8 @@ for sideName, targets in pairs(targetlist) do													--Iterate through all 
 				end
 			end
 
-			if not target.foundOobGround then 
-				local txt = " Error_12: this base |"..target.db_airbaseName.."| linked to this objective  (targetlist_ini.lua)|"..target.titleName.."| was not found in the file (db_airbase.lua) "..tostring(debugTxt) 
+			if not target.foundOobGround then
+				local txt = " Error_12: this base |"..target.db_airbaseName.."| linked to this objective  (targetlist_ini.lua)|"..target.titleName.."| was not found in the file (db_airbase.lua) "..tostring(debugTxt)
 				checkBug3(txt)
 			end
 
@@ -1292,17 +1292,17 @@ for sideName, targets in pairs(targetlist) do													--Iterate through all 
 		end
 
 
-		if target.alive then																--target has an alive value (is a ground target)
-			
+		if target.alive then															--target has an alive value (is a ground target)
+
 			if target.elements then
 				target = updateAlive(target)
 			end
 
 			local attribut
-			if target.attributes then 
+			if target.attributes then
 				for attributN, attributName in pairs(target.attributes) do
 					attributName = string.lower(attributName)
-					
+
 					if Attribut2Target[attributName] then
 						attribut = Attribut2Target[attributName]
 						break
@@ -1311,9 +1311,9 @@ for sideName, targets in pairs(targetlist) do													--Iterate through all 
 				if not attribut then
 					for attributN, attributName in pairs(target.attributes) do
 						attributName = string.lower(attributName)
-						
+
 						for key , correspondanceName in pairs(Attribut2Target) do
-							
+
 							if string.match(correspondanceName, attributName) then
 								attribut = correspondanceName
 								break
@@ -1322,17 +1322,17 @@ for sideName, targets in pairs(targetlist) do													--Iterate through all 
 
 					end
 				end
-			end	
-			if not attribut then
-				attribut = "generic"	
 			end
-			
+			if not attribut then
+				attribut = "generic"
+			end
+
 			local killTargetLocal = campMod.RepairOption[DCS_ENI_Side[sideName]][attribut][2]
 
 			if target.alive <= killTargetLocal and target.alive > 0 and attribut ~= "runway" then
-				
+
 				KillTarget(target.titleName, target.name)															--set target alive 0
-				
+
 				target.alive = 0
 
 				--ne pas supprimer ce code, car c'est le nom des éléments qui est a supprimer dans oob_ground
@@ -1347,11 +1347,11 @@ for sideName, targets in pairs(targetlist) do													--Iterate through all 
 				target = updateAlive(target)
 			end
 
-			if target.alive < 0 then														--if target alive is lower than 0 (due to rounding errors)
-				target.alive = 0															--set target alive 0
+			if target.alive < 0 then													--if target alive is lower than 0 (due to rounding errors)
+				target.alive = 0														--set target alive 0
 			end
-			if target.alive == 0 then														--target is destroyed
-				target.ATO = false															--remove target from ATO
+			if target.alive == 0 then													--target is destroyed
+				target.ATO = false														--remove target from ATO
 			end
 
 
@@ -1425,7 +1425,7 @@ if testPath ~= nil then
 end
 
 
-if LL_PositionsFileExit then
+if LL_PositionsFileExit and LL_Positions then
 	for campName, targets in pairs(targetlist) do
 		for targetName, target in pairs(targets) do
 			local foundTarget = false
@@ -1439,6 +1439,7 @@ if LL_PositionsFileExit then
 							target.lat = llPos.lat
 							target.lon = llPos.lon
 							target.elevation = llPos.elevation
+							target.elevMax = llPos.elevMax								--relief max dans 3 km (m), absent sur les anciennes entrees
 							foundTarget = true
 							break
 						end
@@ -1465,17 +1466,18 @@ if LL_PositionsFileExit then
 
 				if target.elements then
 					for i, element in pairs(target.elements) do
-						if element.x and element ~= 0 then
+						if element.x and element.x ~= 0 then
 
-							xKey = math.abs(math.floor(element.x))
-							if LL_Positions[xKey]  then
+							local xKeyEl = math.abs(math.floor(element.x))
+							if LL_Positions[xKeyEl]  then
 								local testX = math.floor(element.x)
 								local testY = math.floor(element.y)
-								for n, llPos in pairs(LL_Positions[xKey] ) do
+								for n, llPos in pairs(LL_Positions[xKeyEl] ) do
 									if testX == llPos.x and testY == llPos.y then
 										element.lat = llPos.lat
 										element.lon = llPos.lon
 										element.elevation = llPos.elevation
+										element.elevMax = llPos.elevMax
 										break
 									end
 								end
@@ -1495,84 +1497,60 @@ end
 --********************************************************************************************************
 
 
-local qte = 1
 local targetPosTemp = {}
+local nbPosIncompletes = 0		--entrees LL_Positions presentes mais sans lat/lon/elevation, redemandees une fois
 
+-- une position est "connue" si LL_Positions a une entree de memes x,y qui porte lat, lon ET elevation
+-- (elevMax n'est plus exige : DCE_RadioF10.lua ne le renvoie pas, et le relief vient de la grille DATA via UTIL_Relief.lua ;
+--  une entree incomplete garde ce qu'elle a, on la redemande simplement)
+-- rend : connue (true/false), incomplete (true si une entree de memes x,y existe mais lui manque lat, lon ou elevation)
+local function PosKnown(fx, fy)
+	if not LL_Positions then return false, false end
+	local liste = LL_Positions[math.abs(fx)]
+	if not liste then return false, false end
+	local incomplete = false
+	for n, p in pairs(liste) do
+		if p.x == fx and p.y == fy then
+			if p.lat and p.lon and p.elevation then return true, false end
+			incomplete = true
+		end
+	end
+	return false, incomplete
+end
 
+-- ajoute (x,y) a la liste a demander a DCS, sauf si deja connu (lat, lon, elevation) ou deja dans la liste
+local function AddPosIfUnknown(x, y)
+	if not x or not y then return end
+	local fx = math.floor(x)
+	local fy = math.floor(y)
+	local connue, incomplete = PosKnown(fx, fy)
+	if connue then return end
+
+	local xKey = math.abs(fx)
+	local liste = targetPosTemp[xKey]
+	if not liste then
+		liste = {}
+		targetPosTemp[xKey] = liste
+	else
+		for n, pos in pairs(liste) do
+			if pos.x == fx and pos.y == fy then return end
+		end
+	end
+	table.insert(liste, {x = fx, y = fy})
+	if incomplete then nbPosIncompletes = nbPosIncompletes + 1 end
+end
+
+-- 1) groupes et unites de oob_ground
 for sideName, countries in pairs(oob_ground) do
 	for countryN, country in pairs(countries) do
 		if type(country) == "table" then
 			for typeName, typeTable in pairs(country) do
-				if typeName == "vehicle" or typeName == "ship" or typeName == "static" then
+				if (typeName == "vehicle" or typeName == "ship" or typeName == "static") and typeTable.group then
 					for groupN, group in pairs(typeTable.group) do
-
-						if group.x and group.y then
-
-							local addItem = false
-
-							local floor_x = math.floor(group.x)
-							local floor_y = math.floor(group.y)
-							local xKey = math.abs(floor_x)
-
-							if LL_Positions and not LL_Positions[xKey] then
-								
-								if not targetPosTemp[xKey] then
-									targetPosTemp[xKey] = {}
-									addItem = true
-								else
-									for n, pos in pairs(targetPosTemp[xKey]) do
-										if floor_x == pos.x and floor_y == pos.y then
-											break
-										end
-									end
-								end
-
-								if addItem == true then
-									local posTemp = {
-										x = floor_x,
-										y = floor_y,
-										-- from = "Ground_Groups",
-									}
-									table.insert(targetPosTemp[xKey], posTemp)
-									-- _affiche(posTemp, "posTemp: ")
-									-- print("DcUT #targetPosTemp:oob_ground "..qte.." "..typeName)
-									qte = qte + 1
-								end
-
-								for unitN, unit in pairs(group.units) do
-									if unit.x and unit.y then
-										local addItemSub = false
-
-										floor_x = math.floor(unit.x)
-										floor_y = math.floor(unit.y)
-										xKey = math.abs(floor_x)
-
-										if LL_Positions and not LL_Positions[xKey] then
-										
-											if not targetPosTemp[xKey] then
-												targetPosTemp[xKey] = {}
-												addItemSub = true
-											else
-												for n, pos in pairs(targetPosTemp[xKey]) do
-													if floor_x == pos.x and floor_y == pos.y then
-														break
-													end
-												end
-											end
-
-											if addItemSub == true then
-												local posTemp = {
-													x = floor_x,
-													y = floor_y,
-													-- from = "Ground_Groups",
-												}
-												table.insert(targetPosTemp[xKey], posTemp)
-												-- print("DcUT #targetPosTemp:oob_ground "..qte.." ")
-												qte = qte + 1
-											end
-										end
-									end
-								end
+						AddPosIfUnknown(group.x, group.y)
+						if group.units then
+							for unitN, unit in pairs(group.units) do
+								AddPosIfUnknown(unit.x, unit.y)
 							end
 						end
 					end
@@ -1581,91 +1559,27 @@ for sideName, countries in pairs(oob_ground) do
 		end
 	end
 end
-local qteOob = qte
--- print("DcUT #targetPosTemp:oob_ground "..qteOob.." ")
 
-
---***************************************************************************
--- Lire le fichier targetlist pour ajouter les xy des elements de la map
-
+-- 2) targets et elements de targetlist
 if targetlist then
 	for campName, targets in pairs(targetlist) do
 		for targetName, target in pairs(targets) do
 			if target.x and target.y then
-				local addItem = false
-
-				local floor_x = math.floor(target.x)
-				local floor_y = math.floor(target.y)
-				local xKey = math.abs(floor_x)
-
-				if LL_Positions and LL_Positions[xKey] then
-					addItem = false
-				elseif not targetPosTemp[xKey] then
-					targetPosTemp[xKey] = {}
-					addItem = true
-				else
-					for n, pos in pairs(targetPosTemp[xKey]) do
-						if floor_x == pos.x and floor_y == pos.y then
-							break
-						end
-					end
-				end
-
-				if addItem == true then
-					local posTemp = {
-						x = floor_x,
-						y = floor_y,
-						-- from = "TargetList_Groups",
-					}
-					table.insert(targetPosTemp[xKey], posTemp)
-				end
+				AddPosIfUnknown(target.x, target.y)
 
 				if target.elements then
 					for i, element in pairs(target.elements) do
 						if element.x and element.x ~= 0 and element.y and element.y ~= 0 then
-							local addItemSub = false
-
-							floor_x = math.floor(element.x)
-							floor_y = math.floor(element.y)
-							xKey = math.abs(floor_x)
-
-							if LL_Positions and LL_Positions[xKey] then
-								addItemSub = false
-							elseif not targetPosTemp[xKey] then
-								targetPosTemp[xKey] = {}
-								addItemSub = true
-							else
-								for n, pos in pairs(targetPosTemp[xKey]) do
-									if floor_x == pos.x and floor_y == pos.y then
-										break
-									end
-								end
-							end
-
-							if addItemSub == true then
-								local posTemp = {
-									x = floor_x,
-									y = floor_y,
-									-- from = "TargetList_Elements",
-								}
-								table.insert(targetPosTemp[xKey], posTemp)
-								-- print("DcUT #targetPosTemp: targetlist "..qte.." ")
-								qte = qte + 1
-							end
-
+							AddPosIfUnknown(element.x, element.y)
 						end
 					end
 				end
-
 			end
 		end
 	end
 end
 
-local qteTargetList = qte - qteOob
--- print("DcUT #targetPosTemp:targetlist "..qteTargetList.." ")
-
---*********************************************************************************
+-- 3) templates (groupes et unites)
 tabTemplates = tabFileTemplate()
 
 if tabTemplates ~= nil then
@@ -1677,71 +1591,12 @@ if tabTemplates ~= nil then
 				if type(countries) == "table" then
 					for countryN, country in pairs(countries) do
 						for typeName, typeTable in pairs(country) do
-							if typeName == "vehicle" or typeName == "ship" or typeName == "static" then
+							if (typeName == "vehicle" or typeName == "ship" or typeName == "static") and typeTable.group then
 								for groupN, group in pairs(typeTable.group) do
-
-									if group.x and group.y then
-
-										local addItem = false
-
-										local floor_x = math.floor(group.x)
-										local floor_y = math.floor(group.y)
-										local xKey = math.abs(floor_x)
-
-										if LL_Positions and LL_Positions[xKey] then
-											addItem = false
-										elseif not targetPosTemp[xKey] then
-											targetPosTemp[xKey] = {}
-											addItem = true
-										else
-											for n, pos in pairs(targetPosTemp[xKey]) do
-												if floor_x == pos.x and floor_y == pos.y then
-													break
-												end
-											end
-										end
-
-										if addItem == true then
-											local posTemp = {
-												x = floor_x,
-												y = floor_y,
-												-- from = "Template_Group",
-											}
-											table.insert(targetPosTemp[xKey], posTemp)
-										end
-
+									AddPosIfUnknown(group.x, group.y)
+									if group.units then
 										for unitN, unit in pairs(group.units) do
-											if unit.x and unit.y then
-												local addItemSub = false
-
-												floor_x = math.floor(unit.x)
-												floor_y = math.floor(unit.y)
-												xKey = math.abs(floor_x)
-
-												if LL_Positions and LL_Positions[xKey] then
-													addItemSub = false
-												elseif not targetPosTemp[xKey] then
-													targetPosTemp[xKey] = {}
-													addItemSub = true
-												else
-													for n, pos in pairs(targetPosTemp[xKey]) do
-														if floor_x == pos.x and floor_y == pos.y then
-															break
-														end
-													end
-												end
-
-												if addItemSub == true then
-													local posTemp = {
-														x = floor_x,
-														y = floor_y,
-														-- from = "Template_Units",
-													}
-													table.insert(targetPosTemp[xKey], posTemp)
-													-- print("DcUT #targetPosTemp: template "..qte.." ")
-													qte = qte + 1
-												end
-											end
+											AddPosIfUnknown(unit.x, unit.y)
 										end
 									end
 								end
@@ -1754,94 +1609,27 @@ if tabTemplates ~= nil then
 	end
 end
 
-local qteTemplate = qte - qteOob - qteTargetList
--- print("DcUT #targetPosTemp:template "..qteTemplate.." ")
-
---*********************************************************************************
-
+-- 4) aerodromes
 for baseName, base in pairs(db_airbases) do
 	if base.x and base.y and base.x < 999999999 and base.x > -999999999 and base.y < 999999999 and base.y > -999999999 then
-		local addItem = false
-
-		local floor_x = math.floor(base.x)
-		local floor_y = math.floor(base.y)
-		local xKey = math.abs(floor_x)
-
-		if LL_Positions and LL_Positions[xKey] then
-			addItem = false
-		elseif not targetPosTemp[xKey] then
-			targetPosTemp[xKey] = {}
-			addItem = true
-		else
-			for n, pos in pairs(targetPosTemp[xKey]) do
-				if floor_x == pos.x and floor_y == pos.y then
-					break
-				end
-			end
-		end
-
-		if addItem == true then
-			local posTemp = {
-				x = floor_x,
-				y = floor_y,
-				-- from = "airbase",
-			}
-			table.insert(targetPosTemp[xKey], posTemp)
-			-- print("DcUT #targetPosTemp:db_airbases "..qte.."")
-			qte = qte + 1
-		end
+		AddPosIfUnknown(base.x, base.y)
 	end
 end
 
-local qteBase = qte - qteOob - qteTargetList - qteTemplate
--- print("DcUT #targetPosTemp:db_airbases "..qteBase.." ")
-
---*********************************************************************************
--- cherche les points 
+-- 5) zones de la mission
 if mission and mission.triggers and mission.triggers.zones then
 	for zoneN, zone in pairs(mission.triggers.zones) do
-		if zone.x and zone.y  then
-			local addItem = false
-
-			local floor_x = math.floor(zone.x)
-			local floor_y = math.floor(zone.y)
-			local xKey = math.abs(floor_x)
-
-			if LL_Positions and LL_Positions[xKey] then
-				addItem = false
-			elseif not targetPosTemp[xKey] then
-				targetPosTemp[xKey] = {}
-				addItem = true
-			else
-				for n, pos in pairs(targetPosTemp[xKey]) do
-					if floor_x == pos.x and floor_y == pos.y then
-						break
-					end
-				end
-			end
-
-			if addItem == true then
-				local posTemp = {
-					x = floor_x,
-					y = floor_y,
-					-- from = "triggers.zones",
-				}
-				table.insert(targetPosTemp[xKey], posTemp)
-				-- print("DcUT #targetPosTemp:zone "..qte.."")
-				qte = qte + 1
-			end
-		end
+		AddPosIfUnknown(zone.x, zone.y)
 	end
 end
 
-local qteZone = qte - qteOob - qteTargetList - qteTemplate - qteBase
--- print("DcUT #targetPosTemp:zone "..qteZone.." ")
+do
+	local nbTotal = 0
+	for k, liste in pairs(targetPosTemp) do nbTotal = nbTotal + #liste end
+	AddLog("DC_UT targetPos : "..nbTotal.." position(s) demandee(s) a DCS (lat, lon, elevation), dont "..nbPosIncompletes.." entree(s) LL_Positions incomplete(s) (sans lat, lon ou elevation)")
+end
 
---*********************************************************************************
--- print("DcUT #targetPosTemp:TOTAL "..qte.."")
--- os.execute 'pause'
 camp.targetPos = targetPosTemp
---*********************************************************************************
 
 
 --*********************************************************************************
@@ -1910,9 +1698,9 @@ for targetSide, targets in pairs(targetlist) do
 	for targetN, target in pairs(targets) do
 		if target.elements then
 			for elementN, element in pairs(target.elements) do
-				
+
 				if element.class and element.class == "MapObject" and element.dead and not oob_scen[element.name] then
-					
+
 					-- print("DC_UpdateScen_B4a (+) add MapObject scen "..element.name)
 
 					oob_scen[element.name] = {
@@ -1929,10 +1717,10 @@ for targetSide, targets in pairs(targetlist) do
 						if scen.x and scen.y then
 							local dist = GetDistance({x=element.x, y=element.y}, {x=scen.x, y=scen.y})
 							if dist < 50 then
-								
+
 								-- print("DC_UpdateScen_B5 (-) delete PROXY scen "..tostring(scen.sceneryTypeName))
-								
-								oob_scen[oob_scenN] = nil									--remove target from oob_scen table if it is close to a target that is not dead							
+
+								oob_scen[oob_scenN] = nil									--remove target from oob_scen table if it is close to a target that is not dead
 							end
 						end
 					end
@@ -1943,7 +1731,7 @@ for targetSide, targets in pairs(targetlist) do
 	end
 end
 
-		
+
 
 if Debug.debug then
 

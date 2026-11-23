@@ -532,6 +532,129 @@ for _, sides in pairs(targetlist) do
 	end
 end
 
+--============================================================================================
+-- ZONES DE PERTES (retour d'experience) - ETAPE 1 : enregistrement seulement, aucun effet sur la generation des missions
+-- Une zone = un cercle ou des avions d'un camp ont ete detruits PAR L'ENNEMI (tir d'avion, SAM, AAA...).
+-- Ne comptent pas : panne seche, collision avec le sol, mauvaise trajectoire (crash sans aucun tir ennemi avant),
+-- tir ami, perte sans position connue.
+-- camp.lossZones[camp de la victime] = { { x, y, n, byPlane, byGround, firstMission, lastMission }, ... }
+--============================================================================================
+LossZoneRadius = 25000		--m : une perte a moins de ce rayon d'une zone existante la renforce au lieu d'en creer une autre
+LossZoneMax = 12			--zones gardees au maximum par camp (les plus anciennes et les plus faibles partent d'abord)
+LossZoneLife = 4			--missions sans nouvelle perte avant disparition (meme duree que statLost)
+
+local lossZoneSeen = {}		--un avion n'est compte qu'une fois (crash + kill du meme avion)
+local lossZoneLines = {}	--journal pour Debug/LossZones.txt
+
+local function LossZoneNote(victimSide, victimName, killerName, ev)
+	if lossZoneSeen[victimName] then return end
+	lossZoneSeen[victimName] = true
+
+	--qui a tire : un avion (escadron connu) ou une unite au sol (oob_ground)
+	local killerSquad = resolveAirSquad(killerName)
+	local killerIsPlane = killerSquad and true or false
+	local killerSide = killerSquad and killerSquad.side
+	if not killerSide and GroundUnitByName[killerName] then
+		killerSide = GroundUnitByName[killerName].side
+	end
+
+	local x = tonumber(ev.x)
+	local y = tonumber(ev.y)
+
+	local reason = nil
+	if victimSide ~= "red" and victimSide ~= "blue" then
+		reason = "camp de la victime inconnu"
+	elseif not x or not y then
+		reason = "position inconnue"
+	elseif killerSide == victimSide then
+		reason = "tir ami"
+	end
+
+	if reason then
+		lossZoneLines[#lossZoneLines + 1] = "IGNORE   "..tostring(victimName).." ("..tostring(victimSide)..") : "..reason.." - tireur "..tostring(killerName)
+		return
+	end
+
+	if not camp.lossZones then camp.lossZones = {} end
+	if not camp.lossZones[victimSide] then camp.lossZones[victimSide] = {} end
+	local zones = camp.lossZones[victimSide]
+
+	--zone existante la plus proche (dans le rayon) ?
+	local best = nil
+	local bestD2 = nil
+	for _, z in ipairs(zones) do
+		local d2 = (z.x - x) * (z.x - x) + (z.y - y) * (z.y - y)
+		if d2 <= LossZoneRadius * LossZoneRadius and (not bestD2 or d2 < bestD2) then
+			best = z
+			bestD2 = d2
+		end
+	end
+
+	local who = killerIsPlane and "avion" or "sol"
+	if best then
+		best.x = (best.x * best.n + x) / (best.n + 1)			--le centre glisse vers les nouvelles pertes
+		best.y = (best.y * best.n + y) / (best.n + 1)
+		best.n = best.n + 1
+		best.lastMission = camp.mission
+		if killerIsPlane then best.byPlane = best.byPlane + 1 else best.byGround = best.byGround + 1 end
+		lossZoneLines[#lossZoneLines + 1] = string.format("RENFORCE %s (%s) x=%d y=%d tireur %s [%s] -> zone n=%d", tostring(victimName), victimSide, x, y, tostring(killerName), who, best.n)
+	else
+		table.insert(zones, {
+			x = x,
+			y = y,
+			n = 1,
+			byPlane = killerIsPlane and 1 or 0,
+			byGround = killerIsPlane and 0 or 1,
+			firstMission = camp.mission,
+			lastMission = camp.mission,
+		})
+		lossZoneLines[#lossZoneLines + 1] = string.format("NOUVELLE %s (%s) x=%d y=%d tireur %s [%s]", tostring(victimName), victimSide, x, y, tostring(killerName), who)
+	end
+end
+
+--fin de debrief : supprime les zones trop vieilles, limite leur nombre, ecrit le journal de debug
+local function LossZoneCleanup()
+	if camp.lossZones then
+		for sideName, zones in pairs(camp.lossZones) do
+			for i = #zones, 1, -1 do
+				if zones[i].lastMission + LossZoneLife < camp.mission then
+					lossZoneLines[#lossZoneLines + 1] = string.format("EXPIRE   %s x=%d y=%d n=%d (derniere perte mission %d)", sideName, zones[i].x, zones[i].y, zones[i].n, zones[i].lastMission)
+					table.remove(zones, i)
+				end
+			end
+			if #zones > LossZoneMax then
+				table.sort(zones, function(a, b)
+					if a.lastMission ~= b.lastMission then return a.lastMission > b.lastMission end
+					return a.n > b.n
+				end)
+				while #zones > LossZoneMax do
+					local z = zones[#zones]
+					lossZoneLines[#lossZoneLines + 1] = string.format("PLAFOND  %s x=%d y=%d n=%d retiree (plus de %d zones)", sideName, z.x, z.y, z.n, LossZoneMax)
+					table.remove(zones)
+				end
+			end
+		end
+	end
+
+	if Debug.debug then
+		local f = io.open("Debug/LossZones.txt", "w")
+		if f then
+			f:write("Zones de pertes - mission "..tostring(camp.mission).." (rayon "..LossZoneRadius.." m, max "..LossZoneMax.." par camp, duree "..LossZoneLife.." missions)\r\n")
+			f:write("======================================================================\r\n")
+			for _, l in ipairs(lossZoneLines) do f:write(l.."\r\n") end
+			f:write("\r\nZones actuelles :\r\n")
+			if camp.lossZones then
+				for sideName, zones in pairs(camp.lossZones) do
+					for _, z in ipairs(zones) do
+						f:write(string.format("  %-5s x=%8d y=%8d  n=%d (avion %d, sol %d)  missions %d a %d\r\n", sideName, z.x, z.y, z.n, z.byPlane, z.byGround, z.firstMission, z.lastMission))
+					end
+				end
+			end
+			f:close()
+		end
+	end
+end
+
 --evaluate log events
 for e = 1, #events do
 
@@ -648,6 +771,12 @@ for e = 1, #events do
 				end
 			end
 
+			--zones de pertes (etape 1) : crash seulement si un tireur ennemi avait touche l'avion avant (sinon : panne, sol, trajectoire)
+			if crash_side and hitTbl_KillerByTarget[initiator] ~= nil then
+				LossZoneNote(crash_side, initiator, hitTbl_KillerByTarget[initiator], events[e])
+			end
+
+
 			if hitTbl_KillerByTarget[initiator] then
 				hitTbl_KillerByTarget[initiator] = nil															--once kills for the dead aircraft are awarded, remove it from the hit_table. The aircraft remaining in the hit_table after completed log evaluation are only damaged.
 			end
@@ -713,6 +842,9 @@ for e = 1, #events do
 			-- if targetIsPlane and hitTbl_KillerByTarget[target] then
 			-- 	hitTbl_KillerByTarget[target] = nil															--once kills for the dead aircraft are awarded, remove it from the hit_table. The aircraft remaining in the hit_table after completed log evaluation are only damaged.
 			-- end
+
+			--zones de pertes (etape 1) : l'evenement kill = un avion a ete detruit par quelqu'un
+			LossZoneNote(targetSide, target, hitTbl_KillerByTarget[target] or initiator, events[e])
 
 		elseif target and string.find(target, "Manhunt") then
 
@@ -1084,6 +1216,8 @@ end
 
 t_b = t_b + (os.clock() - c_b)
 
+LossZoneCleanup()											--zones de pertes (etape 1)
+
 local c_SAR = os.clock()
 
 --parse camp_ZoneSAR pour mettre à jour les POW
@@ -1302,7 +1436,8 @@ local spatialGrid = buildSpatialGrid(targetlist)
 --
 -- v2.9.78 : recopie des kills 'dead / unit lost' vers les elements de la target list (pourcentage des cibles).
 -- v2.9.77 : helper unique isDecorStatic (global), reutilise par DEBRIEF_ExportMap.lua ; isNoKill en est l'alias local.
--- v2.9.76 : rayon d'un impact = max(25 m, 4 * m^(1/3)) pour tous les evenements, bombes comprises (avant : 50 m fixe pour BOMB_IMPACT).
+-- v2.9.76 : rayon d'un impact = max(25 m, 4 * m^(1/3)) pour tous les evenements, bombes comprises (avant : 50 m fixe pour BOMB_IMPACT).
+
 -- v2.9.75 : le registre garde, pour les destructions par proximite, l'heure, la distance et le rayon de l'impact le plus proche (export carte).
 -- v2.9.74 : sacs de sable et camouflages (isNoKill) ne sont plus comptes comme kills.
 -- v2.9.73 : avant, chaque impact declarait morts ET creditait tous les elements a moins de RayonDamaged,

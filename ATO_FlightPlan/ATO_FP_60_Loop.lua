@@ -5322,6 +5322,270 @@ if Multi.NbGroup >= 1 and not Debug.AfficheFlight then
 end
 end
 
+--= = = = = = = =  = = = = = = = = = =  = = = = = = = = = =  ==  = = =
+-- HELICOPTERES : altitudes selon le relief connu (LL_Positions : elevation / elevMax)
+--
+-- elevMax = relief maximum (m, arrondi au-dessus) dans les 3 km autour d'un point connu (fichier Active/LL_Positions.lua,
+-- rempli en jeu par DCE_RadioF10.lua et relu par DC_UpdateTargetlist.lua : LL_Positions est une globale).
+-- Ce bloc ne change AUCUNE fonction existante de ce fichier : il ajoute des "corrections apres coup" (voir les lignes
+-- AtoFP.xxx = WrapAfter(...) tout en bas). Pour revenir en arriere : supprimer ce bloc et remettre les lignes d'export d'origine.
+--
+--   Spawn en vol (AI)     : alt = ReliefAround(theatre, x, y, 1500) + ORBIT_MARGE (grille du theatre, UTIL_Relief.lua), BARO ;
+--                           meme valeur sur wp1 et sur les unites (pas d'etagement).
+--                           Grille absente / zone non scannee (nil) / relief + marge au-dessus du plafond du type :
+--                           pas de spawn en vol ici, le spawn est ramene au-dessus de sa base
+--                           (alt = relief de la base + ORBIT_MARGE) ; jamais d'altitude inventee.
+--   Orbite Assemble (heli): alt = elevMax du point de la base + ORBIT_MARGE, MSL (BARO), meme valeur sur le waypoint et sur la tache Orbit.
+--   wp1 des spawns en vol : Custom_Altitude('<groupName>', nil, 1), meme commande que sur les waypoints "Assemble".
+--   Journal               : une ligne par groupe d'helicopteres (AtoFP HELI ...) + une ligne par objectif au-dessus du plafond du type.
+local ORBIT_MARGE = 150			-- m ajoutes au relief max (orbite Assemble et spawn en vol)
+local HELI_RAYON_GRILLE = 1500	-- m : rayon lu dans la grille de relief du theatre autour du spawn (UTIL_Relief.lua)
+
+local heliInfo = setmetatable({}, { __mode = "k" })		-- infos par vol (cle = flight[f]) : altitudes calculees, sources, pour le journal
+local heliObjLogged = {}								-- objectifs deja signales (un seul message par type + objectif)
+
+local function Pack(...)
+	return { n = select("#", ...), ... }
+end
+
+-- WrapAfter(fonction, correction) : appelle la fonction d'origine (memes arguments, memes valeurs rendues),
+-- puis correction(res, ...) avec res = valeurs rendues (res[1], res[2]...) et les memes arguments.
+local function WrapAfter(orig, post)
+	return function(...)
+		local res = Pack(orig(...))
+		post(res, ...)
+		return unpack(res, 1, res.n)
+	end
+end
+
+-- plafond provisoire par type (m, MSL) : SA342 2000, Mi-24 3000 ; autres types : hHover de UTIL_Data, sinon 1500 (valeur deja utilisee par PrepParking)
+local function HeliCeiling(typeName)
+	local t = tostring(typeName)
+	if string.find(t, "SA342", 1, true) then return 2000 end
+	if string.find(t, "Mi-24", 1, true) then return 3000 end
+	if IsHelicopter[typeName] and IsHelicopter[typeName].hHover then return IsHelicopter[typeName].hHover end
+	return 1500
+end
+
+local function HeliBaseIsCarrier(baseName)
+	local b = db_airbases[baseName]
+	if not b then return false end
+	return (b.unitname ~= nil) or (string.match(baseName, "CV") ~= nil) or (string.match(baseName, "LHA") ~= nil)
+end
+
+-- point connu (meme x, y entiers) dans LL_Positions, ou nil
+local function LL_Find(x, y)
+	if not LL_Positions or not x or not y then return nil end
+	local fx = math.floor(x)
+	local fy = math.floor(y)
+	local bucket = LL_Positions[math.abs(fx)]
+	if bucket then
+		for _, p in pairs(bucket) do
+			if p.x == fx and p.y == fy then return p end
+		end
+	end
+	return nil
+end
+
+-- relief de la base : elevMax de son point connu, sinon elevation de db_airbases ; rend valeur, texte de la source (ou nil)
+local function HeliBaseRelief(baseName)
+	local b = db_airbases[baseName]
+	if not b then return nil, "base inconnue" end
+	local p = LL_Find(b.x, b.y)
+	if p and p.elevMax then return p.elevMax, "elevMax base" end
+	if b.elevation then return b.elevation, "elevation db_airbases" end
+	return nil, "pas de donnee"
+end
+
+-- Apres WpAttackPrep : altitude du Spawn en vol des helicopters IA (et du Departure qui le suit : meme altitude, meme type BARO)
+local function HeliSpawnFix(res, flight, f, role, altRole, is_helicopter, pn, w, waypoints)
+	if not is_helicopter then return end
+	local fl = flight[f]
+
+	-- Departure juste apres un spawn en vol : WpTypesSpeeds recopie l'altitude du spawn, mais WpAltitudeLand
+	-- marque tout Departure d'helico en RADIO (hauteur sol) : on lui redonne le meme type que le spawn (BARO)
+	if fl.route[w].id == "Departure" and w > 1 and heliInfo[fl] and heliInfo[fl].spawnAlt then
+		waypoints[w]["alt"] = waypoints[w - 1]["alt"]
+		waypoints[w]["alt_type"] = waypoints[w - 1]["alt_type"]
+		return
+	end
+
+	if fl.route[w].id ~= "Spawn" or w ~= 1 then return end
+	if fl.player or fl.client or fl.task == "SAR" then return end		-- joueurs/clients : jamais en vol ; SAR : sa propre logique d'alerte
+	if not waypoints[1] or waypoints[1]["type"] ~= "Turning Point" then return end
+
+	local ceiling = HeliCeiling(fl.type)
+	local info = { ceiling = ceiling }
+	heliInfo[fl] = info
+
+	local base = db_airbases[fl.base]
+	local baseRelief, baseSrc = HeliBaseRelief(fl.base)
+	local relief, src, relocate
+
+	if HeliBaseIsCarrier(fl.base) then
+		relief = baseRelief or 0								-- en mer : pas de relief
+		src = "porte-avions"
+	else
+		local around = ReliefAround and ReliefAround(camp.theatre, waypoints[1]["x"], waypoints[1]["y"], HELI_RAYON_GRILLE)
+		if around and around + ORBIT_MARGE <= ceiling then
+			relief = around
+			src = "grille relief 1.5 km autour du spawn"
+		elseif baseRelief and base and base.x and base.y then
+			relief = baseRelief
+			relocate = { x = base.x, y = base.y }
+			if around then
+				src = "repli : relief du spawn " .. around .. " m + marge > plafond -> ramene au-dessus de la base (" .. tostring(baseSrc) .. ")"
+			else
+				src = "repli : pas de donnee de grille au spawn -> ramene au-dessus de la base (" .. tostring(baseSrc) .. ")"
+			end
+		else
+			info.src = "repli : pas de donnee (spawn inchange)"
+			return
+		end
+	end
+
+	local alt = math.ceil(relief + ORBIT_MARGE)
+	if alt > ceiling then
+		info.capped = alt
+		alt = ceiling
+	end
+
+	waypoints[1]["alt"] = alt
+	waypoints[1]["alt_type"] = "BARO"
+	info.spawnAlt = alt
+	info.relief = relief
+	info.src = src
+	info.relocate = relocate
+end
+
+-- Apres WpStationAssemble : orbite Assemble des helicopters = elevMax de la base + ORBIT_MARGE, en MSL (BARO)
+local function HeliAssembleFix(res, flight, f, p, groupName, is_helicopter, pack, speed, w, waypoints)
+	if not is_helicopter then return end
+	local fl = flight[f]
+	if fl.route[w].id ~= "Assemble" then return end
+
+	local info = heliInfo[fl]
+	if not info then
+		info = { ceiling = HeliCeiling(fl.type) }
+		heliInfo[fl] = info
+	end
+
+	local relief, src = HeliBaseRelief(fl.base)
+	if not relief then
+		info.orbitSrc = "repli : pas de donnee (orbite inchangee)"
+		return
+	end
+
+	local alt = math.ceil(relief + ORBIT_MARGE)
+	waypoints[w]["alt"] = alt
+	waypoints[w]["alt_type"] = "BARO"
+	-- la tache Orbit ajoutee par WpStationAssemble : meme altitude (MSL)
+	for _, task in ipairs(waypoints[w]["task"]["params"]["tasks"]) do
+		if task["name"] == "orbit (id == Assemble)" and task["params"] and task["params"]["task"] and task["params"]["task"]["id"] == "Orbit" then
+			task["params"]["task"]["params"]["altitude"] = alt
+		end
+	end
+	info.orbitAlt = alt
+	info.orbitRelief = relief
+	info.orbitSrc = src
+end
+
+-- Apres FlightFrequencyAndGroup : spawn en vol des helicopters IA
+--   - si le spawn doit etre ramene au-dessus de sa base : positions des unites, wp1, group, cap, ETA suivantes
+--   - meme altitude (et meme type) sur wp1 et sur les unites : pas d'etagement vertical
+local function HeliGroupFix(res, flight, f, p, sideName, goupTaskTemp, groupName, isHumain, navTargetPoints, start_time, type_withData, units, waypoints)
+	local group = res[1]
+	local fl = flight[f]
+	local info = heliInfo[fl]
+	if isHumain or not group or not info or not info.spawnAlt then return end
+	if waypoints[1]["type"] ~= "Turning Point" then return end
+
+	if info.relocate then
+		local spacing = 330
+		for n = 1, #units do
+			units[n].x = ((p - 1) * spacing / 1.2) + ((f - 1) * spacing) + info.relocate.x + (spacing * n)
+			units[n].y = ((p - 1) * spacing / 1.2) + ((f - 1) * spacing) + info.relocate.y + (spacing * n)
+		end
+		waypoints[1].x = units[1].x
+		waypoints[1].y = units[1].y
+		group.x = units[1].x
+		group.y = units[1].y
+
+		if waypoints[2] then
+			local heading = math.atan2(waypoints[2].x - waypoints[1].x, waypoints[2].y - waypoints[1].y)
+			for n = 1, #units do
+				units[n].heading = heading
+				units[n].psi = -heading
+			end
+		end
+
+		-- ETA suivantes recalculees sur la nouvelle position, jusqu'au premier waypoint a ETA verrouillee (meme methode que l'anti-collision)
+		local etaFix = waypoints[1]["ETA"]
+		for w = 2, #waypoints do
+			if waypoints[w]["ETA_locked"] then break end
+			local speedFix = waypoints[w]["speed"] or fl.loadout.vCruise
+			if speedFix and speedFix > 0 then
+				etaFix = etaFix + (GetDistance(waypoints[w - 1], waypoints[w]) / speedFix)
+				waypoints[w]["ETA"] = etaFix
+			end
+		end
+	end
+
+	for n = 1, #units do
+		units[n].alt = waypoints[1]["alt"]
+		units[n].alt_type = waypoints[1]["alt_type"]
+	end
+end
+
+-- Avant FlightInsertInMission : Custom_Altitude sur wp1 (spawn en vol, helicopters IA) + lignes de journal
+local function HeliFinish(flight, f, p, sideName, group, groupName, groupRTB, isHumain, is_helicopter, baseIsCarrier)
+	if not is_helicopter then return end
+	local fl = flight[f]
+	local info = heliInfo[fl] or {}
+	local ceiling = info.ceiling or HeliCeiling(fl.type)
+	local wp1 = group.route.points[1]
+
+	local airStart = wp1 ~= nil and wp1["type"] == "Turning Point" and wp1["action"] == "Turning Point"
+
+	if airStart and not fl.client and not fl.player and wp1["task"] and wp1["task"]["params"] and wp1["task"]["params"]["tasks"] then
+		local task_entry = {
+			["enabled"] = true,
+			["auto"] = false,
+			["id"] = "WrappedAction",
+			["number"] = #wp1["task"]["params"]["tasks"] + 1,
+			["params"] =
+			{
+				["action"] = {
+					["id"] = "Script",
+					["params"] = {
+						["command"] = string.format("Custom_Altitude('%s', nil, %s)", groupName, tostring(1)),
+					},
+				},
+			},
+		}
+		table.insert(wp1["task"]["params"]["tasks"], task_entry)
+	end
+
+	local spawnTxt = "sol"
+	if airStart then spawnTxt = tostring(wp1["alt"]) .. " " .. tostring(wp1["alt_type"]) end
+	local txt = "AtoFP HELI " .. tostring(groupName) .. " | " .. tostring(fl.type)
+		.. " | orbite Assemble: " .. (info.orbitAlt and (tostring(info.orbitAlt) .. " BARO (relief " .. tostring(info.orbitRelief) .. ", " .. tostring(info.orbitSrc) .. ")") or ("inchangee (" .. tostring(info.orbitSrc or "pas d'Assemble") .. ")"))
+		.. " | spawn: " .. spawnTxt .. " (" .. tostring(info.src or "pas de calcul de relief") .. ")"
+	if info.relief then txt = txt .. " | relief utilise " .. tostring(info.relief) end
+	if info.capped then txt = txt .. " | PLAFONNE a " .. tostring(ceiling) .. " (besoin " .. tostring(info.capped) .. ")" end
+	AddLog(txt)
+
+	-- objectif au-dessus du plafond du type : signale (pas interdit pour l'instant)
+	local tgt = fl.target
+	if tgt and tgt.elevation and tgt.elevation > ceiling then
+		local key = tostring(fl.type) .. "|" .. tostring(fl.target_name)
+		if not heliObjLogged[key] then
+			heliObjLogged[key] = true
+			AddLog("AtoFP HELI objectif au-dessus du plafond : " .. tostring(fl.target_name) .. " elevation " .. tostring(tgt.elevation) .. " m > plafond " .. tostring(ceiling) .. " m (" .. tostring(fl.type) .. ")")
+		end
+	end
+end
+
 
 -- Export vers ATO_FlightPlan.lua (dans l'ordre d'exécution)
 AtoFP.PrepBaseAndModules = PrepBaseAndModules
@@ -5333,21 +5597,25 @@ AtoFP.WpSpecialCases = WpSpecialCases
 AtoFP.WpTypesSpeeds = WpTypesSpeeds
 AtoFP.WpAltitudeLand = WpAltitudeLand
 AtoFP.WpDepartureSpawn = WpDepartureSpawn
-AtoFP.WpAttackPrep = WpAttackPrep
+AtoFP.WpAttackPrep = WrapAfter(WpAttackPrep, HeliSpawnFix)							-- hélicos : altitude du spawn en vol (relief connu)
 AtoFP.WpIpAttack = WpIpAttack
 AtoFP.WpTaskByRole = WpTaskByRole
-AtoFP.WpStationAssemble = WpStationAssemble
+AtoFP.WpStationAssemble = WrapAfter(WpStationAssemble, HeliAssembleFix)			-- hélicos : orbite Assemble (relief de la base)
 AtoFP.WpSeadEgressRecon = WpSeadEgressRecon
 AtoFP.WpHumanBriefing = WpHumanBriefing
 AtoFP.FlightAfterWaypoints = FlightAfterWaypoints
 AtoFP.FlightCreateUnits = FlightCreateUnits
 AtoFP.FlightDatalink = FlightDatalink
-AtoFP.FlightFrequencyAndGroup = FlightFrequencyAndGroup
+AtoFP.FlightFrequencyAndGroup = WrapAfter(FlightFrequencyAndGroup, HeliGroupFix)	-- hélicos : spawn au-dessus de la base si pas de donnée, pas d'étagement d'altitude
 AtoFP.FlightGroupAndSpawn = FlightGroupAndSpawn
 AtoFP.FlightSarAlert = FlightSarAlert
 AtoFP.FlightInterceptAwacs = FlightInterceptAwacs
 AtoFP.FlightPedroSar = FlightPedroSar
 AtoFP.FlightStartAndCallsign = FlightStartAndCallsign
 AtoFP.FlightRecovery = FlightRecovery
-AtoFP.FlightInsertInMission = FlightInsertInMission
+AtoFP.FlightInsertInMission = function(...)											-- hélicos : Custom_Altitude sur wp1 + journal, puis insertion d'origine
+	HeliFinish(...)
+	return FlightInsertInMission(...)
+end
 AtoFP.FlightTriggersAndDebug = FlightTriggersAndDebug
+AtoFP.heliInfo = heliInfo														-- lu par spawnOn (ATO_FP_40_Spawn.lua)

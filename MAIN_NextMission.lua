@@ -10,7 +10,7 @@
 -- Reglages dans MemTrace (actif = false coupe tout).
 if not MemTrace then
 	MemTrace = {
-		actif   = false,					--false = plus aucune ligne [MEM]
+		actif   = false,				--false = plus aucune ligne [MEM]
 		fichier = "Debug/Memory.log",	--log DEDIE a la memoire (uniquement des lignes [MEM]) ; nil = pas d'ecriture disque
 		console = true,					--false = rien dans la console, tout reste dans le fichier
 		top     = 12,					--nb de gros globaux listes dans un snapshot (0 = pas de liste, plus rapide)
@@ -368,7 +368,7 @@ local misStr = zipFile:unzReadAllCurrentFile()
 local misStrFunc = loadstring(misStr)()
 --déjà appeler par LoadFileAndUpdate(), et ceci ecrase le mission["start_time"]
 --attention, pour que la mission ne démarre pas a l'heure de base_mission, il faut ça:
-mission["start_time"] = camp.time																--set mission start time
+mission["start_time"] = camp.time							--set mission start time
 
 
 zipFile:unzLocateFile('options')
@@ -480,7 +480,7 @@ end
 local addTriggersZOne
 local destN = 0
 for scen_name, scen in pairs(oob_scen) do									--iterate through destroyed scenery objects
-	if destN <= 5 and scen.x and scen.y then																--destroyed scenery object has x and z coordinates
+	if destN <= 5 and scen.x and scen.y then															--destroyed scenery object has x and z coordinates
 
 		local isForest = false
 		if scen.sceneryTypeName and string.find(scen.sceneryTypeName, "FOREST")  then
@@ -623,7 +623,7 @@ local function addFileTrigger(filename, cond0, predicate1, predicate2)
 	mapResource["ResKey_Action_" .. mission.maxDictId] = filename
 	mission.trig.funcStartup[trig_n] = "if mission.trig.conditions[" .. trig_n .. "]() then mission.trig.actions[" .. trig_n .. "]() end"
 	mission.trig.flag[trig_n] = true
-	mission.trig.conditions[trig_n] = cond																						--"return(true)"
+	mission.trig.conditions[trig_n] = cond																				--"return(true)"
 	--							[1] = "a_do_script_file(getValueResourceByKey(\"ResKey_Action_6\"));",
 	if predicate2 == "a_out_sound_c" then
 		mission.trig.actions[trig_n] = "a_out_sound_c(\"\", getValueResourceByKey(\"ResKey_Action_" .. mission.maxDictId .. "\"), 0);"
@@ -684,7 +684,7 @@ function AddFileTriggerTempo(arg_filename, arg_time, arg_predicat0, arg_actionPr
 				}
 			}
 			--ref:		a_do_script(\"ctld.JTACAutoLase('JTAC1', 1688, true,\\\"all\\\",1)\");a_do_script(\"ctld.JTACAutoLase(
-			s = s.."a_do_script(\\\"ctld.JTACAutoLase(\\\\'\"..value.NameJTAC..\"\\\\', 1688, true,\\\"all\\\",1));"
+			s = s.."a_do_script(\\\"ctld.JTACAutoLase(\\\\'"..value.NameJTAC.."\\\\', 1688, true,\\\"all\\\",1));"
 		end
 
 		table.insert(table_trigrulesAction, trigrulesAction)
@@ -783,16 +783,44 @@ local function makePayloadRestricted()
 end
 
 
+
+-- Reglages internes (modifies par DCE_Manager, pas dans conf_mod)
+SCAN_RELIEF = false								-- true : DCE_ScanRelief.lua est injecte et lance au debut de la mission (il ecrase DATA\DCE_ReliefData_<theatre>.lua)
+INJECT_RELIEF_IN_MIZ = true						-- true : ancien fichier de relief injecte dans le .miz (DCE_Altitude l'y lit encore) ; passer a false apres validation, puis supprimer les lignes protegees ci-dessous
+
 addFileTrigger("DCE_Util_Common.lua")							-- Chantier A DCE InGame : utilitaires génériques (avant tout le reste)
 addFileTrigger("DCE_Altitude.lua")								-- Custom_Altitude (sorti de DCE_CustomTasksScript), dépend de DCE_Util_Common
+
+if os.getenv("DCEM_SCAN_RELIEF") == "1" then SCAN_RELIEF = true end
+
+if SCAN_RELIEF then
+	addFileTrigger("DCE_ScanRelief.lua")							-- outil de creation de la grille : lance a MISSION START, ecrit dans DATA
+end
+
+--relief : donnees du theatre (DCE_ReliefData_<theatre>.lua), injectees seulement si le fichier existe dans Mission Scripts
+--ReliefDataFile reste nil si le theatre n'a pas de fichier : ni trigger, ni ajout au .miz, aucune erreur
+ReliefDataFile = nil
+if INJECT_RELIEF_IN_MIZ then		--ancien chemin : a supprimer en entier quand INJECT_RELIEF_IN_MIZ passe a false
+	local theatreName = mission.theatre				--nom DCS d'origine, avec majuscule ("Caucasus", "Kola") : meme ecriture que les noms de fichiers
+	if type(theatreName) == "string" and theatreName ~= "" then
+		local fileName = "DCE_ReliefData_"..theatreName..".lua"
+		local f = io.open("../../../ScriptsMod."..VersionPackageICM.."/Mission Scripts/"..fileName, "rb")
+		if f then
+			f:close()
+			ReliefDataFile = fileName
+		end
+	end
+end
+if ReliefDataFile then addFileTrigger(ReliefDataFile) end
+
 addFileTrigger("DCE_Convoys.lua")       -- Logistics wargame : spawn convois depuis campL.wargame_convoys
 addFileTrigger("camp_status.lua")
 addFileTrigger("DCE_Airlift.lua")       -- Logistics wargame : logistique aerienne (zones, stationnaire IA, menu F10 joueur)
-addFileTrigger("DCE_RadioF10.lua")																-- Renomme depuis AddCommandRadioF10.lua
-addFileTrigger("DCE_Background.lua")																-- Chantier B2 DCE InGame : sous-systèmes tâche de fond (avoidArea, EWR, CarrierDeckMonitor...)
+addFileTrigger("DCE_RadioF10.lua")														-- Renomme depuis AddCommandRadioF10.lua
+addFileTrigger("DCE_Background.lua")														-- Chantier B2 DCE InGame : sous-systèmes tâche de fond (avoidArea, EWR, CarrierDeckMonitor...)
 addFileTrigger("DCE_EventsTracker.lua")
-addFileTrigger("Fuel_Check.lua")																				-- Norman99 Modification	M57
-addFileTrigger("ATC_ShutUp_GENERIC.lua")																		-- Psyko Modification		M59
+addFileTrigger("Fuel_Check.lua")																			-- Norman99 Modification	M57
+addFileTrigger("ATC_ShutUp_GENERIC.lua")													-- Psyko Modification		M59
 addFileTrigger("GCIdata.lua")
 addFileTrigger("DCE_GCIscript.lua")
 addFileTrigger("DCE_ARM_Defence_Script.lua")
@@ -800,12 +828,12 @@ addFileTrigger("DCE_CustomTasksScript.lua")
 addFileTrigger("DCE_CarrierIntoWindScript.lua")
 addFileTrigger("DCE_Pedro.lua")
 addFileTrigger("DCE_SAR.lua")
-addFileTrigger("DCE_Cercle_City.lua")
+-- addFileTrigger("DCE_Cercle_City.lua")						-- systeme Cercle City arrete pour l'instant (voir aussi le zipAddFile plus bas)
 addFileTrigger("DCE_AirGroundAttackScript.lua")
 addFileTrigger("DCE_bombOnRunway.lua")
 addFileTrigger("beacon.ogg", nil, nil, "a_out_sound_c")
 addFileTrigger("beaconsilent.ogg", nil, nil, "a_out_sound_c")
--- AddFileTrigger("CG_ArtySpotter.lua")																		--https://www.digitalcombatsimulator.com/fr/files/3339128/
+-- AddFileTrigger("CG_ArtySpotter.lua")										--https://www.digitalcombatsimulator.com/fr/files/3339128/
 
 
 
@@ -833,9 +861,9 @@ end
 --weather
 mission.weather = WeatherParams
 
-camp.SC_FullPlaneOnDeck = mission_ini.SC_FullPlaneOnDeck																-- modification M37.d SuperCarrier
-camp.CV_Vmax = Data_configuration.CV_Vmax																			-- modification M37.d SuperCarrier
-camp.CV_windDeck = Data_configuration.CV_windDeck																	-- modification M37.d SuperCarrier
+camp.SC_FullPlaneOnDeck = mission_ini.SC_FullPlaneOnDeck															-- modification M37.d SuperCarrier
+camp.CV_Vmax = Data_configuration.CV_Vmax													-- modification M37.d SuperCarrier
+camp.CV_windDeck = Data_configuration.CV_windDeck													-- modification M37.d SuperCarrier
 camp.CV_despawnAfterLanding = Data_configuration.CV_despawnAfterLanding												-- modification M18.e despawn (e: option confMod)
 camp.SC_CarrierIntoWind = string.lower(mission_ini.SC_CarrierIntoWind)												-- modification M36.d	MenuRadio request manual TurnIntoWind
 camp.debug = Debug.debug
@@ -982,6 +1010,9 @@ if MissionInstance >= 2 then
 
 end
 
+Include("UTIL_Relief.lua")
+LoadRelief(camp.theatre)										--une fois par generation, avant tout calcul d'altitude ; absent = journal + replis, jamais d'altitude inventee
+
 PayloadRestricted = makePayloadRestricted()
 
 
@@ -1014,7 +1045,7 @@ end
 	Include("ATO_PlayerAssign.lua")
 
 	if HoDumpATO then HoDumpATO("APRES ATO_PlayerAssign : VERDICT (IA / joueur / client)", true) end
-	
+
 	Include("ATO_Timing.lua")
 	Include("ATO_FlightPlan.lua")
 
@@ -1070,7 +1101,7 @@ Include("UTIL_Debug.lua")
 camp["groundthreats"] = groundthreats
 
 
-mission.currentKey = 1500000																--not clear how this works but is required for multiplyer clients to be available for selection on mission start
+mission.currentKey = 1500000											--not clear how this works but is required for multiplyer clients to be available for selection on mission start
 
 --########   1   ##############
 --########   1   ##############
@@ -1273,8 +1304,8 @@ groupId = {}
 uniId = {}
 name = {}
 
-for _, side in pairs(mission.coalition) do																--iterate through sides
-	for _, country_ in pairs(side.country) do																--iterate through countries
+for _, side in pairs(mission.coalition) do															--iterate through sides
+	for _, country_ in pairs(side.country) do															--iterate through countries
 		for _, categorie_ in pairs(country_) do
 			if type(categorie_) == "table" and categorie_.group then
 				for _, group in pairs(categorie_) do
@@ -1317,8 +1348,8 @@ end
 --supprime les informations de DCE dans le fichier mission
 
 if Debug.allUnhide then
-	for _, side in pairs(mission.coalition) do																--iterate through sides
-		for _, country_ in pairs(side.country) do																--iterate through countries
+	for _, side in pairs(mission.coalition) do															--iterate through sides
+		for _, country_ in pairs(side.country) do															--iterate through countries
 			for _, categorie_ in pairs(country_) do
 				if type(categorie_) == "table" and categorie_.group then
 					for _, groups in pairs(categorie_) do
@@ -1628,9 +1659,9 @@ local campL = {
 	--weather
 	weather = WeatherParams,
 
-	SC_FullPlaneOnDeck = mission_ini.SC_FullPlaneOnDeck,																-- modification M37.d SuperCarrier
-	CV_Vmax = Data_configuration.CV_Vmax,																			-- modification M37.d SuperCarrier
-	CV_windDeck = Data_configuration.CV_windDeck,																	-- modification M37.d SuperCarrier
+	SC_FullPlaneOnDeck = mission_ini.SC_FullPlaneOnDeck,										-- modification M37.d SuperCarrier
+	CV_Vmax = Data_configuration.CV_Vmax,													-- modification M37.d SuperCarrier
+	CV_windDeck = Data_configuration.CV_windDeck,													-- modification M37.d SuperCarrier
 	CV_despawnAfterLanding = Data_configuration.CV_despawnAfterLanding,												-- modification M18.e despawn (e: option confMod)
 	SC_CarrierIntoWind = string.lower(mission_ini.SC_CarrierIntoWind),												-- modification M36.d	MenuRadio request manual TurnIntoWind
 
@@ -1730,7 +1761,7 @@ if PlayerFlight then
 	gciFile:close()
 
 	local cmpStr = "camp = " .. TableSerialization(camp, 0)
-	local cmpFile = io.open("Active/camp_status.lua", "w") or error("Failed to open debug file")														--campaign status file
+	local cmpFile = io.open("Active/camp_status.lua", "w") or error("Failed to open debug file")																--campaign status file
 	cmpFile:write(cmpStr)
 	cmpFile:close()
 
@@ -1767,13 +1798,13 @@ if PlayerFlight then
 
 	local miz
 
-	if Firstmission_flag then																--is true if script is launched from GenerateFirstMission.lua
+	if Firstmission_flag then											--is true if script is launched from GenerateFirstMission.lua
 		if not (mission_ini.backupAllMissionFiles and mission_ini.backupAllMissionFiles == true) then
 			os.remove("../"..camp.title.."/Debriefing/"..camp.title.."_first"..NbMission..".miz")
 		end
 		os.rename("../"..camp.title.."_first.miz", "../"..camp.title.."/Debriefing/"..camp.title.."_first"..NbMission..".miz")
 		miz = minizip.zipCreate("../" .. camp.title .. "_first.miz")					--create the first campaign mission
-	else																				--is false if script is launched from Debrief_Master.lua
+	else																--is false if script is launched from Debrief_Master.lua
 		if Skipmission_flag then
 			os.remove( "../"..camp.title.."/Debriefing/"..camp.title.."_ongoing"..NbMission..".miz")
 		end
@@ -1826,6 +1857,12 @@ if PlayerFlight then
 	miz:zipAddFile("l10n/DEFAULT/DCE_CarrierIntoWindScript.lua", "../../../ScriptsMod."..VersionPackageICM.."/Mission Scripts/DCE_CarrierIntoWindScript.lua")
 	miz:zipAddFile("l10n/DEFAULT/DCE_Util_Common.lua", "../../../ScriptsMod."..VersionPackageICM.."/Mission Scripts/DCE_Util_Common.lua")					-- Chantier A DCE InGame
 	miz:zipAddFile("l10n/DEFAULT/DCE_Altitude.lua", "../../../ScriptsMod."..VersionPackageICM.."/Mission Scripts/DCE_Altitude.lua")
+	if SCAN_RELIEF then
+		miz:zipAddFile("l10n/DEFAULT/DCE_ScanRelief.lua", "../../../ScriptsMod."..VersionPackageICM.."/Mission Scripts/DCE_ScanRelief.lua")
+	end
+	if ReliefDataFile then
+		miz:zipAddFile("l10n/DEFAULT/"..ReliefDataFile, "../../../ScriptsMod."..VersionPackageICM.."/Mission Scripts/"..ReliefDataFile)
+	end
 	miz:zipAddFile("l10n/DEFAULT/DCE_Convoys.lua", "../../../ScriptsMod."..VersionPackageICM.."/Mission Scripts/DCE_Convoys.lua")
 	miz:zipAddFile("l10n/DEFAULT/DCE_Airlift.lua", "../../../ScriptsMod."..VersionPackageICM.."/Mission Scripts/DCE_Airlift.lua")
 	miz:zipAddFile("l10n/DEFAULT/DCE_RadioF10.lua", "../../../ScriptsMod."..VersionPackageICM.."/Mission Scripts/DCE_RadioF10.lua")					-- Renomme depuis AddCommandRadioF10.lua (Modification M29)
@@ -1838,9 +1875,10 @@ if PlayerFlight then
 	-- miz:zipAddFile("l10n/DEFAULT/FlightPlan_Generator_Debug.txt", "Debug/FlightPlan_Generator_Debug.txt")
 	miz:zipAddFile("l10n/DEFAULT/DCE_SAR.lua", "../../../ScriptsMod."..VersionPackageICM.."/Mission Scripts/DCE_SAR.lua")
 
-	if camp.theatre  == "Caucasus" then
-		miz:zipAddFile("l10n/DEFAULT/DCE_Cercle_City.lua", "../../../ScriptsMod."..VersionPackageICM.."/Mission Scripts/DCE_Cercle_City.lua")
-	end
+	--systeme Cercle City arrete pour l'instant : DCE_Cercle_City.lua n'est plus ajoute au .miz (ni charge, voir plus haut)
+	-- if camp.theatre  == "Caucasus" then
+	-- 	miz:zipAddFile("l10n/DEFAULT/DCE_Cercle_City.lua", "../../../ScriptsMod."..VersionPackageICM.."/Mission Scripts/DCE_Cercle_City.lua")
+	-- end
 
 	miz:zipAddFile("l10n/DEFAULT/DCE_bombOnRunway.lua", "../../../ScriptsMod."..VersionPackageICM.."/Mission Scripts/DCE_bombOnRunway.lua")
 	miz:zipAddFile("l10n/DEFAULT/CG_ArtySpotter.lua", "../../../ScriptsMod."..VersionPackageICM.."/Mission Scripts/CG_ArtySpotter.lua")
@@ -1857,10 +1895,10 @@ if PlayerFlight then
 	miz:zipAddFile("l10n/DEFAULT/ejectionRadioBeacon.ogg", "../../../ScriptsMod."..VersionPackageICM.."/Mission Scripts/ejectionRadioBeacon.ogg")
 
 	if mission_ini.load_mist then
-		miz:zipAddFile("l10n/DEFAULT/mist.lua", "../../../ScriptsMod."..VersionPackageICM.."/Mission Scripts/mist.lua")																-- modification M60 CTLD
+		miz:zipAddFile("l10n/DEFAULT/mist.lua", "../../../ScriptsMod."..VersionPackageICM.."/Mission Scripts/mist.lua")							-- modification M60 CTLD
 	end
 	if mission_ini.load_CTLD then
-		miz:zipAddFile("l10n/DEFAULT/CTLD.lua", "../../../ScriptsMod."..VersionPackageICM.."/Mission Scripts/CTLD.lua")																-- modification M60 CTLD
+		miz:zipAddFile("l10n/DEFAULT/CTLD.lua", "../../../ScriptsMod."..VersionPackageICM.."/Mission Scripts/CTLD.lua")							-- modification M60 CTLD
 	end
 
 
@@ -1973,14 +2011,14 @@ end
 
 
 if Debug.debug then
-	local data_str = "campL = " .. TableSerialization(campL, 0)																--make a string
+	local data_str = "campL = " .. TableSerialization(campL, 0)							--make a string
 	local dataFile = io.open("Debug/campL.lua", "w") or error("Failed to open debug file")
-	dataFile:write(data_str)																											--save new data
+	dataFile:write(data_str)											--save new data
 	dataFile:close()
 
-	data_str = "mapResource = " .. TableSerialization(mapResource, 0)																	--make a string
+	data_str = "mapResource = " .. TableSerialization(mapResource, 0)									--make a string
 	dataFile = io.open("Debug/mapResource.lua", "w") or error("Failed to open debug file")
-	dataFile:write(data_str)																											--save new data
+	dataFile:write(data_str)											--save new data
 	dataFile:close()
 end
 
@@ -1988,24 +2026,24 @@ end
 table.sort(oob_air.blue, function(a, b) return a.type:upper() < b.type:upper() end)
 table.sort(oob_air.red, function(a, b) return a.type:upper() < b.type:upper() end)
 
-local air_str = "oob_air = " .. TableSerialization(oob_air, 0)																--make a string
+local air_str = "oob_air = " .. TableSerialization(oob_air, 0)							--make a string
 local airFile = io.open("Active/oob_air.lua", "w") or error("Failed to open debug file")
-airFile:write(air_str)																											--save new data
+airFile:write(air_str)											--save new data
 airFile:close()
 
-local ground_str = "oob_ground = " .. TableSerialization(oob_ground, 0)																--make a string
+local ground_str = "oob_ground = " .. TableSerialization(oob_ground, 0)							--make a string
 local groundFile = io.open("Active/oob_ground.lua", "w") or error("Failed to open debug file")
-groundFile:write(ground_str)																									--save new data
+groundFile:write(ground_str)											--save new data
 groundFile:close()
 
-local tgt_str = "targetlist = " .. TableSerialization(targetlist, 0)																--make a string
+local tgt_str = "targetlist = " .. TableSerialization(targetlist, 0)							--make a string
 local tgtFile = io.open("Active/targetlist.lua", "w") or error("Failed to open debug file")
-tgtFile:write(tgt_str)																											--save new data
+tgtFile:write(tgt_str)											--save new data
 tgtFile:close()
 
-local scen_str = "oob_scen = " .. TableSerialization(oob_scen, 0)																	--make a string
+local scen_str = "oob_scen = " .. TableSerialization(oob_scen, 0)									--make a string
 local scenFile = io.open("Active/oob_scen.lua", "w") or error("Failed to open debug file")
-scenFile:write(scen_str)																										--save new data
+scenFile:write(scen_str)											--save new data
 scenFile:close()
 
 local trigStr = "camp_triggers = " .. TableSerializationAG_triggers(camp_triggers, 0)
@@ -2013,14 +2051,14 @@ local trigFile = io.open("Active/camp_triggers.lua", "w") or error("Failed to op
 trigFile:write(trigStr)
 trigFile:close()
 
-local miss_str = "last_Mission = " .. TableSerialization(mission, 0, { writeNumericTable = true })																--make a string
+local miss_str = "last_Mission = " .. TableSerialization(mission, 0, { writeNumericTable = true })							--make a string
 local missFile = io.open("Active/last_Mission.lua", "w") or error("Failed to open debug file")
-missFile:write(miss_str)																								--save new data
+missFile:write(miss_str)											--save new data
 missFile:close()
 
 local loadout_str = "Loadouts_archive = " .. TableSerialization(LoadoutsList, 0)	--make a string
 local loadoutFile = io.open("Active/Loadouts_archive.lua", "w") or error("Failed to open debug file")
-loadoutFile:write(loadout_str)																									--save new data
+loadoutFile:write(loadout_str)											--save new data
 loadoutFile:close()
 
 if DbgBaseTrace then DbgBaseTrace("MAIN_NextMission: avant ecriture Active/db_airbases") end	-- DIAG
@@ -2031,9 +2069,9 @@ trigFile:write(airbases_Str)
 trigFile:close()
 
 if camp_ZoneSAR then
-	local ZoneSAR_str = "camp_ZoneSAR = " .. TableSerialization(camp_ZoneSAR, 0)																--make a string
+	local ZoneSAR_str = "camp_ZoneSAR = " .. TableSerialization(camp_ZoneSAR, 0)							--make a string
 	local ZoneSARFile = io.open("Active/camp_ZoneSAR.lua", "w") or error("Failed to open debug file")
-	ZoneSARFile:write(ZoneSAR_str)																										--save new data
+	ZoneSARFile:write(ZoneSAR_str)											--save new data
 	ZoneSARFile:close()
 end
 

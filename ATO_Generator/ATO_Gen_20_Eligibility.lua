@@ -81,6 +81,113 @@ function checkWeatherEligibility(draftContext, currentLoadout, isDebugMode)
 	return weatherEligible
 end
 
+-- =====================================================================================================
+-- BLOC 1' : ATO_Gen_20_Eligibility.lua (a inserer avant checkAttributeEligibility, remplace le BLOC 1 precedent)
+-- =====================================================================================================
+
+-- ============================================================================
+-- HELICOPTERES : une cible plus haute que le plafond OGE (hHover) est refusee des le depart
+-- (au meme niveau que les attributs / la meteo), pas apres le calcul de route.
+--   - altitude de la cible : target.elevation (LL_Positions), sinon pos.altiLand / z (pilote ejecte), sinon inconnue = pas de filtre
+--   - plafond : hHover du loadout, sinon hHover de Data_divers[type], sinon inconnu = pas de filtre
+--   - joueur / client : plafond +50 %, et l'ecart est annonce dans le briefing (RelaxedLimits, voir AnnounceRelaxedLimits)
+-- HELI_CEILING_FILTER = false : plus aucun filtre d'altitude.
+-- ============================================================================
+if HELI_CEILING_FILTER == nil then HELI_CEILING_FILTER = true end
+
+local HELI_CEILING_PLAYER_COEF = 1.5
+local heliLogged = {}		--une seule ligne de journal par type / cible et par passe
+
+--plafond OGE (m, MSL) : hHover du loadout, sinon celui du type (Data_divers), sinon nil (inconnu)
+function HeliCeilingOf(unitType, loadout)
+	if loadout and loadout.hHover then return loadout.hHover end
+	local d = Data_divers and Data_divers[unitType]
+	if d and d.hHover then return d.hHover end
+	return nil
+end
+
+--altitude (m) de la cible, nil si inconnue
+function HeliTargetAlt(target)
+	if target.elevation then return target.elevation end
+	if target.pos and target.pos.altiLand then return target.pos.altiLand end
+	if target.z then return target.z end
+	return nil
+end
+
+--vrai si l'escadrille a au moins un loadout de cette tache capable d'atteindre la cible (utilise par RecomputeSelectedUnitSAR)
+--un loadout dont le plafond est inconnu compte comme "peut atteindre" (pas de filtre)
+function HeliSquadCanReach(unit, task, target)
+	if not HELI_CEILING_FILTER or not IsHelicopter[unit.type] then return true end
+
+	local alt = HeliTargetAlt(target)
+	if not alt then return true end
+
+	local coef = 1
+	if unit.player or unit.client then coef = HELI_CEILING_PLAYER_COEF end
+
+	local list = LoadoutsList[unit.type] and LoadoutsList[unit.type][task]
+	if not list then return true end
+
+	local nbLoadout = 0
+	for loadoutName, l in pairs(list) do
+		if type(l) == "table" then
+			nbLoadout = nbLoadout + 1
+			local ceiling = HeliCeilingOf(unit.type, l)
+			if not ceiling or alt <= ceiling * coef then return true end
+		end
+	end
+
+	return nbLoadout == 0
+end
+
+--test d'un draft : vrai si l'helico peut atteindre la cible
+local function HeliCeilingOk(draftContext, currentLoadout, target, unit)
+
+	if not HELI_CEILING_FILTER or not IsHelicopter[unit.type] then return true end
+
+	local alt = HeliTargetAlt(target)
+
+	if not alt then
+		local key = "alt|"..tostring(target.titleName)
+		if not heliLogged[key] then
+			heliLogged[key] = true
+			AddLog("AtoG HELI plafond : altitude inconnue pour la cible "..tostring(target.titleName).." (pas de filtre)")
+		end
+		return true
+	end
+
+	local ceiling = HeliCeilingOf(unit.type, currentLoadout)
+
+	if not ceiling then
+		local key = "type|"..tostring(unit.type)
+		if not heliLogged[key] then
+			heliLogged[key] = true
+			AddLog("AtoG HELI plafond : hHover inconnu pour "..tostring(unit.type).." (ni loadout, ni Data_divers) : pas de filtre")
+		end
+		return true
+	end
+
+	if alt <= ceiling then return true end
+
+	local data = {
+		target = target.titleName,
+		loadout = currentLoadout.name,
+		unitType = unit.type,
+		alt = math.floor(alt),
+		ceiling = math.floor(ceiling),
+	}
+
+	--joueur / client : plafond +50 %, annonce dans le briefing
+	if (unit.player or unit.client) and alt <= ceiling * HELI_CEILING_PLAYER_COEF then
+		recordRelaxedLimit(unit.name, "heliCeiling", data)
+		return true
+	end
+
+	rejectStep(draftContext, "heliCeiling", "heli_target_above_ceiling", data, "BLOCK_A", SafeGetLine())
+	return false
+end
+
+
 function checkAttributeEligibility(draftContext, currentLoadout, target, draftId, unit, isDebugModeA3)
 
 	local debugLocal = " "..currentLoadout.name
@@ -123,12 +230,18 @@ function checkAttributeEligibility(draftContext, currentLoadout, target, draftId
         end
 	end
 
+	--helicoptere : la cible ne doit pas etre au-dessus du plafond du type (+50 % pour un joueur)
+	if attributeEligible and not HeliCeilingOk(draftContext, currentLoadout, target, unit) then
+		attributeEligible = false
+	end
+
 	if isDebugModeA3 then
 		debugLog("draftId"..draftId.." AtoG passe A_10 checkLoadoutEligibility() debugLocal: "..tostring(debugLocal))
 	end
 
 	return attributeEligible
 end
+
 
 function computeTOTWindow(draftContext, currentLoadout, Daytime, mission_ini, camp, task, draftId, isDebugModeA2)
 

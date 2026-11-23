@@ -5,7 +5,9 @@
 --Ce fichier utilise les globales debuGenTxt, denom_NeDonnePasTOUT, multipackByTargetName, status_counter_ATO definies dans ATO_Gen_Main.lua AVANT cet Include, et cree la globale ATO.
 -------------------------------------------------------------------------------------------------------
 if not versionDCE then versionDCE = {} end
-versionDCE["ATO_Gen_60_Package.lua"] = "1.21.141"
+versionDCE["ATO_Gen_60_Package.lua"] = "1.21.142"
+--1.21.142 : MINSCORE_START (etape 2a du minscore adaptatif, voir MinscoreStartAdjust) : a la 1re mission, vols bas / helicos sans SAM ni AAA connu = minscore ignore ;
+--           les autres vols = minscore divise par MINSCORE_START_DIV, qui remonte jusqu'a la normale en MINSCORE_START_MISSIONS missions. MINSCORE_START = false desactive tout.
 --1.21.141 : MP_CIBLE_RESERVEE (pas de package IA classique sur la cible MP), complement hors plafond prorata, candidats complement = drafts sans vol cree.
 --1.21.140 : trace MP (MpTrace, voir ATO_Gen_30_Sorties.lua) : decision de chaque draft sur la cible MP, vols crees, complements.
 --1.21.138 : MP (client) + complement IA. Chercher "MP_SERVED" et "MP_COMPLEMENT" pour retrouver les modifications.
@@ -17,6 +19,15 @@ versionDCE["ATO_Gen_60_Package.lua"] = "1.21.141"
 --  - MP_IGNORE_STOCK (defini dans ATO_Gen_30_Sorties.lua) : le nombre demande par le client n'est plus limite par le stock.
 MP_NEED_RATIO = MP_NEED_RATIO or 0.5		--besoin d'une cible en firepower pour un MP : min + (max - min) * ratio (0 = min, 1 = max)
 MP_COMPLEMENT_TASKS = MP_COMPLEMENT_TASKS or { ["Strike"] = true, ["Anti-ship Strike"] = true, ["Runway Attack"] = true }	--taches ou l'IA complete le MP
+
+--MINSCORE_START : minscore allege en debut de campagne (etape 2a ; la suite, etape 2b, utilisera camp.lossZones)
+--Pourquoi: a la 1re mission le retour d'experience n'existe pas encore ; un minscore plein bloque des vols (ex: Mi-24P rouges, menace aerienne elevee) qui n'approchent aucun SAM / AAA connu.
+--A ajuster ici, sans toucher au reste du fichier. Rien dans conf_mod.
+if MINSCORE_START == nil then MINSCORE_START = true end		--false = aucun effet (comportement d'avant)
+MINSCORE_START_DIV = MINSCORE_START_DIV or 4				--minscore divise par ce nombre a la 1re mission (4 = quart du seuil)
+MINSCORE_START_MISSIONS = MINSCORE_START_MISSIONS or 4		--a la mission numero MINSCORE_START_MISSIONS, le minscore est de nouveau plein (remontee par paliers egaux)
+MINSCORE_LOW_ALT = MINSCORE_LOW_ALT or 500					--m : un avion dont l'altitude de croisiere (hCruise) est <= a cette valeur est un "vol bas" (les helicos le sont toujours)
+MINSCORE_GROUND_BASE = MINSCORE_GROUND_BASE or 0.5			--menace sol d'une route qui ne croise aucun SAM / AAA connu (valeur de base de draft.threatsGround)
 -------------------------------------------------------------------------------------------------------
 
 if Debug.debug then
@@ -118,6 +129,77 @@ local function MP_Overdrive(side, draft, arg_Role, arg_Entry)
 	return false
 end
 
+--=====================================================================================================
+--MINSCORE_START : minscore allege en debut de campagne (etape 2a du minscore adaptatif)
+--=====================================================================================================
+--Appelee une fois par draft dans createATO_table, juste apres la reduction par tentative (MissionInstance).
+--Modifie draft.loadout.minscore (copie propre au draft : buildDraftSorties fait DeepCopy du loadout, aucun effet sur les autres drafts).
+--
+--1) 1re mission seulement, vol bas (helico, ou hCruise <= MINSCORE_LOW_ALT) ET aucune menace sol connue sur la route
+--   (draft.threatsGround <= MINSCORE_GROUND_BASE) : minscore ignore (nil). La menace aerienne ne compte pas.
+--2) tous les autres vols : minscore * facteur, avec facteur = 1/MINSCORE_START_DIV a la mission 1, qui remonte par paliers egaux
+--   jusqu'a 1 a la mission MINSCORE_START_MISSIONS (DIV 4 et MISSIONS 4 : 1/4, 1/2, 3/4, 1).
+--Numero de mission : 1 si Firstmission_flag (generation par BAT_FirstMission), sinon camp.mission.
+--Journal (Debug.debug) : une ligne seulement quand le draft AURAIT ete refuse sans cet assouplissement (score < minscore d'avant).
+local function MinscoreStartAdjust(draft)
+
+	if not MINSCORE_START then return end
+
+	local loadout = draft.loadout
+	if not loadout or not loadout.minscore then return end
+
+	local missionN = 1
+	if not Firstmission_flag then
+		missionN = (camp and tonumber(camp.mission)) or 1
+	end
+
+	local before = loadout.minscore
+
+	--1) 1re mission : vol bas sans menace sol connue
+	if missionN <= 1 then
+
+		local hCruise = loadout.hCruise or (Data_divers and Data_divers[draft.type] and Data_divers[draft.type].hCruise)
+		local isHeli = (IsHelicopter and IsHelicopter[draft.type] ~= nil) or false
+		local lowFlight = isHeli or (tonumber(hCruise) ~= nil and tonumber(hCruise) <= MINSCORE_LOW_ALT)
+		local noKnownGround = (tonumber(draft.threatsGround) or 0) <= MINSCORE_GROUND_BASE + 0.01
+
+		if lowFlight and noKnownGround then
+			loadout.minscore = nil
+
+			if Debug.debug and draft.score < before then
+				debugLog(draft.id.." MINSCORE_START mission "..tostring(missionN).." vol bas sans SAM/AAA connu : minscore "..tostring(before).." ignore"
+					.." | score: "..tostring(draft.score).." type: "..tostring(draft.type).." hCruise: "..tostring(hCruise)
+					.." heli: "..tostring(isHeli).." threatsGround: "..tostring(draft.threatsGround))
+			end
+			return
+		end
+	end
+
+	--2) minscore allege, qui remonte avec les missions
+	local div = tonumber(MINSCORE_START_DIV) or 1
+	if div <= 1 then return end
+
+	local nbMissions = tonumber(MINSCORE_START_MISSIONS) or 1
+	local factor = 1
+
+	if nbMissions > 1 then
+		factor = 1 / div + (missionN - 1) * (1 - 1 / div) / (nbMissions - 1)
+	elseif missionN <= 1 then
+		factor = 1 / div
+	end
+
+	if factor >= 1 then return end
+	if factor < 1 / div then factor = 1 / div end
+
+	loadout.minscore = before * factor
+
+	if Debug.debug and draft.score < before then
+		debugLog(draft.id.." MINSCORE_START mission "..tostring(missionN).." minscore "..tostring(before).." -> "..tostring(loadout.minscore)
+			.." (facteur "..tostring(factor)..") | score: "..tostring(draft.score).." type: "..tostring(draft.type)
+			.." threatsGround: "..tostring(draft.threatsGround))
+	end
+end
+
 --table to store the final ATO
 ATO = {
 	blue = {},
@@ -138,7 +220,7 @@ function createATO_table(draftPriority)
 				MpTrace("=== createATO_table side="..tostring(side).." cible MP="..tostring(Multi.Target[side]).." nb drafts dans ce tour="..tostring(#drafts))
 			end
 
-			for draftN, draft in pairs(drafts) do															--iterate through all draft sorties beginning with the highest scored
+			for draftN, draft in pairs(drafts) do							--iterate through all draft sorties beginning with the highest scored
 
 				if MemTick then MemTick("C draft") end
 				draft.mpSeen = true		--MP_COMPLEMENT : ce draft a deja ete traite (ne peut plus servir de complement)
@@ -178,6 +260,9 @@ function createATO_table(draftPriority)
 				if draft.loadout.minscore and MissionInstance >= 2 then
 					draft.loadout.minscore = draft.loadout.minscore / ((MissionInstance )/10 +1)
 				end
+
+				--MINSCORE_START (etape 2a) : minscore allege / ignore en debut de campagne (voir MinscoreStartAdjust plus haut)
+				MinscoreStartAdjust(draft)
 
 				--Pourquoi: si les escortes demandées sont là, en quantité demandée, on descend le minscore
 				--pour autoriser la création du flight malgré une menace élevée. Reglage: ESCORT_MINSCORE_DISCOUNT (en tête de fichier).
@@ -254,7 +339,7 @@ function createATO_table(draftPriority)
 				else
 				if draft.loadout.minscore == nil or draft.score >= draft.loadout.minscore then					--draft sortie has no minimum score requirement or minimum score requirement is satisified
 
-					-- if draft.multipack > 0 then												--target does not have a requirment for a specific number of packages, or still needs more packages
+					-- if draft.multipack > 0 then											--target does not have a requirment for a specific number of packages, or still needs more packages
 					--MP_MULTI_TYPE : un vol principal demande par un joueur (main_overideMP) n'est pas limite par le nombre de packages de la cible
 					--(sinon le 2e type d'helico CSAR sur la meme cible est rejete : nbPack tombe a 0 apres le 1er package).
 					--Les drafts IA restent bloques une fois la cible servie (nbPack <= 0).
@@ -365,7 +450,7 @@ function createATO_table(draftPriority)
 										local support_available = true
 										local need = {}																								--collect the total number of aircraft needed from each unit to complete the package
 										need[draft.name] = request_Main_Nb
-										local avail = {}																								--collect the maximal number of available aircraft from this unit (biggest number of all tasks)
+										local avail = {}																							--collect the maximal number of available aircraft from this unit (biggest number of all tasks)
 										avail[draft.name] = AcftAvail[draft.name].unassigned
 
 										--en fonction du learning des missions passé, interdit une mission si les task support ne sont pas present
@@ -452,10 +537,10 @@ function createATO_table(draftPriority)
 											debugLog(draft.id.." "..tempInfo)
 										end
 
-										--TODO bizarre, il s agit du nb d avion du main, pas du support
+										--TODO bizarre, il s agit du nb d'avion du main, pas du support
 										for unitname,_ in pairs(need) do
-											if need[unitname] > avail[unitname] and not (MP_IGNORE_STOCK and draft.main_overideMP) then															--more aircraft are needed from this unit across all package tasks than are available
-												support_available = false																		--not enough support available
+											if need[unitname] > avail[unitname] and not (MP_IGNORE_STOCK and draft.main_overideMP) then										--more aircraft are needed from this unit across all package tasks than are available
+												support_available = false																			--not enough support available
 												local tabRejected = {}
 												tabRejected["sujet"]  = draft.id.." type: "..draft.type.." AVION SUPPORT?Main? INSUFFISANT()support_available if need[unitname] > avail[unitname]"
 												tabRejected["cause"] = { tostring(need[unitname]), tostring(avail[unitname]) }
@@ -480,8 +565,8 @@ function createATO_table(draftPriority)
 
 													if squad.tasks then
 														if draft.main_overideMP or ((squad.tasks["Anti-ship Strike"]  or squad.tasks["Strike"] ) and squad.type == draft.type) then
-															local needSupport = {}																					--collect the total number of aircraft needed from each unit to complete the package							--number of main body aircraft
-															local availSupport = {}																					--collect the maximal number of available aircraft from this unit (biggest number of all tasks)
+															local needSupport = {}																				--collect the total number of aircraft needed from each unit to complete the package							--number of main body aircraft
+															local availSupport = {}																				--collect the maximal number of available aircraft from this unit (biggest number of all tasks)
 
 															if not needSupport[draft.name] then needSupport[draft.name] = 0 end
 															if not availSupport[draft.name] then availSupport[draft.name] = 0 end
@@ -588,7 +673,7 @@ function createATO_table(draftPriority)
 													.." need:"..tostring(support.number)
 													.." dispo:"..tostring(dispoTmp[support.name].unassigned)
 
-												support_available = false																		--not enough support available
+												support_available = false																			--not enough support available
 
 												local sujet = support.id.." type: "..support.type.." we don't accept a "..txt_nb.." aircraft as escort "..supportName
 												local cause = { "support.number: ",support.number, "unassigned:" , tostring(dispoTmp[support.name].unassigned), " available: ", tostring(dispoTmp[support.name].aircraft_available), "supportName: ", tostring(supportName), " task: ", tostring(draft.task) , " supportTask: ", tostring(supportTask) }
@@ -608,7 +693,6 @@ function createATO_table(draftPriority)
 
 										end
 
-
 										local function validateEscortAvailability()
 
 											if isDebugModeC then
@@ -625,24 +709,24 @@ function createATO_table(draftPriority)
 
 															if support.name and support.number > AcftAvail[support.name].unassigned then
 
-																support_available = false
+															support_available = false
 
-																local sujet = support.id .." type: "
-																	..support.type .." (strikeOnlyWithEscorte) support.number > AcftAvail"
+															local sujet = support.id .." type: "
+																..support.type .." (strikeOnlyWithEscorte) support.number > AcftAvail"
 
-																local cause = {
-																	[1] = support.number,
-																	[2] = AcftAvail[support.name].unassigned,
-																}
+															local cause = {
+																[1] = support.number,
+																[2] = AcftAvail[support.name].unassigned,
+															}
 
-																rejectDraft(draft, sujet, cause, SafeGetLine())
+															rejectDraft(draft, sujet, cause, SafeGetLine())
 
-																local details = {
-																	aircraft_need = support.number or -1,
-																	aircraft_disponible = AcftAvail[support.name].unassigned,
-																}
+															local details = {
+																aircraft_need = support.number or -1,
+																aircraft_disponible = AcftAvail[support.name].unassigned,
+															}
 
-																rejectStep(draft, "support", "support_no_aircraft", details, "BLOCK_C", SafeGetLine())
+															rejectStep(draft, "support", "support_no_aircraft", details, "BLOCK_C", SafeGetLine())
 															end
 														end
 													end
@@ -718,24 +802,24 @@ function createATO_table(draftPriority)
 
 															if AcftAvail[support.name].unassigned <= 0 and not passPackmax_C then
 
-																support_available = false
+															support_available = false
 
-																local sujet =
-																	draft.id
-																	.." type: "
-																	..support.type
-																	.." SUPPORT aircraft <= 0"
-																local cause = {
-																	[1] = AcftAvail[support.name].unassigned,
-																}
-																rejectDraft(draft, sujet, cause, SafeGetLine())
+															local sujet =
+																draft.id
+																.." type: "
+																..support.type
+																.." SUPPORT aircraft <= 0"
+															local cause = {
+																[1] = AcftAvail[support.name].unassigned,
+															}
+															rejectDraft(draft, sujet, cause, SafeGetLine())
 
-																local details = {
-																	aircraft_disponible = AcftAvail[support.name].unassigned
-																}
-																rejectStep(draft, "support", "support_no_aircraft", details, "BLOCK_C", SafeGetLine())
+															local details = {
+																aircraft_disponible = AcftAvail[support.name].unassigned
+															}
+															rejectStep(draft, "support", "support_no_aircraft", details, "BLOCK_C", SafeGetLine())
 
-																return
+															return
 															end
 														end
 													end
@@ -853,7 +937,7 @@ function createATO_table(draftPriority)
 											else
 
 											ATO[side][pack_n + 1] = {
-												["main"] = {},													--package main body
+												["main"] = {},												--package main body
 												["Escort"] = {},												--Fighter escort
 												["SEAD"] = {},													--SEAD escort
 												["Escort Jammer"] = {},											--jammer escort
@@ -945,7 +1029,7 @@ function createATO_table(draftPriority)
 													-- elseif (entry.type == "S-3B" or entry.type == "F-117A" or entry.type == "B-1B" or entry.type == "B-52H" or entry.type == "Tu-22M3" or entry.type == "Tu-95MS" or entry.type == "Tu-142" or entry.type == "Tu-160" or entry.type == "MiG-25RBT")
 													-- and entry.task ~= "Runway Attack" then	--for bombers
 													elseif (Data_divers[arg_Entry.type] and Data_divers[arg_Entry.type].flyingAlone) and arg_Entry.task ~= "Runway Attack" then	--for bombers
-														assigned = 1												--assigne one aircraft per flight
+														assigned = 1											--assigne one aircraft per flight
 													elseif arg_Entry.task == "Reconnaissance" then											--for recon
 														if arg_Assign == 1 then											--if there is one aircraft left to assign
 															assigned = 1											--assigne one aircraft per flight
@@ -1072,7 +1156,7 @@ function createATO_table(draftPriority)
 													end
 
 													if isDebugModeC then
-														debugLog(draft.id.." AtoG passe C_11 |||BEFORE insert/create ATO table|||  _A_" ..debugA.." \r\n _E_ "..debugE.." \r\n assigned "..assigned)
+														debugLog(draft.id.." AtoG passe C_11 |||BEFORE insert/create ATO table|||  _A_"..debugA.." \r\n _E_ "..debugE.." \r\n assigned "..assigned)
 													end
 
 													local flight = {												--build ATO flight entry
@@ -1121,11 +1205,11 @@ function createATO_table(draftPriority)
 													if ATO[side][pack_n][arg_Role] and ATO[side][pack_n][arg_Role] ~= nil then
 														table.insert(ATO[side][pack_n][arg_Role], flight)
 
-												if MpIsTarget(side, draft.target_name) then
-													MpTrace("  VOL_CREE pack="..tostring(pack_n).." role="..tostring(arg_Role).." squad="..tostring(flight.name).." type="..tostring(flight.type)
-														.." x"..tostring(flight.number).." playable="..tostring(flight.playable).." id="..tostring(flight.id)
-														.." complement_IA="..tostring(arg_Entry.mpComplement == true).." draft_parent="..tostring(draft.id))
-												end
+													if MpIsTarget(side, draft.target_name) then
+														MpTrace("  VOL_CREE pack="..tostring(pack_n).." role="..tostring(arg_Role).." squad="..tostring(flight.name).." type="..tostring(flight.type)
+															.." x"..tostring(flight.number).." playable="..tostring(flight.playable).." id="..tostring(flight.id)
+															.." complement_IA="..tostring(arg_Entry.mpComplement == true).." draft_parent="..tostring(draft.id))
+													end
 
 														if HO_TRACE and HumainOnlyUnit(HoUnit(flight.name)) then
 															HoLog("  VOL_CREE side="..tostring(side).." pack="..tostring(pack_n).." role="..tostring(arg_Role).." index="..tostring(#ATO[side][pack_n][arg_Role]).." id="..tostring(flight.id).." squad="..tostring(flight.name).." task="..tostring(flight.task).." cible="..tostring(flight.target_name).." nb_avions="..tostring(flight.number).." playable="..tostring(flight.playable).." tot_from="..tostring(flight.tot_from).." reste_a_assigner="..tostring(arg_Assign))
@@ -1388,7 +1472,7 @@ function createATO_table(draftPriority)
 											end
 
 											--remove the firepower applied by package to target from maximum firepower of all other draft sorties to the same target
-											local firepower_applied = 0																--collect the amount of firepower combined by all main body flights of this package
+											local firepower_applied = 0															--collect the amount of firepower combined by all main body flights of this package
 											for f = 1, #ATO[side][pack_n].main do													--iterate through all main body flights
 												firepower_applied = firepower_applied + ATO[side][pack_n].main[f].firepower				--sum firepower
 											end
@@ -1429,12 +1513,12 @@ function createATO_table(draftPriority)
 							end
 						else
 							local sujet = draft.id.." FIREPOWER INSUFFISANT (a augmenter dans loadout)if draft.target.firepower.max > 0 and draft.target.firepower.max >= draft.target.firepower.min"
-							local cause = { [1] = tostring(draft.target.firepower.max), [2]  = tostring(draft.target.firepower.max), }
+							local cause = { [1] = tostring(draft.target.firepower.max), [2] = tostring(draft.target.firepower.max), }
 							rejectDraft(draft, sujet, cause, SafeGetLine(), "loadout_firepower_too_low")
 						end
 					else
 						local sujet = draft.id.." MultiPACKAGE A 0 (?)if draft.multipack == nil or draft.multipack > 0 || target_name: "..tostring(draft.target_name).." || multipack: " ..tostring(draft.multipack)
-						local cause = { [1] = tostring(draft.multipack), [2]  = tostring(draft.multipack), }
+						local cause = { [1] = tostring(draft.multipack), [2] = tostring(draft.multipack), }
 						rejectDraft(draft, sujet, cause, SafeGetLine())
 					end
 				else

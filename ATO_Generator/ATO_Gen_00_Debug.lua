@@ -84,6 +84,7 @@ RejectReasonInfo = {
 	route_not_found        = { priority = 85, texte = "No valid route to target." },
 	range_too_short        = { priority = 80, texte = "Target out of range." },
 	support_no_range       = { priority = 80, texte = "Target out of range for escort tasking." },
+	heli_target_above_ceiling = { priority = 75, texte = "Target above helicopter service ceiling." },
 
 	--meteo
 	weather_not_eligible   = { priority = 70, texte = "Weather unsuitable for this airframe." },
@@ -322,20 +323,78 @@ end
 --Enregistre qu'une limitation a ete ignoree (RelaxGeneration) pour ce squad.
 --Pourquoi: garder le detail chiffre exact (cible, distance/firepower demande vs possible)
 --pour pouvoir l'annoncer plus tard via AnnounceRelaxedLimits().
-function recordRelaxedLimit(unitName, checkName, data)
 
-	if not unitName then
+function AnnounceRelaxedLimits(unitName, targetName, loadoutName)
+
+	if RelaxAnnounced[unitName] then
+		return --deja annonce pour ce squad a cette passe (processEligibleLoadout ET createATO_table peuvent tous deux appeler cette fonction)
+	end
+
+	local entries = RelaxedLimits[unitName]
+
+	if not entries or #entries == 0 then
 		return
 	end
 
-	if not RelaxedLimits[unitName] then
-		RelaxedLimits[unitName] = {}
+	local lignes = {}
+
+	for _, entree in ipairs(entries) do
+
+		--ne garder que les limitations relachees pour la cible/loadout de la sortie
+		--effectivement generee, pas les autres cibles essayees puis abandonnees.
+		if entree.data and entree.data.target == targetName and entree.data.loadout == loadoutName then
+
+			if entree.check == "range" then
+
+				lignes[#lignes + 1] = string.format(
+					" - Range: %d km used out of %d km possible (target %s, loadout %s)",
+					math.floor((entree.data.toTarget or 0) / 1000),
+					math.floor((entree.data.range or 0) / 1000),
+					tostring(entree.data.target),
+					tostring(entree.data.loadout)
+				)
+
+			elseif entree.check == "firepower" then
+
+				lignes[#lignes + 1] = string.format(
+					" - Firepower: %d available for %d required (target %s, loadout %s)",
+					math.floor(entree.data.maxPossible or 0),
+					math.floor(entree.data.required or 0),
+					tostring(entree.data.target),
+					tostring(entree.data.loadout)
+				)
+
+			elseif entree.check == "heliCeiling" then
+
+				lignes[#lignes + 1] = string.format(
+					" - Altitude: target at %d m, %s ceiling %d m (raised by 50%% for pilots, target %s)",
+					math.floor(entree.data.alt or 0),
+					tostring(entree.data.unitType),
+					math.floor(entree.data.ceiling or 0),
+					tostring(entree.data.target)
+				)
+			end
+		end
 	end
 
-	table.insert(RelaxedLimits[unitName], {
-		check = checkName,
-		data = data,
-	})
+	if #lignes == 0 then
+		return
+	end
+
+	local titre =
+		"Mission generated with "..#lignes.." limitation(s) ignored for "..tostring(unitName)..":"
+
+	--console, meme esprit que les logs [FAIL]/[GEN]
+	print("[RELAX] "..titre)
+	for _, ligne in ipairs(lignes) do
+		print("[RELAX] "..ligne)
+	end
+
+	--briefing joueur : Briefing_text finit dans mission.descriptionText (cf DC_Briefing.lua),
+	--donc lu en jeu. Doit etre ajoute AVANT que DC_Briefing.lua ne tourne dans cette meme passe.
+	Briefing_text = (Briefing_text or "").."\n"..titre.."\n"..table.concat(lignes, "\n").."\n \n"
+
+	RelaxAnnounced[unitName] = true
 end
 
 --Annonce (console + briefing joueur) qu'une sortie a ete generee en ignorant une ou

@@ -85,6 +85,9 @@ function CustomGroupAttack(flightName, targetName, expend, weaponType, attackTyp
         local flight = Group.getByName(flightName) --get group of attacking flight
         local wingman = flight:getUnits()    --get list of units from attacking flights
 
+		local isHelo = wingman[1] and wingman[1]:getDesc().category == Unit.Category.HELICOPTER
+		env.info("DCE_ATTACK_ALT|Group|" .. tostring(flightName) .. "|helo=" .. tostring(isHelo) .. "|attackAlt=" .. tostring(attackAlt))
+
         local egressWP
 
         local flightPlan = MissGroupByName[flightName].route.points
@@ -95,54 +98,6 @@ function CustomGroupAttack(flightName, targetName, expend, weaponType, attackTyp
             end
         end
 
-        --[[ for coalition_name,coal in pairs(env.mission.coalition) do
-			local stop = false
-			for country_n,country in pairs(coal.country) do
-				if country.plane then
-					for group_n,group in pairs(country.plane.group) do
-						-- if FlightName == env.getValueDictByKey(group.name) then								--find group in env.mission
-						if flightName == group.name then
-							for w = 1, #group.route.points do												--iterate through all group waypoints
-								-- if string.find(env.getValueDictByKey(group.route.points[w].name), "Egress") then		--find egress waypoint
-								if string.find(group.route.points[w].name, "Egress") then
-									egressWP = group.route.points[w]										--store Egress waypoint
-									stop = true
-									break
-								end
-							end
-						end
-						if stop then
-							break
-						end
-					end
-				end
-				if country.helicopter then
-					for group_n,group in pairs(country.helicopter.group) do
-						-- if FlightName == env.getValueDictByKey(group.name) then								--find group in env.mission
-						if flightName == group.name then
-							for w = 1, #group.route.points do												--iterate through all group waypoints
-								-- if string.find(env.getValueDictByKey(group.route.points[w].name), "Egress") then		--find egress waypoint
-								if string.find(group.route.points[w].name, "Egress") then
-									egressWP = group.route.points[w]										--store Egress waypoint
-									stop = true
-									break
-								end
-							end
-						end
-						if stop then
-							break
-						end
-					end
-				end
-				if stop then
-					break
-				end
-			end
-			if stop then
-				break
-			end
-		end ]]
-
         for n = 1, #wingman do         --iterate through all aircraft in flight
             local cntrl
             if n == 1 then             --for leader
@@ -152,13 +107,6 @@ function CustomGroupAttack(flightName, targetName, expend, weaponType, attackTyp
                 -- cntrl:resetTask()					
                 -- cntrl:setOption(AI.Option.Air.id.REACTION_ON_THREAT, 2) 	--set to evade fire again, as controller for individual unit does not take over options from parent group
             end
-
-            -- local unitObj = flight:getUnit(n)
-            -- local ammo = unitObj:getAmmo()
-            -- for k,v in pairs(ammo) do
-            -- 	local ammo_string = "wingmann "..n.." count: "..tostring(v.count).." t: ".. tostring(v.desc.category).." typeName: ".. tostring(v.desc.typeName)
-            -- 	env.info("DCE_CustomGroupAttack: ammo_string |"..ammo_string)
-            -- end
 
 
             local comboTask = { --define combo task to hold multiple attack tasks
@@ -200,16 +148,16 @@ function CustomGroupAttack(flightName, targetName, expend, weaponType, attackTyp
                         ["attackQtyLimit"] = false,
                         ["attackQty"] = 1,
                         -- ["altitudeEdited"] = true,
-                        ["altitudeEnabled"] = true,
-                        ["altitude"] = tonumber(attackAlt),
+						["altitudeEnabled"] = not isHelo,
+						["altitude"] = (not isHelo) and tonumber(attackAlt) or nil,
                         ["directionEnabled"] = false,
                         ["direction"] = 0,
                     },
                 }
 
-                if attackAlt and tonumber(attackAlt) > 0 then
-                    task_entry.altitudeEnabled = true
-                end
+				if (not isHelo) and (tonumber(attackAlt) or 0) > 0 then
+					task_entry.altitudeEnabled = true
+				end
 
                 --auto expend
                 if ((expend == "Auto" or target[num]:getDesc().category == 3) and idTypeStrike == "AttackUnit") or idTypeStrike == "AttackUnit" then --if auto expend or target unit is a ship
@@ -325,6 +273,9 @@ function CustomStaticAttack(flightName, targetList, expend, weaponType, attackTy
 	local flight = Group.getByName(flightName)						--get group of attacking flight
 	local wingman = flight:getUnits()								--get list of units from attacking flights
 
+	local isHelo = wingman[1] and wingman[1]:getDesc().category == Unit.Category.HELICOPTER
+	env.info("DCE_ATTACK_ALT|Group|" .. tostring(flightName) .. "|helo=" .. tostring(isHelo) .. "|attackAlt=" .. tostring(attackAlt))
+		
 	local EgressWP
 	for coalition_name,coal in pairs(env.mission.coalition) do
 		local stop = false
@@ -435,20 +386,12 @@ function CustomStaticAttack(flightName, targetList, expend, weaponType, attackTy
 						["attackQtyLimit"] = false,
 						["attackQty"] = 1,
 						-- ["altitudeEdited"] = true,
-						["altitudeEnabled"] = true,
-						["altitude"] = tonumber(attackAlt),
+						["altitudeEnabled"] = not isHelo,
+						["altitude"] = (not isHelo) and tonumber(attackAlt) or nil,
 						["directionEnabled"] = false,
 						["direction"] = 0,
 					},
 				}
-
-				-- --auto expend
-				-- if expend == "Auto" and id_task == "CAS" then
-					-- task_entry["id"] = "AttackUnit"
-					-- task_entry.params["unitId"] = targetID
-					-- task_entry.params["attackQtyLimit"] = false
-				-- end
-
 
 				--auto expend
 				if  idTypeStrike == "AttackUnit" then
@@ -468,20 +411,6 @@ function CustomStaticAttack(flightName, targetList, expend, weaponType, attackTy
 				env.info("DCE_CustomStaticAttack: CustomStaticAttack DD |"..tostring(flightName).."| |"..tostring(task_entry["id"]))
 
 				table.insert(ComboTask.params.tasks, task_entry)
-
-				-- local nextSecond = math.ceil(timer.getTime()) + 1
-				-- if AgendaSeconde[nextSecond] then
-				-- 	local i = 1
-				-- 	repeat
-				-- 		nextSecond = nextSecond + 1
-				-- 		i = i + 1
-				-- 	until not AgendaSeconde[nextSecond] or i > 1000	
-				-- 	AgendaSeconde[nextSecond] = true
-				-- else
-				-- 	AgendaSeconde[nextSecond] = true
-				-- end
-
-				-- timer.scheduleFunction(execute, {cntrl, ComboTask, n} , nextSecond)	
 
 			end
 		end
@@ -605,6 +534,10 @@ function CustomMixClassAttack(flightName, targetList, expend, weaponType, attack
 		end
 	end
 
+    local isHelo = wingman[1] and wingman[1]:getDesc().category == Unit.Category.HELICOPTER
+
+	env.info("DCE_ATTACK_ALT|" .. tostring(flightName) .. "|helo=" .. tostring(isHelo) .. "|attackAlt=" .. tostring(attackAlt))
+	
     for n = 1, #wingman do                                 --iterate through all aircraft in flight
         local cntrl
         if n == 1 then                                     --for leader
@@ -707,8 +640,8 @@ function CustomMixClassAttack(flightName, targetList, expend, weaponType, attack
                         ["attackQtyLimit"] = false,
                         ["attackQty"] = 1,
                         -- ["altitudeEdited"] = true,
-                        ["altitudeEnabled"] = true,
-                        ["altitude"] = tonumber(attackAlt),
+                        ["altitudeEnabled"] = not isHelo,
+                        ["altitude"] = (not isHelo) and tonumber(attackAlt) or nil,
                         ["directionEnabled"] = false,
                         ["direction"] = 0,
                     },
@@ -735,20 +668,6 @@ function CustomMixClassAttack(flightName, targetList, expend, weaponType, attack
             end
         end
 
-        -- local nextSecond = math.ceil(timer.getTime()) + 1
-        -- if AgendaSeconde[nextSecond] then
-        --     local i = 1
-        --     repeat
-        --         nextSecond = nextSecond + 1
-        --         i = i + 1
-        --     until not AgendaSeconde[nextSecond] or i > 1000
-        --     AgendaSeconde[nextSecond] = true
-        -- else
-        --     AgendaSeconde[nextSecond] = true
-        -- end
-
-        -- timer.scheduleFunction(execute, { cntrl, comboTask, n }, nextSecond)
-
         execute({ cntrl, comboTask, n })
 		
     end
@@ -757,9 +676,9 @@ function CustomMixClassAttack(flightName, targetList, expend, weaponType, attack
 end
 ----- attack multiple map objects -----
 --allows each wingman of a flight to attack its own individual target simultaneously, then proceed to Egress point to join up (flight would not climb during egress if wingmen would joing leader imediately after attack)
-function CustomMapObjectAttack(FlightName, TargetList, expend, weaponType, attackType, attackAlt, id_task)
+function CustomMapObjectAttack(flightName, targetList, expend, weaponType, attackType, attackAlt, id_task)
 	
-	env.info("DCE_CustomMapObjectAttack:  | start| "..tostring(FlightName))
+	env.info("DCE_CustomMapObjectAttack:  | start| "..tostring(flightName))
 
 	local idTypeStrike  = "Bombing"
 
@@ -772,7 +691,7 @@ function CustomMapObjectAttack(FlightName, TargetList, expend, weaponType, attac
 		if campL.debug then
 			--export custom mission log
 			local logStr = "ComboTask = " .. TableSerialization(ComboTask, 0)
-			local FlightNameClean = FlightName:gsub('[%p%c%s]', '_')
+			local FlightNameClean = flightName:gsub('[%p%c%s]', '_')
 			local logFile = io.open(PathDCE.."Debug\\"..FlightNameClean.."_"..n.."_CustomMapObjectAttack_"..tostring(current_time)..".lua", "w")
 			if logFile then
 				logFile:write(logStr)
@@ -792,19 +711,22 @@ function CustomMapObjectAttack(FlightName, TargetList, expend, weaponType, attac
 	-- 	idTypeStrike  = "Bombing"											--  M54_a
 	-- end
 
-	if attackCounter[TargetList[1].x .. TargetList[1].y] then															--counter with number of flights that have already attacked this target
-		attackCounter[TargetList[1].x .. TargetList[1].y] = attackCounter[TargetList[1].x .. TargetList[1].y] + 1		--increase counter by one
+	if attackCounter[targetList[1].x .. targetList[1].y] then															--counter with number of flights that have already attacked this target
+		attackCounter[targetList[1].x .. targetList[1].y] = attackCounter[targetList[1].x .. targetList[1].y] + 1		--increase counter by one
 	else																												--no flight has attacked this target yet
-		attackCounter[TargetList[1].x .. TargetList[1].y] = 1															--set to one
+		attackCounter[targetList[1].x .. targetList[1].y] = 1															--set to one
 	end
-	local AttackN = attackCounter[TargetList[1].x .. TargetList[1].y]
+	local AttackN = attackCounter[targetList[1].x .. targetList[1].y]
 
 	if attackType ~= "Dive" then
 		attackType = nil
 	end
 
-	local flight = Group.getByName(FlightName)						--get group of attacking flight
+	local flight = Group.getByName(flightName)						--get group of attacking flight
 	local wingman = flight:getUnits()								--get list of units from attacking flights
+
+	local isHelo = wingman[1] and wingman[1]:getDesc().category == Unit.Category.HELICOPTER
+	env.info("DCE_ATTACK_ALT|Group|" .. tostring(flightName) .. "|helo=" .. tostring(isHelo) .. "|attackAlt=" .. tostring(attackAlt))
 
 	local EgressWP
 	for coalition_name,coal in pairs(env.mission.coalition) do
@@ -813,7 +735,7 @@ function CustomMapObjectAttack(FlightName, TargetList, expend, weaponType, attac
 			if country.plane then
 				for group_n,group in pairs(country.plane.group) do
 					-- if FlightName == env.getValueDictByKey(group.name) then								--find group in env.mission
-					if FlightName == group.name then
+					if flightName == group.name then
 						for w = 1, #group.route.points do												--iterate through all group waypoints
 							-- if string.find(env.getValueDictByKey(group.route.points[w].name), "Egress") then		--find egress waypoint
 							if string.find(group.route.points[w].name, "Egress") then
@@ -831,7 +753,7 @@ function CustomMapObjectAttack(FlightName, TargetList, expend, weaponType, attac
 			if country.helicopter then
 				for group_n,group in pairs(country.helicopter.group) do
 					-- if FlightName == env.getValueDictByKey(group.name) then								--find group in env.mission
-					if FlightName == group.name then
+					if flightName == group.name then
 						for w = 1, #group.route.points do												--iterate through all group waypoints
 							-- if string.find(env.getValueDictByKey(group.route.points[w].name), "Egress") then		--find egress waypoint
 							if string.find(group.route.points[w].name, "Egress") then
@@ -871,13 +793,13 @@ function CustomMapObjectAttack(FlightName, TargetList, expend, weaponType, attac
 			},
 		}
 
-		for t = 1, #TargetList do									--iterate thourgh targets
+		for t = 1, #targetList do									--iterate thourgh targets
 
 			--each wingman gets one attack task for each target
-			local num = t + math.ceil((n - 1) * (#TargetList / #wingman))	--distribute target numbers across flight
+			local num = t + math.ceil((n - 1) * (#targetList / #wingman))	--distribute target numbers across flight
 			num = num + AttackN - 1											--increase target number to adjust for previous attacks
-			while num > #TargetList do
-				num = num - #TargetList
+			while num > #targetList do
+				num = num - #targetList
 			end
 
 			local task_entry = {									--define attack task
@@ -886,17 +808,17 @@ function CustomMapObjectAttack(FlightName, TargetList, expend, weaponType, attac
 				["id"] = idTypeStrike,
 				["number"] = #ComboTask.params.tasks + 1,
 				["params"] = {
-					["x"] = TargetList[num].x,
-					["y"] = TargetList[num].y,
+					["x"] = targetList[num].x,
+					["y"] = targetList[num].y,
 					["expend"] = expend,
 					["weaponType"] = tonumber(weaponType),
 					["groupAttack"] = false,
 					["attackType"] = attackType,
 					-- ["attackQtyLimit"] = false,
 					["attackQty"] = 1,
-					["altitudeEdited"] = true,
-					["altitudeEnabled"] = true,
-					["altitude"] = tonumber(attackAlt),
+					["altitudeEdited"] = not isHelo,
+					["altitudeEnabled"] = not isHelo,
+					["altitude"] = (not isHelo) and tonumber(attackAlt) or nil,
 					["directionEnabled"] = false,
 					["direction"] = 0,
 				},
@@ -916,7 +838,7 @@ function CustomMapObjectAttack(FlightName, TargetList, expend, weaponType, attac
 				break
 			end
 
-			env.info("DCE_CustomMapObjectAttack |"..tostring(FlightName).."| |"..tostring(task_entry["id"]).."|#tasks|"..tostring(#ComboTask.params.tasks))
+			env.info("DCE_CustomMapObjectAttack |"..tostring(flightName).."| |"..tostring(task_entry["id"]).."|#tasks|"..tostring(#ComboTask.params.tasks))
 
 			table.insert(ComboTask.params.tasks, task_entry)
 		end
@@ -943,22 +865,25 @@ end
 
 ----- attack aircraft on ground -----
 --allows each wingman of a flight to attack its own target aircraft on ground simultaneously, then proceed to Egress point to join up (flight would not climb during egress if wingmen would joing leader imediately after attack)
-function CustomAirbaseAttack(FlightName, TargetPos, expend, weaponType, attackType, attackAlt)
+function CustomAirbaseAttack(flightName, targetPos, expend, weaponType, attackType, attackAlt)
 	
-	if attackCounter[TargetPos.x .. TargetPos.y] then													--counter with number of flights that have already attacked this target
-		attackCounter[TargetPos.x .. TargetPos.y] = attackCounter[TargetPos.x .. TargetPos.y] + 1		--increase counter by one
+	if attackCounter[targetPos.x .. targetPos.y] then													--counter with number of flights that have already attacked this target
+		attackCounter[targetPos.x .. targetPos.y] = attackCounter[targetPos.x .. targetPos.y] + 1		--increase counter by one
 	else																								--no flight has attacked this target yet
-		attackCounter[TargetPos.x .. TargetPos.y] = 1													--set to one
+		attackCounter[targetPos.x .. targetPos.y] = 1													--set to one
 	end
-	local AttackN = attackCounter[TargetPos.x .. TargetPos.y]
+	local AttackN = attackCounter[targetPos.x .. targetPos.y]
 
 	if attackType ~= "Dive" then
 		attackType = nil
 	end
 
-	local flight = Group.getByName(FlightName)						--get group of attacking flight
+	local flight = Group.getByName(flightName)						--get group of attacking flight
 	local wingman = flight:getUnits()								--get list of units from attacking flights
 
+	local isHelo = wingman[1] and wingman[1]:getDesc().category == Unit.Category.HELICOPTER
+	env.info("DCE_ATTACK_ALT|Group|" .. tostring(flightName) .. "|helo=" .. tostring(isHelo) .. "|attackAlt=" .. tostring(attackAlt))
+	
 	local EgressWP
 	for coalition_name,coal in pairs(env.mission.coalition) do
 		local stop = false
@@ -966,7 +891,7 @@ function CustomAirbaseAttack(FlightName, TargetPos, expend, weaponType, attackTy
 			if country.plane then
 				for group_n,group in pairs(country.plane.group) do
 					-- if FlightName == env.getValueDictByKey(group.name) then								--find group in env.mission
-					if FlightName == group.name then
+					if flightName == group.name then
 						for w = 1, #group.route.points do												--iterate through all group waypoints
 							-- if string.find(env.getValueDictByKey(group.route.points[w].name), "Egress") then		--find egress waypoint
 							if string.find(group.route.points[w].name, "Egress") then
@@ -984,7 +909,7 @@ function CustomAirbaseAttack(FlightName, TargetPos, expend, weaponType, attackTy
 			if country.helicopter then
 				for group_n,group in pairs(country.helicopter.group) do
 					-- if FlightName == env.getValueDictByKey(group.name) then								--find group in env.mission
-					if FlightName == group.name then
+					if flightName == group.name then
 						for w = 1, #group.route.points do												--iterate through all group waypoints
 							-- if string.find(env.getValueDictByKey(group.route.points[w].name), "Egress") then		--find egress waypoint
 							if string.find(group.route.points[w].name, "Egress") then
@@ -1031,9 +956,9 @@ function CustomAirbaseAttack(FlightName, TargetPos, expend, weaponType, attackTy
 		id = world.VolumeType.SPHERE,
 		params = {
 			point = {
-				x = TargetPos.x,
-				y = land.getHeight({TargetPos.x, TargetPos.y}),
-				z = TargetPos.y,
+				x = targetPos.x,
+				y = land.getHeight({targetPos.x, targetPos.y}),
+				z = targetPos.y,
 			},
 			radius = 4500
 		}
@@ -1077,9 +1002,9 @@ function CustomAirbaseAttack(FlightName, TargetPos, expend, weaponType, attackTy
 					["attackType"] = attackType,
 					-- ["attackQtyLimit"] = true,
 					["attackQty"] = 1,
-					["altitudeEdited"] = true,
-					["altitudeEnabled"] = true,
-					["altitude"] = attackAlt,
+					["altitudeEdited"] = not isHelo,
+					["altitudeEnabled"] = not isHelo,
+					["altitude"] = (not isHelo) and attackAlt or nil,
 					["directionEnabled"] = false,
 					["direction"] = 0,
 				},
@@ -1105,7 +1030,7 @@ function CustomAirbaseAttack(FlightName, TargetPos, expend, weaponType, attackTy
 
 			if campL.debug then
 				local logStr = "ComboTask = " .. TableSerialization(ComboTask, 0)
-				local FlightNameClean = FlightName:gsub('[%p%c%s]', '_')
+				local FlightNameClean = flightName:gsub('[%p%c%s]', '_')
 				local logFile = io.open(PathDCE.."Debug\\"..FlightNameClean.."_"..n.."_".. "CustomAirbaseAttack.lua", "w")
 				if logFile then
 					logFile:write(logStr)
@@ -1166,7 +1091,7 @@ function CustomRejoin(FlightName)
 end
 
 ----- target illumination with flares -----
-function CustomFlareAttack(FlightName, tgt_x, tgt_y, grp_name, expend, weaponType, attackType, attackAlt)
+function CustomFlareAttack(flightName, tgt_x, tgt_y, grp_name, expend, weaponType, attackType, attackAlt)
 	
 	if attackType ~= "Dive" then
 		attackType = nil
@@ -1179,8 +1104,12 @@ function CustomFlareAttack(FlightName, tgt_x, tgt_y, grp_name, expend, weaponTyp
 		tgt_y = tgt_p_vec3.z
 	end
 
-	local flight = Group.getByName(FlightName)						--get group of attacking flight
+	local flight = Group.getByName(flightName)						--get group of attacking flight
 	local wingman = flight:getUnits()								--get list of units from attacking flights
+
+
+	local isHelo = wingman[1] and wingman[1]:getDesc().category == Unit.Category.HELICOPTER
+	env.info("DCE_ATTACK_ALT|Group|" .. tostring(flightName) .. "|helo=" .. tostring(isHelo) .. "|attackAlt=" .. tostring(attackAlt))
 
 	local EgressWP
 	for coalition_name,coal in pairs(env.mission.coalition) do
@@ -1189,7 +1118,7 @@ function CustomFlareAttack(FlightName, tgt_x, tgt_y, grp_name, expend, weaponTyp
 			if country.plane then
 				for group_n,group in pairs(country.plane.group) do
 					-- if FlightName == env.getValueDictByKey(group.name) then								--find group in env.mission
-					if FlightName == group.name then
+					if flightName == group.name then
 						for w = 1, #group.route.points do												--iterate through all group waypoints
 							-- if string.find(env.getValueDictByKey(group.route.points[w].name), "Egress") then		--find egress waypoint
 							if string.find(group.route.points[w].name, "Egress") then
@@ -1207,7 +1136,7 @@ function CustomFlareAttack(FlightName, tgt_x, tgt_y, grp_name, expend, weaponTyp
 			if country.helicopter then
 				for group_n,group in pairs(country.helicopter.group) do
 					-- if FlightName == env.getValueDictByKey(group.name) then								--find group in env.mission
-					if FlightName == group.name then
+					if flightName == group.name then
 						for w = 1, #group.route.points do												--iterate through all group waypoints
 							-- if string.find(env.getValueDictByKey(group.route.points[w].name), "Egress") then		--find egress waypoint
 							if string.find(group.route.points[w].name, "Egress") then
@@ -1257,9 +1186,9 @@ function CustomFlareAttack(FlightName, tgt_x, tgt_y, grp_name, expend, weaponTyp
 							["attackQtyLimit"] = false,
 							["attackQty"] = 1,
 							["expend"] = expend,
-							["altitudeEdited"] = true,
-							["altitudeEnabled"] = true,
-							["altitude"] = attackAlt,
+							["altitudeEdited"] = not isHelo,
+							["altitudeEnabled"] = not isHelo,
+							["altitude"] = (not isHelo) and attackAlt or nil,
 							["directionEnabled"] = false,
 							["groupAttack"] = false,
 							["weaponType"] = weaponType,
@@ -3484,12 +3413,13 @@ function Custom_AddWptSAR(grpname, baseName, mgrsChute, speed, alt)
 
 			for MGRS_Chute, zone in pairs(ZoneSAR) do
 				for N_Pilot, uPilot in ipairs(zone) do
-					if  string.lower(uPilot.sideName) ==  coalitionId[coalitionId]  then
-						if uPilot.name and uPilot.embarked ~= true  and (uPilot.status ==  "MIA" or uPilot.status ==  "EVAC_possible" )  then
-							local distance = math.sqrt(math.pow(pt_start.x - uPilot.x, 2) + math.pow(pt_start.y - uPilot.y, 2))
+					if string.lower(uPilot.sideName) == CoalitionIdAlphaToName[coalitionId] then
+						if uPilot.pos and uPilot.name and uPilot.embarked ~= true and Unit.getByName(uPilot.name) and (uPilot.status == "MIA" or uPilot.status == "EVAC_possible") then
+							local distance = math.sqrt(math.pow(pt_start.x - uPilot.pos.x, 2) +
+							math.pow(pt_start.y - uPilot.pos.y, 2))
 							if distance < selectedDistance then
 								selectedDistance = distance
-								pt_dest = uPilot
+								pt_dest = { x = uPilot.pos.x, y = uPilot.pos.y, z = uPilot.pos.z }
 								nb_survivor = nb_survivor + 1
 							end
 						end
@@ -4366,7 +4296,8 @@ function Custom_SAR(grpname, baseName, baseNameX, baseNameY, mgrsChute, speed, a
 									["id"] = "Script",
 									["params"] =
 									{
-										["command"] = "DespawnSoldierAliasPilot('" .. pt_dest.uPilotName .. "')",
+										-- ["command"] = "DespawnSoldierAliasPilot('" .. pt_dest.uPilotName .. "')",
+										["command"] = "DespawnSoldierAliasPilot({'" .. pt_dest.uPilotName .. "', true, nil, Unit.getName(Group.getByName('" .. grpname .. "'):getUnit(1))})",
 									},
 								},
 							},
@@ -4470,7 +4401,8 @@ function Custom_SAR(grpname, baseName, baseNameX, baseNameY, mgrsChute, speed, a
 									["id"] = "Script",
 									["params"] =
 									{
-										["command"] = "DespawnSoldierAliasPilot('" .. pt_dest.uPilotName .. "')",
+										-- ["command"] = "DespawnSoldierAliasPilot('" .. pt_dest.uPilotName .. "')",
+										["command"] = "DespawnSoldierAliasPilot({'" .. pt_dest.uPilotName .. "', false, nil, Unit.getName(Group.getByName('" .. grpname .. "'):getUnit(1))})",
 									},
 								},
 							},

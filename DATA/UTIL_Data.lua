@@ -1458,6 +1458,7 @@ Data_divers = {
 		playable = true,
 		hCruise = 150,   -- m (vol très basse altitude typique)
 		vCruise = 65,    -- m/s (≈ 235 km/h, croisière normale)
+		hHover = 2000,	--OGE m MSL (herite par SA342M / SA342L / SA342Minigun / SA342Mistral via inheritedFrom)
 	},
 	["SA342M"] = {
 		-- instrumentUnits = "metric",
@@ -1469,6 +1470,7 @@ Data_divers = {
 			aircraft_task(GroundAttack),
 			aircraft_task(CAS),
 	  	},
+		hHover = 2000,	--OGE m MSL (herite par SA342M / SA342L / SA342Minigun / SA342Mistral via inheritedFrom)
 	},
 	["SA342Mistral"] = {
 		-- instrumentUnits = "metric",
@@ -1476,6 +1478,7 @@ Data_divers = {
 		inheritedFrom = "SA342",	--copy radio frequency, failures ...
 		inherited_APA_From = "SA342",	--copy AddPropAircraft
 		-- playable = true,
+		hHover = 2000,	--OGE m MSL (herite par SA342M / SA342L / SA342Minigun / SA342Mistral via inheritedFrom)
 	},
 	["SA342L"] = {
 		-- instrumentUnits = "metric",
@@ -1487,6 +1490,7 @@ Data_divers = {
 			aircraft_task(GroundAttack),
 			aircraft_task(CAS),
 	  	},
+		hHover = 2000,	--OGE m MSL (herite par SA342M / SA342L / SA342Minigun / SA342Mistral via inheritedFrom)
 	},
 	["SA342Minigun"] = {
 		inheritedFrom = "SA342",
@@ -1494,6 +1498,7 @@ Data_divers = {
 			aircraft_task(GroundAttack),
 			aircraft_task(CAS),
 	  	},
+		hHover = 2000,	--OGE m MSL (herite par SA342M / SA342L / SA342Minigun / SA342Mistral via inheritedFrom)
 	},
 	["UH-1H"] = {
 		instrumentUnits = "imperial",
@@ -1506,6 +1511,8 @@ Data_divers = {
 		playable = true,
 		vCruise = 55,	--TODO a verifier
 		hCruise = 50,
+		hHover = 3000,	--OGE m MSL (herite par SA342M / SA342L / SA342Minigun / SA342Mistral via inheritedFrom)
+
 	},
 	["AH-1G"] = {
 		instrumentUnits = "imperial",
@@ -1600,6 +1607,7 @@ Data_divers = {
 		folderModName = "SH-3D",
 		vCruise = 40,	--TODO a verifier
 		hCruise = 500,
+		hHover = 2500,	--OGE m MSL
 	},
 	["vwv_sh2f"] = {--mod
 		instrumentUnits = "imperial",
@@ -1672,6 +1680,7 @@ Data_divers = {
 			isReceiver = true,
 		},
 		playable = true,
+		hHover = 2990,	--OGE m MSL
 	},
 	["AH-64A"] = {
 		instrumentUnits = "imperial",
@@ -1966,12 +1975,14 @@ Data_divers = {
 		},
 		vCruise = 63,
 		hCruise = 50,
+		hHover = 3960,	--OGE m MSL
 	},
 	["Mi-24V"] = {
 		instrumentUnits = "russian",
 		EPLRS_Capacity = false,
 		hCruise = 150,    -- m  (vol basse altitude typique)
 		vCruise = 75,     -- m/s  (≈ 270 km/h)
+		hHover = 1400,	--OGE m MSL (valeur provisoire, ancien 1500 sur Mi-24P dans IsHelicopter)
 	},
 	["Mi-24P"] = {
 		instrumentUnits = "russian",
@@ -1980,6 +1991,7 @@ Data_divers = {
 		folderModName = "Mi-24P",
 		hCruise = 150,    -- m  (vol basse altitude typique)
 		vCruise = 75,     -- m/s  (≈ 270 km/h)
+		hHover = 1400,	--OGE m MSL (valeur provisoire)
 	},
 	["Mi-28N"] = {
 		instrumentUnits = "russian",
@@ -1996,6 +2008,13 @@ Data_divers = {
 		EPLRS_Capacity = false,
 		playable = true,
 		folderModName = "Ka-50",
+	},
+
+	["AH-64D"] = {
+		hHover = 3505,
+	},
+	["Mi-26"] = {
+		hHover = 1500,
 	},
 
 
@@ -2178,6 +2197,10 @@ PayloadType = {
 	["Mi-26"] = 20000,
 }
 
+-- =====================================================================================================
+-- BLOC 5 : UTIL_Data.lua -> remplace la table IsHelicopter en entier (plus aucune valeur : seulement "est un helico")
+-- =====================================================================================================
+
 IsHelicopter = {
 	--West Side
 	["SA342M"] = {},
@@ -2199,28 +2222,19 @@ IsHelicopter = {
 	["vwv_sh2f"] = {},                            --mod
 	["vwv_hh2d"] = {},                            --mod
 
-	
+
 	["vwv_ch46d"] = {},
 	["CH-47D"] = {},
 	["CH-47Fbl1"] = {},
 	["CH-53E"] = {},
-	["SH-3D"] =
-	{
-		hHover = 2500,
-	},
+	["SH-3D"] = {},
 	["SH-60B"] = {},
 	["UH-60A"] = {},
 	["UH-60L"] = {},
 
 	["AH-64A"] = {},
-	["AH-64D"] =
-	{
-		hHover = 3505,
-	},
-	["AH-64D_BLK_II"] =
-	{
-		["hHover"] = 2990,
-	},
+	["AH-64D"] = {},
+	["AH-64D_BLK_II"] = {},
 
 	["OH58D"] = {},
 	["OH-6A"] = {},
@@ -2231,21 +2245,13 @@ IsHelicopter = {
 	["Ka-50"] = {},
 	["Ka-50_3"] = {},
 
-	["Mi-8MT"] =
-	{
-		hHover = 3960,
-	},
-	["Mi-24P"] =
-	{
-		hHover = 1500,
-	},
+	["Mi-8MT"] = {},
+	["Mi-24P"] = {},
 	["Mi-24V"] = {},
-	["Mi-26"] =
-	{
-		hHover = 1500,
-	},
+	["Mi-26"] = {},
 
 }
+
 
 --CustomTasksScript:
 --CAS						AttackGroup		AttackUnit			AttackUnit(Static)

@@ -68,12 +68,18 @@ local function spawnOn(arg_Spawn, arg_Waypoints, arg_Group, arg_Pn, arg_SpawnTim
 		alt_Role = 2
 	end
 
+	-- helico dont le spawn en l'air a deja ete calcule avec le relief (ATO_FP_60_Loop.lua : HeliSpawnFix) :
+	-- on garde son altitude et sa position, sans decalage lateral ni etagement vertical
+	local heliPlan = AtoFP.heliInfo and arg_Flight[arg_f] and AtoFP.heliInfo[arg_Flight[arg_f]]
+	local heliKeep = AtoFP.is_helicopter and heliPlan and heliPlan.spawnAlt and true or false
+
 	if arg_Spawn == "air" then
 		dbg("AtoFP_spawnOn() B AIR ")
 
 		if arg_Waypoints[1]["alt"] <= 500 and not AtoFP.is_helicopter then arg_Waypoints[1]["alt"] = 500 end
 
 		local altBase = arg_Waypoints[1]["alt"]
+		local altHeliKeep = arg_Waypoints[1]["alt"]							-- alt calculee avec le relief, a conserver si heliKeep
 		if db_airbases[arg_Flight[arg_f].base].elevation then
 			altBase = db_airbases[arg_Flight[arg_f].base].elevation
 		end
@@ -102,7 +108,11 @@ local function spawnOn(arg_Spawn, arg_Waypoints, arg_Group, arg_Pn, arg_SpawnTim
 			psi = -heading
 		end
 
-		arg_Waypoints[1]["alt"] = altBase + (arg_Pn * altStep) + (alt_Role * 33)
+		if heliKeep then
+			arg_Waypoints[1]["alt"] = altHeliKeep
+		else
+			arg_Waypoints[1]["alt"] = altBase + (arg_Pn * altStep) + (alt_Role * 33)
+		end
 		arg_Waypoints[1]["speed"] = speed
 		-- arg_Waypoints[1]["ETA"] = spawnTime
 		arg_Waypoints[1]["ETA"] = arg_SpawnTime
@@ -121,9 +131,9 @@ local function spawnOn(arg_Spawn, arg_Waypoints, arg_Group, arg_Pn, arg_SpawnTim
 
 		local alt = 150
 
-		if AtoFP.is_helicopter then 											-- M6.1 sauf helicopter			
-			if db_airbases[arg_Flight[arg_f].base].elevation then							--airbase has defined elevation
-				alt = alt + db_airbases[arg_Flight[arg_f].base].elevation					--make alt above base
+		if AtoFP.is_helicopter and not heliKeep then 									-- M6.1 sauf helicopter
+			if db_airbases[arg_Flight[arg_f].base].elevation then						--airbase has defined elevation
+				alt = alt + db_airbases[arg_Flight[arg_f].base].elevation				--make alt above base
 			end
 			arg_Waypoints[1]["alt"] = alt  + (arg_Pn * 10) + alt_Role * 33
 		end
@@ -139,7 +149,11 @@ local function spawnOn(arg_Spawn, arg_Waypoints, arg_Group, arg_Pn, arg_SpawnTim
 		local spawnOffsetX = ((spawnHash % 7) - 3) * spacing * 2
 		local spawnOffsetY = (((math.floor(spawnHash / 7)) % 7) - 3) * spacing * 2
 
-		
+		if heliKeep then															-- le point de spawn helico est deja choisi (relief connu autour) : pas de decalage de +-3 km
+			spawnOffsetX = 0
+			spawnOffsetY = 0
+		end
+
 		if AtoFP.is_helicopter then spacing = 100 end
 
 		for	n = 1, #arg_Group.units do
@@ -147,7 +161,7 @@ local function spawnOn(arg_Spawn, arg_Waypoints, arg_Group, arg_Pn, arg_SpawnTim
 			if arg_Flight[arg_f].task ~= "AFAC" then
 				-- arg_Group.units[n].x = ((arg_Pn-1) * spacing) + ((arg_f-1) * spacing) + arg_Group.units[n].x + (spacing * n)	--ANTI-COLLISION A
 				-- arg_Group.units[n].y = ((arg_Pn-1) * spacing) + ((arg_f-1) * spacing) + arg_Group.units[n].y + (spacing * n)	--ANTI-COLLISION A
-				
+
 				arg_Group.units[n].x = spawnOffsetX +
 					((arg_Pn-1) * spacing) +
 					((arg_f-1) * spacing) +
@@ -159,7 +173,7 @@ local function spawnOn(arg_Spawn, arg_Waypoints, arg_Group, arg_Pn, arg_SpawnTim
 					((arg_f-1) * spacing) +
 					arg_Group.units[n].y +
 					(spacing * n)
-				
+
 				arg_Group.units[n].alt = ((arg_Pn-1) * spacing/1.2) + ((arg_f-1) * spacing) + arg_Waypoints[1]["alt"] + (spacing * n) 		--ANTI-COLLISION A
 			end
 
@@ -168,9 +182,13 @@ local function spawnOn(arg_Spawn, arg_Waypoints, arg_Group, arg_Pn, arg_SpawnTim
 			arg_Group.units[n].heading = heading
 
 			if AtoFP.is_helicopter then
-				-- group.units[n]["alt"] = alt  + (Pn * 10) + alt_Role * 11
-				arg_Group.units[n].alt = ((arg_Pn-1) * spacing/1.2) + ((arg_f-1) * spacing) + arg_Waypoints[1]["alt"] + (spacing * n) 		--ANTI-COLLISION A
-				-- group.units[n]["alt"] = waypoints[1]["alt"]
+				if heliKeep then
+					arg_Group.units[n].alt = arg_Waypoints[1]["alt"]					-- meme altitude que wp1 (calculee avec le relief), pas d'etagement
+				else
+					-- group.units[n]["alt"] = alt  + (Pn * 10) + alt_Role * 11
+					arg_Group.units[n].alt = ((arg_Pn-1) * spacing/1.2) + ((arg_f-1) * spacing) + arg_Waypoints[1]["alt"] + (spacing * n) 		--ANTI-COLLISION A
+					-- group.units[n]["alt"] = waypoints[1]["alt"]
+				end
 				arg_Group.units[n].speed = speed
 			else
 				-- group.units[n]["alt"] = waypoints[1]["alt"] + (Pn * 500) + alt_Role * 33

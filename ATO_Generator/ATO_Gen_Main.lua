@@ -5,7 +5,7 @@
 --garde ici : le reglage ESCORT_MINSCORE_DISCOUNT, les traces Ho*, la boucle de generation des drafts, le tri final, les dumps et l'appel de createATO_table
 -------------------------------------------------------------------------------------------------------
 if not versionDCE then versionDCE = {} end
-versionDCE["ATO_Gen_Main.lua"] = "1.21.137"
+versionDCE["ATO_Gen_Main.lua"] = "1.21.139"
 -------------------------------------------------------------------------------------------------------
 
 if Debug.debug then
@@ -1100,6 +1100,89 @@ end
 --///////////////////////------------MAIN------Bloc A------/////////////////////////////////////
 --///////////////////////------------MAIN------Bloc A------/////////////////////////////////////
 local EMPTY = {} -- Optimisation CPU : évite de recréer une table en mémoire
+
+-- ============================================================================
+-- CSAR : recalcul de selectedUnitSAR juste avant la generation
+-- ============================================================================
+--Pourquoi: selectedUnitSAR est fige au debrief (DC_UpdateSAR.lua) sur le STOCK de la roster
+--(ready + damaged + reserve >= 1). Au moment de la generation, l'escadrille choisie peut n'avoir aucun appareil
+--pret (rejet "no_aircraft_available") ; or processEligibleLoadout refuse alors toutes les AUTRES escadrilles CSAR
+--pour ce pilote -> aucune mission. Les escadrilles ajoutees depuis le debrief n'etaient jamais candidates.
+--Regle : escadrille active, avec la tache CSAR, roster.ready >= 1, pas humainOnly, base valide ; la plus proche du pilote.
+--Aucune candidate -> "" (plus de restriction : seuls un joueur/client ou une escadrille eligible pourront le prendre).
+--Seule la copie du generateur (tgtList_Gen) est modifiee ; targetlist n'est pas touchee (le debrief recalcule la sienne).
+--CSAR_RESELECT = false : retour au comportement precedent (valeur du debrief conservee).
+CSAR_RESELECT = true
+
+
+local function RecomputeSelectedUnitSAR()
+
+	if not CSAR_RESELECT then return end
+
+	local nbTarget, nbChanged, nbNone, nbTooHigh = 0, 0, 0, 0
+	local logLines = {}
+
+	for sideName, targets in pairs(tgtList_Gen) do
+
+		local squads = oob_air[sideName]
+
+		if squads then
+			for _, target in ipairs(targets) do
+
+				if type(target) == "table" and target.task == "CSAR" and not target.inactive and target.x and target.y then
+
+					nbTarget = nbTarget + 1
+
+					local bestName = ""
+					local bestDist = math.huge
+
+					for _, unit in pairs(squads) do
+						if type(unit) == "table" and not unit.inactive and unit.tasks and unit.tasks["CSAR"]
+							and unit.roster and (unit.roster.ready or 0) >= 1
+							and not HumainOnlyUnit(unit) then
+
+							local base = unit.base and db_airbases[unit.base]
+
+							if base and base.inactive ~= true and base.x and base.y then
+
+								--plafond : une escadrille qui ne peut pas monter jusqu'au pilote n'est pas candidate
+								if HeliSquadCanReach(unit, "CSAR", target) then
+									local dist = GetDistance(base, target)
+									if dist < bestDist then
+										bestDist = dist
+										bestName = unit.name
+									end
+								else
+									nbTooHigh = nbTooHigh + 1
+								end
+							end
+						end
+					end
+
+					if bestName == "" then nbNone = nbNone + 1 end
+
+					if bestName ~= (target.selectedUnitSAR or "") then
+						nbChanged = nbChanged + 1
+						logLines[#logLines + 1] = "   "..tostring(sideName).." "..tostring(target.titleName)..": '"..tostring(target.selectedUnitSAR).."' -> '"..bestName.."'"
+							..((bestName ~= "") and (" ("..math.floor(bestDist/1000).." km)") or " (aucune escadrille CSAR disponible)")
+					end
+
+					target.selectedUnitSAR = bestName
+				end
+			end
+		end
+	end
+
+	if nbTarget > 0 then
+		local txt = "AtoG CSAR_RESELECT : "..nbTarget.." pilote(s) a recuperer, "..nbChanged.." selectedUnitSAR modifie(s), "..nbNone.." sans escadrille disponible, "..nbTooHigh.." escadrille(s) ecartee(s) (pilote au-dessus du plafond)"
+		if #logLines > 0 then txt = txt.."\n"..table.concat(logLines, "\n") end
+		AddLog(txt)
+		if Debug.debug then print(txt) end
+	end
+end
+
+RecomputeSelectedUnitSAR()
+
 
 HoHeader()		--trace humainOnly : entete de passe
 
