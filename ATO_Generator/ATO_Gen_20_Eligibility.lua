@@ -451,6 +451,9 @@ local function allocateAircraftByTask(unit, totalAvailable)
 	return allocation
 end
 
+--Le jeton change a chaque lancement du script, jamais entre deux cycles d'un meme lancement.
+GenRunToken = GenRunToken or (tostring(os.time())..":"..tostring(math.floor((os.clock() or 0) * 1000)))
+
 --Prépare tout le contexte UNIT du draft
 --Pourquoi: sortir les validations unit/base/availability de la cascade principale
 function prepareUnitContext(draftContext, sideName)
@@ -499,6 +502,9 @@ function prepareUnitContext(draftContext, sideName)
 	--Mission"), qui repart généralement de MissionInstance=1 aussi -> on ajoute CampTotalTimeH (le temps de
 	--campagne), qui lui avance forcément entre deux missions mais reste fixe entre deux cycles d'une même
 	--tentative. On recalcule dès que L'UN OU L'AUTRE a changé.
+	--CORRECTION (stock perime au cycle 1) : MissionInstance et CampTotalTimeH peuvent AUSSI rester identiques entre deux
+	--lancements (1re mission relancee, Next Mission refait sans debrief) : le stock sauvegarde de la generation precedente
+	--etait alors reutilise tel quel. On ajoute le jeton de lancement GenRunToken (computedAtRun) : nouveau lancement = recalcul.
 	local currentMissionInstance = MissionInstance or 0
 	local currentCampTime = CampTotalTimeH or 0
 
@@ -509,6 +515,7 @@ function prepareUnitContext(draftContext, sideName)
 	if AcftAvail[unit.name].unassigned == nil
 		or AcftAvail[unit.name].computedAtCycle ~= currentMissionInstance
 		or AcftAvail[unit.name].computedAtTime ~= currentCampTime
+		or AcftAvail[unit.name].computedAtRun ~= GenRunToken
 		or legacyProrataKeys
 	then
 
@@ -533,6 +540,7 @@ function prepareUnitContext(draftContext, sideName)
 		AcftAvail[unit.name].unassigned = aircraft_available
 		AcftAvail[unit.name].computedAtCycle = currentMissionInstance
 		AcftAvail[unit.name].computedAtTime = currentCampTime
+		AcftAvail[unit.name].computedAtRun = GenRunToken
 
 		--Pourquoi: répartit une fois pour toutes le stock de ce squad entre ses tâches (tasksCoef),
 		--pour que Part A (tâches principales) et Part B (support/escorte) puisent chacune dans SA part
@@ -563,3 +571,4 @@ function prepareUnitContext(draftContext, sideName)
 
 	return true
 end
+

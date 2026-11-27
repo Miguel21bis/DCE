@@ -1,5 +1,12 @@
 -- DCE_Convoys
--- Spawn dynamique des convois routiers de campL.wargame_convoys, au début de la mission.
+-- Ce fichier fait DEUX choses au début de la mission :
+--   1. Spawn dynamique des convois routiers de campL.wargame_convoys.
+--   2. Pose des marqueurs F10 écrits par DCE_Manager (voir la section "Marqueurs F10" plus bas).
+-- Les deux parties sont indépendantes : une erreur dans l'une ne gêne jamais l'autre.
+--
+-------------------------------------------------------------------------------------------------------
+-- PARTIE 1 : convois
+-------------------------------------------------------------------------------------------------------
 -- Convoi n : spawn à DELAY_FIRST + (n-1) * DELAY_STEP secondes après le chargement du script (5 s, 6 s, 7 s...).
 --
 -- Si la campagne ne fournit pas campL.wargame_convoys, le script se contente d'écrire une ligne
@@ -15,12 +22,36 @@
 --
 -- Sécurités : campL n'est lu qu'une seconde avant le premier spawn (l'ordre de chargement des
 -- scripts n'a donc pas d'importance), chaque appel DCS est protégé par pcall, chaque convoi est
--- traité séparément (un convoi qui échoue ne gêne pas les autres), aucune variable globale.
+-- traité séparément (un convoi qui échoue ne gêne pas les autres).
 -- Ne dépend d'aucun autre fichier du projet (seul campL est lu, et PathDCE / TableSerialization
 -- uniquement pour le fichier de debug, s'ils existent).
+--
+-------------------------------------------------------------------------------------------------------
+-- PARTIE 2 : marqueurs F10 de DCE_Manager
+-------------------------------------------------------------------------------------------------------
+-- Pose en jeu, comme marqueurs F10, les objets "marqueur" écrits par DCE_Manager dans le calque
+-- "Author" des dessins du .miz (env.mission.drawings.layers).
+--
+-- Objets lus : ceux dont le nom commence par DCEM_MK_ (marqueur de la mission) ou DCEC_MK_
+-- (marqueur de la campagne, écrit dans base_mission). Format du nom : DCEM_MK_<camp>_<numéro>,
+-- camp = blue | red | common. Tout objet sans ce préfixe (objets de l'auteur de la mission) est ignoré.
+--   blue   -> trigger.action.markToCoalition(..., coalition.side.BLUE, ...)
+--   red    -> trigger.action.markToCoalition(..., coalition.side.RED, ...)
+--   common -> trigger.action.markToAll(...)
+--
+-- L'objet du calque Author n'est qu'un porteur (DCS ne l'affiche pas en jeu) : le marqueur visible,
+-- c'est ce script qui le crée. Une seule pose par mission (garde-fou contre un double chargement).
+--
+-- Seule variable globale du fichier : DCE_Markers
+--   DCE_Markers.base = premier identifiant (9 000 000), puis l'ordre de lecture
+--   DCE_Markers.ids[id] = nom de l'objet porteur
+-- Les autres scripts qui réagissent aux S_EVENT_MARK_* (CG_ArtySpotter) testent DCE_Markers.ids[event.idx]
+-- pour ne jamais prendre ces marqueurs pour une commande de joueur.
 -------------------------------------------------------------------------------------------------------
 -- RÉGLAGES : on ne modifie que ces lignes
 -------------------------------------------------------------------------------------------------------
+
+-- Convois
 local SPAWN_ACTIVE  = true  -- true  = crée réellement les convois
                             -- false = mode essai : calcule tout et écrit dans dcs.log, ne crée AUCUN groupe
 local DELAY_FIRST   = 5     -- s : délai de spawn du convoi n°1
@@ -42,7 +73,19 @@ local CHECK_DELAY   = 60    -- s : délai avant le contrôle "le convoi roule-t-
 local RETRY_STEP    = 2     -- s : si campL n'existe pas encore, on réessaie toutes les RETRY_STEP secondes...
 local MAX_TRIES     = 4     -- ...pendant MAX_TRIES essais au total
 
+-- Marqueurs F10
+local MK_ID_BASE     = 9000000 -- premier identifiant de marqueur (plage réservée, loin des autres scripts)
+local MK_START_DELAY = 3       -- s : délai entre le chargement du script et la pose (les autres scripts sont chargés)
+local MK_READ_ONLY   = true    -- true = les joueurs ne peuvent pas supprimer ces marqueurs
+local MK_EMPTY_TEXT  = "."     -- texte posé quand le texte de l'objet est vide (DCS accepte mal un texte vide)
+local MK_LAYER_NAME  = "Author"-- nom du calque qui porte les marqueurs
+local MK_LAYER_INDEX = 5       -- index habituel de ce calque (si ce n'est pas lui, on cherche par le nom)
+local MK_CHECK_DELAY = 2       -- s : délai du contrôle "les marqueurs sont-ils bien dans DCS ?" (log seulement)
+local MK_LOG_EVENTS  = true    -- true = écrit dans dcs.log les S_EVENT_MARK_* reçus pour NOS marqueurs
+                               --        (phase de test : répond à "la pose déclenche-t-elle S_EVENT_MARK_ADDED ?")
+
 local TAG = "DCE_Convoys: "
+local MK_TAG = "DCE_Markers: "
 
 local function log(msg)
 	if env and env.info then
@@ -50,8 +93,14 @@ local function log(msg)
 	end
 end
 
+local function mkLog(msg)
+	if env and env.info then
+		pcall(env.info, MK_TAG .. tostring(msg))
+	end
+end
+
 -------------------------------------------------------------------------------------------------------
--- Petits outils
+-- Petits outils (communs aux deux parties)
 -------------------------------------------------------------------------------------------------------
 
 -- distance entre deux points (x, y)
@@ -548,7 +597,7 @@ local function runConvoy(arg, time)
 end
 
 -------------------------------------------------------------------------------------------------------
--- Démarrage
+-- Démarrage des convois
 -------------------------------------------------------------------------------------------------------
 
 -- Lit campL et planifie un timer par convoi.
@@ -635,7 +684,273 @@ local function init()
 	log("chargé, lecture de campL dans " .. launchDelay .. " s")
 end
 
+-------------------------------------------------------------------------------------------------------
+-- Marqueurs F10 : outils
+-------------------------------------------------------------------------------------------------------
+
+-- clés d'une table triées dans l'ordre numérique (l'ordre de pairs n'est pas garanti)
+local function sortedKeys(t)
+	local keys = {}
+	for k in pairs(t) do
+		keys[#keys + 1] = k
+	end
+	table.sort(keys, function(a, b)
+		return (tonumber(a) or 0) < (tonumber(b) or 0)
+	end)
+	return keys
+end
+
+-- Le calque qui porte les marqueurs : celui d'index MK_LAYER_INDEX s'il s'appelle bien MK_LAYER_NAME
+-- (clé nombre ou chaîne), sinon le premier calque qui porte ce nom. Renvoie calque, clé ; ou nil.
+local function findLayer(layers)
+	local l = layers[MK_LAYER_INDEX] or layers[tostring(MK_LAYER_INDEX)]
+	if type(l) == "table" and l.name == MK_LAYER_NAME then
+		return l, MK_LAYER_INDEX
+	end
+	for k, v in pairs(layers) do
+		if type(v) == "table" and v.name == MK_LAYER_NAME then
+			return v, k
+		end
+	end
+	return nil, nil
+end
+
+-------------------------------------------------------------------------------------------------------
+-- Marqueurs F10 : pose d'un marqueur
+-------------------------------------------------------------------------------------------------------
+
+-- Renvoie le camp ("blue", "red", "common") quand c'est posé, nil + la raison sinon.
+local function placeMarker(obj, id)
+	local name = obj.name
+
+	local side = string.match(name, "^DCE[MC]_MK_([^_]+)")
+	if side then
+		side = string.lower(side)
+	end
+	if side ~= "blue" and side ~= "red" and side ~= "common" then
+		return nil, "camp invalide (" .. tostring(side) .. ")"
+	end
+
+	-- mapX / mapY sont déjà des coordonnées monde DCS : x = mapX, z = mapY (mapY va dans z, pas dans y)
+	if not (isNum(obj.mapX) and isNum(obj.mapY)) then
+		return nil, "coordonnées invalides (mapX=" .. tostring(obj.mapX) .. ", mapY=" .. tostring(obj.mapY) .. ")"
+	end
+	local okH, height = pcall(land.getHeight, { x = obj.mapX, y = obj.mapY })
+	if not okH or not isNum(height) then
+		height = 0
+	end
+	local pos = { x = obj.mapX, y = height, z = obj.mapY }
+
+	local text = obj.text
+	if type(text) == "number" then
+		text = tostring(text)
+	end
+	if type(text) ~= "string" or not string.find(text, "%S") then
+		text = MK_EMPTY_TEXT
+	end
+
+	-- l'id est noté AVANT l'appel : si DCS envoie S_EVENT_MARK_ADDED tout de suite, les autres scripts le reconnaissent
+	DCE_Markers.ids[id] = name
+
+	local ok, err
+	if side == "common" then
+		ok, err = pcall(trigger.action.markToAll, id, text, pos, MK_READ_ONLY)
+	elseif side == "blue" then
+		ok, err = pcall(trigger.action.markToCoalition, id, text, pos, coalition.side.BLUE, MK_READ_ONLY)
+	else
+		ok, err = pcall(trigger.action.markToCoalition, id, text, pos, coalition.side.RED, MK_READ_ONLY)
+	end
+	if not ok then
+		DCE_Markers.ids[id] = nil
+		return nil, "erreur DCS : " .. tostring(err)
+	end
+
+	mkLog("posé id=" .. id .. " " .. name .. " camp=" .. side .. " texte=\"" .. text .. "\" x=" .. meters(pos.x)
+		.. " y=" .. meters(pos.y) .. " z=" .. meters(pos.z))
+	return side
+end
+
+-------------------------------------------------------------------------------------------------------
+-- Marqueurs F10 : lecture du calque et pose de tous les marqueurs
+-------------------------------------------------------------------------------------------------------
+
+local function mkSummary(posed, nBlue, nRed, nCommon, ignored)
+	mkLog("DCE_Manager markers : " .. posed .. " posés (blue " .. nBlue .. ", red " .. nRed .. ", common " .. nCommon
+		.. "), " .. ignored .. " ignorés")
+end
+
+-- Contrôle (log seulement) : nos marqueurs sont-ils bien connus de DCS ?
+local function mkCheck()
+	local ok, err = pcall(function()
+		if type(world.getMarkPanels) ~= "function" then
+			mkLog("contrôle impossible : world.getMarkPanels absente")
+			return
+		end
+		local panels = world.getMarkPanels()
+		local found = 0
+		if type(panels) == "table" then
+			for _, p in pairs(panels) do
+				if type(p) == "table" and DCE_Markers.ids[p.idx] then
+					found = found + 1
+				end
+			end
+		end
+		local level = ""
+		if found ~= DCE_Markers.count then
+			level = "ATTENTION "
+		end
+		mkLog("contrôle : " .. level .. found .. "/" .. DCE_Markers.count .. " marqueurs retrouvés dans world.getMarkPanels()")
+	end)
+	if not ok then
+		mkLog("contrôle ERREUR : " .. tostring(err))
+	end
+	return nil
+end
+
+local function mkRun()
+	if DCE_Markers.done then
+		return
+	end
+	DCE_Markers.done = true
+
+	local posed, nBlue, nRed, nCommon, ignored = 0, 0, 0, 0, 0
+
+	local drawings = nil
+	if type(env) == "table" and type(env.mission) == "table" then
+		drawings = env.mission.drawings
+	end
+	if type(drawings) ~= "table" or type(drawings.layers) ~= "table" then
+		mkLog("env.mission.drawings.layers illisible (drawings : " .. type(drawings) .. ")")
+		mkSummary(posed, nBlue, nRed, nCommon, ignored)
+		return
+	end
+
+	-- noms des calques : sert à vérifier en jeu que l'index et le nom sont bien ceux attendus
+	local names = {}
+	for _, k in ipairs(sortedKeys(drawings.layers)) do
+		local l = drawings.layers[k]
+		local lname = l
+		if type(l) == "table" then
+			lname = l.name
+		end
+		names[#names + 1] = type(k) .. ":" .. tostring(k) .. "=" .. tostring(lname)
+	end
+	mkLog("calques lus : " .. table.concat(names, ", "))
+
+	local layer, key = findLayer(drawings.layers)
+	if not layer then
+		mkLog("calque " .. MK_LAYER_NAME .. " introuvable, rien à poser")
+		mkSummary(posed, nBlue, nRed, nCommon, ignored)
+		return
+	end
+	if key ~= MK_LAYER_INDEX then
+		mkLog("ATTENTION : le calque " .. MK_LAYER_NAME .. " est à l'index " .. type(key) .. ":" .. tostring(key) .. " et non " .. MK_LAYER_INDEX)
+	end
+	if type(layer.objects) ~= "table" then
+		mkLog("calque " .. MK_LAYER_NAME .. " sans objets, rien à poser")
+		mkSummary(posed, nBlue, nRed, nCommon, ignored)
+		return
+	end
+
+	local n = 0
+	for _, k in ipairs(sortedKeys(layer.objects)) do
+		local obj = layer.objects[k]
+		if type(obj) == "table" and type(obj.name) == "string" and string.find(obj.name, "^DCE[MC]_MK_") then
+			local id = MK_ID_BASE + n
+			n = n + 1
+			local ok, side, reason = pcall(placeMarker, obj, id)
+			if not ok then
+				reason = side
+				side = nil
+			end
+			if side then
+				posed = posed + 1
+				if side == "blue" then
+					nBlue = nBlue + 1
+				elseif side == "red" then
+					nRed = nRed + 1
+				else
+					nCommon = nCommon + 1
+				end
+			else
+				ignored = ignored + 1
+				DCE_Markers.ids[id] = nil
+				mkLog("IGNORÉ " .. obj.name .. " : " .. tostring(reason))
+			end
+		end
+	end
+
+	DCE_Markers.count = posed
+	mkSummary(posed, nBlue, nRed, nCommon, ignored)
+
+	if posed > 0 then
+		local okSched, errSched = pcall(timer.scheduleFunction, mkCheck, nil, timer.getTime() + MK_CHECK_DELAY)
+		if not okSched then
+			mkLog("contrôle non planifié : " .. tostring(errSched))
+		end
+	end
+end
+
+-- Fonction appelée par le timer : une erreur ici ne doit jamais gêner les autres scripts
+local function mkRunSafe(arg, time)
+	local ok, err = pcall(mkRun)
+	if not ok then
+		mkLog("ERREUR à la pose : " .. tostring(err))
+	end
+	return nil -- ne pas se replanifier
+end
+
+-- Phase de test : trace les S_EVENT_MARK_* reçus pour nos marqueurs (jamais pour ceux des joueurs)
+local function mkRegisterEventLog()
+	local handler = {}
+	function handler:onEvent(event)
+		local ok, err = pcall(function()
+			if type(event) ~= "table" or not event.idx or not DCE_Markers.ids[event.idx] then
+				return
+			end
+			local label
+			if event.id == world.event.S_EVENT_MARK_ADDED then
+				label = "S_EVENT_MARK_ADDED"
+			elseif event.id == world.event.S_EVENT_MARK_CHANGE then
+				label = "S_EVENT_MARK_CHANGE"
+			elseif event.id == world.event.S_EVENT_MARK_REMOVED then
+				label = "S_EVENT_MARK_REMOVED"
+			else
+				return
+			end
+			mkLog(label .. " reçu pour id=" .. tostring(event.idx) .. " " .. tostring(DCE_Markers.ids[event.idx])
+				.. " coalition=" .. tostring(event.coalition) .. " initiator=" .. tostring(event.initiator))
+		end)
+		if not ok then
+			mkLog("événement ERREUR : " .. tostring(err))
+		end
+	end
+	world.addEventHandler(handler)
+end
+
+-- Démarrage des marqueurs : un double chargement du fichier ne pose rien de plus
+local function initMarkers()
+	if DCE_Markers and DCE_Markers.started then
+		mkLog("déjà chargé, rien à faire")
+		return
+	end
+	DCE_Markers = { started = true, done = false, base = MK_ID_BASE, ids = {}, count = 0 }
+	if MK_LOG_EVENTS then
+		mkRegisterEventLog()
+	end
+	timer.scheduleFunction(mkRunSafe, nil, timer.getTime() + MK_START_DELAY)
+	mkLog("chargé, pose des marqueurs dans " .. MK_START_DELAY .. " s")
+end
+
+-------------------------------------------------------------------------------------------------------
+-- Démarrage : les deux parties sont lancées séparément (l'échec de l'une ne bloque pas l'autre)
+-------------------------------------------------------------------------------------------------------
 local ok, err = pcall(init)
 if not ok then
 	log("ERREUR au chargement : " .. tostring(err))
+end
+
+ok, err = pcall(initMarkers)
+if not ok then
+	mkLog("ERREUR au chargement : " .. tostring(err))
 end

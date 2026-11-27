@@ -30,9 +30,14 @@
 -- 1.5.1 : (a) groupe cree en vol (point "Spawn") : si aucune unite n'est encore active, Custom_Altitude retente toutes les secondes
 --         (10 fois max, log REPORT, puis NEW_SKIP). (b) numero d'appel par groupe : un plan dont le calcul se termine apres le lancement
 --         d'un appel plus recent est abandonne (log NEW_SKIP "plan perime") ; evite qu'un retour direct ecrase un detour (CSAR 2e pilote).
+-- 1.5.2-diag : VERSION DE MESURE, aucun changement de comportement des vols. DCE_ALTI.PERF_DIAG = true (defaut) ajoute des lignes
+--         DIAG dans dcs.log : (a) etapes de reliefInit (dofile avec son message d'erreur, controle, test terrain, bord) pour trouver
+--         d'ou viennent les 7,5 s de "lecture" ; (b) a la fin de chaque plan : nombre, duree totale, duree max et nb de lenteurs des
+--         appels land.getHeight, cout du decodage des lignes de la grille, duree du tick le plus long, temps par phase.
+--         Mettre DCE_ALTI.PERF_DIAG = false pour couper les mesures.
 -------------------------------------------------------------------------------------------------------
 if not versionDCE then versionDCE = {} end
-versionDCE["Mission Scripts/DCE_Altitude.lua"] = "1.5.1"
+versionDCE["Mission Scripts/DCE_Altitude.lua"] = "1.5.2-diag"
 -------------------------------------------------------------------------------------------------------
 
 env.info("DCE START LOADING DCE_Altitude.lua " .. tostring(versionDCE["Mission Scripts/DCE_Altitude.lua"]))
@@ -123,6 +128,7 @@ AltiMaxHeli = {}
 --   NEW_INJ   injection d'un morceau (nb de waypoints, position)
 --   NEW_REPLI plan impossible : route en cours conservee (cause)
 --   NEW_COUT  cout du calcul (ticks, ms CPU, duree en jeu)
+--   DIAG      (1.5.2-diag) mesures de temps : etapes de reliefInit, getHeight, decodage, ticks, phases
 --   TLM       telemetrie de vol : t;groupe;type;x;z;sol;alt;vit.verticale;vit.sol;nb unites vivantes
 --
 -- A REGARDER EN PREMIER (tous les mots-cles commencent par DCE_ALTI dans le journal, et aussi dans dcs.log) :
@@ -167,7 +173,8 @@ dflt("SCREEN", true)        -- message a l'ecran 3 s apres le chargement (versio
 dflt("RELIEF_TEST_N", 30)   -- nombre de cellules de la grille verifiees contre le vrai terrain au demarrage
 dflt("BILAN_PERIOD", 300)   -- secondes entre deux lignes BILAN (0 = aucune)
 dflt("ALERT_AGL", 20)       -- hauteur sol (m) sous laquelle une ALERTE_SOL est journalisee
-dflt("PROD", false)         -- true = mode production : plus de journal dedie, de telemetrie, de BILAN ni de message ecran
+dflt("PROD", true)         -- true = mode production : plus de journal dedie, de telemetrie, de BILAN ni de message ecran
+dflt("PERF_DIAG", false)     -- v1.5.2-diag : lignes DIAG (mesures de temps) dans dcs.log ; false = aucune mesure
 if DCE_ALTI.PROD then
 	DCE_ALTI.LOG = false
 	DCE_ALTI.LOG_FILE = false
@@ -208,7 +215,7 @@ local logFh = nil
 local logTried = false
 local LOG_COURTS = { ERREUR = true, PERF = true, NEW_SKIP = true, NEW_REPLI = true, NEW_COUT = true, FICHIER = true,
 	START = true, RELIEF_OK = true, RELIEF_ABSENT = true, RELIEF_ERREUR = true, BILAN = true, ALERTE_SOL = true,
-	PERTE = true, FIN_GROUPE = true, REPORT = true, BORD_ABSENT = true }
+	PERTE = true, FIN_GROUPE = true, REPORT = true, BORD_ABSENT = true, DIAG = true }
 -- en mode PROD, seules ces lignes sont ecrites (dans dcs.log)
 local PROD_TAGS = { ERREUR = true, NEW_HORS = true, NEW_SKIP = true, NEW_REPLI = true, REPORT = true, START = true, RELIEF_OK = true,
 	RELIEF_ABSENT = true, RELIEF_ERREUR = true, BORD_ABSENT = true }
@@ -268,6 +275,38 @@ local function vzAt(prof, h)
 end
 
 -------------------------------------------------------------------------------------------------------
+-- mesures de temps (v1.5.2-diag). curRun : compteurs du calcul (coroutine) en cours de reprise, nil hors calcul.
+-- markT : debut du morceau de temps pas encore attribue a une phase. Aucun effet sur les vols.
+-------------------------------------------------------------------------------------------------------
+local curRun = nil
+local markT = 0
+
+-- change de phase : le temps ecoule depuis markT est attribue a la phase qui se termine
+local function phaseSet(name)
+	local r = curRun
+	if r then
+		local now = os.clock()
+		r.ph[r.cur] = (r.ph[r.cur] or 0) + (now - markT)
+		markT = now
+		r.cur = name
+	end
+end
+
+-- land.getHeight chronometre (seulement dans un calcul et si PERF_DIAG) : nombre, total, max, nb de lenteurs (> 5 ms)
+local function timedHeight(x, z)
+	local r = curRun
+	if not r or not DCE_ALTI.PERF_DIAG then return land.getHeight({ x = x, y = z }) end
+	local t = os.clock()
+	local h = land.getHeight({ x = x, y = z })
+	local dt = os.clock() - t
+	r.ghN = r.ghN + 1
+	r.ghSum = r.ghSum + dt
+	if dt > r.ghMax then r.ghMax = dt end
+	if dt > 0.005 then r.ghSlow = r.ghSlow + 1 end
+	return h
+end
+
+-------------------------------------------------------------------------------------------------------
 -- grille de relief du theatre : fichier DCE_ReliefData_<theatre>.lua lu sur disque (dossier DATA de ScriptsMod.NG),
 -- jamais dans le .miz. Contenu : cell, q, x0, z0, nx, nz, rows (MAX par cellule), rowsMin (MIN, facultatif).
 -------------------------------------------------------------------------------------------------------
@@ -293,9 +332,11 @@ local function reliefCheck(d)
 end
 
 -- compare quelques cellules au VRAI terrain : au centre d'une cellule, la hauteur doit etre <= MAX (et >= MIN si present).
--- Detecte un mauvais theatre, des axes inverses, un fichier tronque. Retourne ok, ko, ignorees.
+-- Detecte un mauvais theatre, des axes inverses, un fichier tronque. Retourne ok, ko, ignorees
+-- + (v1.5.2-diag) duree du 1er appel land.getHeight, du plus long, somme des appels (secondes).
 local function reliefTest(d)
 	local ok, ko, skip = 0, 0, 0
+	local tFirst, tMax, tSum = nil, 0, 0
 	for n = 1, DCE_ALTI.RELIEF_TEST_N do
 		local i = math.floor(((n * 0.6180339887) % 1) * d.nx)
 		local j = math.floor(((n * 0.7548776662) % 1) * d.nz)
@@ -303,7 +344,12 @@ local function reliefTest(d)
 		if vmax == 255 then
 			skip = skip + 1
 		else
+			local tg = os.clock()
 			local h = land.getHeight({ x = d.x0 + (i + 0.5) * d.cell, y = d.z0 + (j + 0.5) * d.cell })
+			local dtg = os.clock() - tg
+			if not tFirst then tFirst = dtg end
+			if dtg > tMax then tMax = dtg end
+			tSum = tSum + dtg
 			local good = h <= vmax * d.q + 0.5
 			if good and type(d.rowsMin) == "table" and d.rowsMin[i] then
 				local vmin = reliefCode(d.rowsMin, i, j)
@@ -312,7 +358,7 @@ local function reliefTest(d)
 			if good then ok = ok + 1 else ko = ko + 1 end
 		end
 	end
-	return ok, ko, skip
+	return ok, ko, skip, tFirst or 0, tMax, tSum
 end
 
 -- la grille marque-t-elle des cellules interdites "ff" (hors carte) ? Sinon elle date d'avant la v1.4.0 : les bords de carte restent praticables.
@@ -343,12 +389,15 @@ local function reliefInit()
 	local t0 = os.clock()
 	local injected = DCE_ReliefData and DCE_ReliefData[th]   -- ancienne injection dans le .miz, s'il y en a une
 	local d, source, path, why = nil, nil, nil, nil
+	local okLoad, errLoad, tDofile = nil, nil, 0
 
 	-- 1) le fichier du dossier DATA
 	if lfs and lfs.writedir then
 		local dir = DCE_ALTI.RELIEF_DIR or (lfs.writedir() .. "Mods\\tech\\DCE\\ScriptsMod.NG\\DATA\\")
 		path = dir .. "DCE_ReliefData_" .. th .. ".lua"
-		local okLoad, errLoad = pcall(dofile, path)
+		local tD = os.clock()
+		okLoad, errLoad = pcall(dofile, path)
+		tDofile = os.clock() - tD
 		if okLoad and DCE_ReliefData and DCE_ReliefData[th] then
 			d = DCE_ReliefData[th]
 			source = "DATA"
@@ -357,6 +406,12 @@ local function reliefInit()
 		end
 	else
 		why = "lfs indisponible"
+	end
+
+	-- v1.5.2-diag : le resultat du dofile (et son erreur) meme quand le repli sur l'injection reussit
+	if DCE_ALTI.PERF_DIAG then
+		dlog("DIAG", string.format("reliefInit|dofile=%.0fms|ok=%s|erreur=%s|injecte_present=%s|chemin=%s", tDofile * 1000,
+			tostring(okLoad), tostring(errLoad), tostring(injected ~= nil), tostring(path)))
 	end
 
 	-- 2) sinon la table deja chargee par l'ancienne injection
@@ -372,22 +427,32 @@ local function reliefInit()
 		return relief
 	end
 
+	local tC = os.clock()
 	local bad = reliefCheck(d)
+	local tCheck = os.clock() - tC
 	if bad then
 		reliefStatus = { tag = "RELIEF_ERREUR", txt = "theatre=" .. th .. "|source=" .. source .. "|fichier invalide : " .. bad }
 		return relief
 	end
 
-	local okT, ok, ko, skip = pcall(reliefTest, d)
+	local tT = os.clock()
+	local okT, ok, ko, skip, tgFirst, tgMax, tgSum = pcall(reliefTest, d)
+	local tTest = os.clock() - tT
 	if not okT then
 		reliefStatus = { tag = "RELIEF_ERREUR", txt = "theatre=" .. th .. "|source=" .. source .. "|test impossible : " .. tostring(ok) }
 		return relief
 	end
 
+	local tE = os.clock()
 	local bord = reliefHasEdge(d)
+	local tEdge = os.clock() - tE
 	local txt = string.format("theatre=%s|source=%s|q=%d|cell=%d|grille=%dx%d|min=%s|bord=%s|test=%d ok %d ko %d ignorees|lecture=%.0fms|chemin=%s",
 		th, source, d.q, d.cell, d.nx, d.nz, (type(d.rowsMin) == "table") and "oui" or "non", bord and "oui" or "NON", ok, ko, skip,
 		(os.clock() - t0) * 1000, tostring(path))
+	if DCE_ALTI.PERF_DIAG then
+		dlog("DIAG", string.format("reliefInit|dofile=%.0fms|controle=%.0fms|test=%.0fms (getHeight 1er=%.0fms max=%.0fms somme=%.0fms)|bord=%.0fms|total=%.0fms",
+			tDofile * 1000, tCheck * 1000, tTest * 1000, tgFirst * 1000, tgMax * 1000, tgSum * 1000, tEdge * 1000, (os.clock() - t0) * 1000))
+	end
 	if ko > 0 and ko > (ok + ko) * 0.1 then
 		reliefStatus = { tag = "RELIEF_ERREUR", txt = txt .. "|la grille ne correspond pas au terrain : ignoree" }
 		return relief
@@ -409,12 +474,17 @@ local function cellAlt(d, i, j)
 	if i < 0 or i >= d.nx or j < 0 or j >= d.nz then return nil end
 	local row = d.dec[i]
 	if not row then
+		local tDec = DCE_ALTI.PERF_DIAG and os.clock()
 		local s = d.rows[i]
 		row = {}
 		for k = 0, d.nz - 1 do
 			row[k] = tonumber(string.sub(s, 2 * k + 1, 2 * k + 2), 16)
 		end
 		d.dec[i] = row
+		if tDec and curRun then
+			curRun.decN = curRun.decN + 1
+			curRun.decSum = curRun.decSum + (os.clock() - tDec)
+		end
 	end
 	local v = row[j]
 	if v == 255 then return nil end
@@ -434,12 +504,25 @@ end
 -- fn : travail (peut appeler yieldCheck) ; onEnd(st) : fin normale, hors coroutine ; onErr(err) : erreur dans fn
 local function runCoroutine(fn, label, onEnd, onErr)
 	local co = coroutine.create(fn)
-	local st = { ticks = 0, cpu = 0, t0 = timer.getTime() }
+	local st = { ticks = 0, cpu = 0, t0 = timer.getTime(),
+		-- v1.5.2-diag : compteurs de mesure
+		ph = {}, cur = "debut", ghN = 0, ghSum = 0, ghMax = 0, ghSlow = 0, decN = 0, decSum = 0,
+		maxTick = 0, maxTickPh = "-", slowTicks = 0 }
 	local function tick()
 		st.ticks = st.ticks + 1
 		yieldT0 = os.clock()
+		curRun = st
+		markT = yieldT0
 		local ok, err = coroutine.resume(co)
-		st.cpu = st.cpu + (os.clock() - yieldT0)
+		local dtTick = os.clock() - yieldT0
+		st.cpu = st.cpu + dtTick
+		st.ph[st.cur] = (st.ph[st.cur] or 0) + (os.clock() - markT)
+		curRun = nil
+		if dtTick > st.maxTick then
+			st.maxTick = dtTick
+			st.maxTickPh = st.cur
+		end
+		if dtTick > 3 * DCE_ALTI.BUDGET then st.slowTicks = st.slowTicks + 1 end
 		if not ok then
 			dlog("ERREUR", label .. " " .. tostring(err))
 			if onErr then
@@ -458,6 +541,16 @@ local function runCoroutine(fn, label, onEnd, onErr)
 		return timer.getTime() + 0.05
 	end
 	timer.scheduleFunction(tick, nil, timer.getTime() + 0.5)
+end
+
+-- v1.5.2-diag : ligne DIAG de fin de plan
+local function diagLine(grpName, st)
+	local ph = {}
+	for k, v in pairs(st.ph) do ph[#ph + 1] = string.format("%s=%.0f", k, v * 1000) end
+	table.sort(ph)
+	return string.format("%s|getHeight n=%d total=%.0fms max=%.0fms lents(>5ms)=%d|decodage lignes n=%d ms=%.0f|tickMax=%.0fms(phase %s)|ticks>%.0fms=%d/%d|phases(ms) %s",
+		grpName, st.ghN, st.ghSum * 1000, st.ghMax * 1000, st.ghSlow, st.decN, st.decSum * 1000, st.maxTick * 1000, st.maxTickPh,
+		3 * DCE_ALTI.BUDGET * 1000, st.slowTicks, st.ticks, table.concat(ph, " "))
 end
 
 -------------------------------------------------------------------------------------------------------
@@ -817,7 +910,7 @@ local function planNew(grpName, info, d)
 
 	local function gh(x, z)
 		calls = calls + 1
-		return land.getHeight({ x = x, y = z })
+		return timedHeight(x, z)
 	end
 
 	local function spd(k)
@@ -848,8 +941,10 @@ local function planNew(grpName, info, d)
 		local partial = false
 		if dist > DCE_ALTI.ASTAR_MIN_DIST then
 			local t1 = os.clock()
+			phaseSet("astar")
 			local path, expanded, why, rest = astar(d, ax, az, bx, bz, lim, DCE_ALTI.W_EXPO, DCE_ALTI.ASTAR_MAX_EXP,
 				DCE_ALTI.ASTAR_CORR)
+			phaseSet("geometrie")
 			st.exp = st.exp + expanded
 			if why ~= "hors grille" and why ~= "hors donnees" then st.astar = st.astar + 1 end
 			if path then
@@ -875,6 +970,7 @@ local function planNew(grpName, info, d)
 		end
 		if not px then px, pz = { ax, bx }, { az, bz } end
 
+		phaseSet("geometrie")
 		local rx, rz = resample(px, pz, 500)
 		rx, rz = smooth(rx, rz, 7)
 		local keep = simplify(rx, rz, DCE_ALTI.DP_TOL)
@@ -893,6 +989,7 @@ local function planNew(grpName, info, d)
 			sx[#sx + 1], sz[#sz + 1] = rx[i], rz[i]
 		end
 
+		phaseSet("sondes")
 		local L = { n = 0, x = {}, z = {}, g = {}, fr = {}, isv = {} }
 		for m = 1, #sx - 1 do
 			local x1, z1, x2, z2 = sx[m], sz[m], sx[m + 1], sz[m + 1]
@@ -939,6 +1036,7 @@ local function planNew(grpName, info, d)
 
 	-- echantillon de depart
 	do
+		phaseSet("sondes")
 		local nx0, nz0 = 0, 0
 		local ddx, ddz = pts[2].x - pts[1].x, pts[2].y - pts[1].y
 		local ln = math.sqrt(ddx * ddx + ddz * ddz)
@@ -1002,6 +1100,7 @@ local function planNew(grpName, info, d)
 	if n < 2 then return nil, "trajectoire vide" end
 
 	-- profil vertical : plancher + marge (limite au plafond), rampes de montee anticipees, descente limitee
+	phaseSet("profil")
 	local A = {}
 	for k = 1, n do A[k] = math.min(FR[k] + marge, cap) end
 	for k = n - 1, 1, -1 do
@@ -1018,6 +1117,7 @@ local function planNew(grpName, info, d)
 	for k = 2, n do TC[k] = TC[k - 1] + (S[k] - S[k - 1]) / V[k] end
 
 	-- choix des waypoints : sommets obligatoires + coupures quand le profil s'ecarte du palier de plus de DH_LEG
+	phaseSet("waypoints")
 	local wp = {}                 -- { x, z, alt, idx }
 	local planAlt = {}
 	local i0 = 1
@@ -1043,6 +1143,7 @@ local function planNew(grpName, info, d)
 	end
 
 	-- points de route
+	phaseSet("route")
 	local t0 = timer.getTime()
 	local R = {}
 	local function makeInter(x, z, alt, speed, eta, name)
@@ -1113,6 +1214,7 @@ local function planNew(grpName, info, d)
 	end
 
 	-- morceaux (limite DCS 75 waypoints) : le dernier waypoint d'un morceau appelle DCE_ALTI_Relay
+	phaseSet("morceaux")
 	local chunks = {}
 	if #R <= DCE_ALTI.CHUNK_MAX then
 		chunks[1] = { s = 1, e = #R }
@@ -1137,6 +1239,7 @@ local function planNew(grpName, info, d)
 	planCounter = planCounter + 1
 	local plan = { id = planCounter, R = R, chunks = chunks, typeName = info.typeName }
 
+	phaseSet("journal")
 	local cpuMs = (os.clock() - tStart) * 1000
 	dlog("NEW_PLAN", string.format("%s|type=%s|cap=%s|wpt=%d|morceaux=%d|longueur=%.1fkm|altMax=%.0f%s|sondes=%d|A*=%d echec=%d approche=%d cellulesTotal=%d|demitours=%d|saut=%s|%s",
 		grpName, tostring(info.typeName), (cap >= PLAFOND_LIBRE) and "libre" or tostring(cap), #R, #chunks, S[n] / 1000, maxAlt, (maxAlt > cap) and "(CAP DEPASSE)" or "", calls, st.astar,
@@ -1257,6 +1360,7 @@ function DCE_ALTI_TryNew(grpName, wptAlti, wptTag)
 		res.plan, res.why = planNew(grpName, info, d)
 	end, "plan " .. grpName, function(st)
 		dlog("NEW_COUT", string.format("%s|ticks=%d|cpuMs=%.0f|dureeJeuS=%.1f", grpName, st.ticks, st.cpu * 1000, timer.getTime() - st.t0))
+		if DCE_ALTI.PERF_DIAG then dlog("DIAG", diagLine(grpName, st)) end
 		if callN[grpName] ~= monN then
 			-- un appel plus recent (autre route, ex. detour vers un 2e pilote) a ete lance pendant ce calcul : ce plan est perime
 			dlog("NEW_SKIP", grpName .. "|plan perime ignore (appel plus recent n=" .. tostring(callN[grpName]) .. ", ce plan n=" .. tostring(monN) .. ")")

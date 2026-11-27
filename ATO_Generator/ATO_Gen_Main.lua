@@ -5,7 +5,8 @@
 --garde ici : le reglage ESCORT_MINSCORE_DISCOUNT, les traces Ho*, la boucle de generation des drafts, le tri final, les dumps et l'appel de createATO_table
 -------------------------------------------------------------------------------------------------------
 if not versionDCE then versionDCE = {} end
-versionDCE["ATO_Gen_Main.lua"] = "1.21.139"
+--1.21.140 : MULTIPACK_SURPLUS (plus de squads que de cibles Strike -> plusieurs packages possibles par cible, voir MultipackSurplus)
+versionDCE["ATO_Gen_Main.lua"] = "1.21.140"
 -------------------------------------------------------------------------------------------------------
 
 if Debug.debug then
@@ -2750,6 +2751,61 @@ elseif #draftSorties.red == 0 then
 	print("AtoG ERROR no route could be generated in red camp? ")
 end
 
+--MULTIPACK_SURPLUS : plus de squads que de cibles -> une cible peut recevoir plusieurs packages
+--Pourquoi: nbPack (1 par defaut) bloque tous les drafts d'une cible des qu'un premier package l'a prise (message "MultiPACKAGE A 0").
+--Quand il y a beaucoup plus de squads Strike que de cibles Strike, les squads laisses de cote ne volent jamais (ex: Mi-24P rouges, 3 cibles prises par des avions).
+--Regle : par camp, S = nombre de squads ayant au moins un draft sur une tache MULTIPACK_SURPLUS_TASKS (avec des avions disponibles),
+--C = nombre de cibles de ces taches. Si S > C : chaque cible gagne (ceil(S / C) - 1) package(s), sans depasser MULTIPACK_SURPLUS_MAX au total.
+--MULTIPACK_SURPLUS = false : aucun effet (comportement d'avant).
+if MULTIPACK_SURPLUS == nil then MULTIPACK_SURPLUS = true end
+MULTIPACK_SURPLUS_MAX = MULTIPACK_SURPLUS_MAX or 3
+MULTIPACK_SURPLUS_TASKS = MULTIPACK_SURPLUS_TASKS or { ["Strike"] = true, ["Anti-ship Strike"] = true, ["Runway Attack"] = true }
+
+local function MultipackSurplus()
+
+	if not MULTIPACK_SURPLUS then return end
+
+	for side, drafts in pairs(draftSorties) do
+
+		local squads, targets = {}, {}
+		local nbSquads, nbTargets = 0, 0
+
+		for _, draft in ipairs(drafts) do
+			if MULTIPACK_SURPLUS_TASKS[draft.task] and draft.target_name and not draft.main_overideMP then
+
+				local av = AcftAvail and AcftAvail[draft.name]
+				if av and (av.unassigned or 0) > 0 and not squads[draft.name] then
+					squads[draft.name] = true
+					nbSquads = nbSquads + 1
+				end
+
+				if not targets[draft.target_name] then
+					targets[draft.target_name] = true
+					nbTargets = nbTargets + 1
+				end
+			end
+		end
+
+		if nbTargets > 0 and nbSquads > nbTargets then
+
+			local extra = math.ceil(nbSquads / nbTargets) - 1
+
+			for targetName in pairs(targets) do
+				local entry = multipackByTargetName[targetName]
+				if entry then
+					local before = entry.nbPack
+					local after = math.min(before + extra, math.max(before, MULTIPACK_SURPLUS_MAX))
+					entry.nbPack = after
+				end
+			end
+
+			local txt = "AtoG MULTIPACK_SURPLUS "..tostring(side)..": "..nbSquads.." squad(s) pour "..nbTargets.." cible(s) -> +"..extra.." package(s) possible(s) par cible (plafond "..MULTIPACK_SURPLUS_MAX..")"
+			if AddLog then AddLog(txt) end
+			if Debug.debug then print(txt) end
+		end
+	end
+end
+
 --creation de la table multipack (systeme cassé a cause du decoupage draft_sortie en plusieurs morceau/priorité)
 multipackByTargetName = {}
 for side, drafts in pairs(draftSorties) do
@@ -2764,6 +2820,8 @@ for side, drafts in pairs(draftSorties) do
 		end
 	end
 end
+
+MultipackSurplus()		--MULTIPACK_SURPLUS : a appeler une fois la table construite
 
 -- local priorityRef = {
 -- 	blue =0,
@@ -2912,6 +2970,8 @@ end
 rangePrefReport(draftSorties, ATO)
 
 WG_AirliftAfterATO(draftSorties, ATO, multipackByTargetName)		--wargame airlift : bilan des drafts airlift apres createATO_table (log append)
+
+LogSquadStock()
 
 if Debug.debug then
 

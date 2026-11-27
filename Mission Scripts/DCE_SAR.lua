@@ -82,6 +82,80 @@ if campL.debug then
 end
 
 
+-------------------------------------------------------------------------------------------------------
+-- POIDS DU PILOTE RECUPERE (trigger.action.setUnitInternalCargo)
+-- ajoute la masse du pilote a l'helico a l'embarquement, remet a 0 quand l'helico se pose sur une base
+-------------------------------------------------------------------------------------------------------
+local PILOT_WEIGHT_ENABLE = true -- false = aucun poids ajoute (joueur ET IA)
+local PILOT_WEIGHT_AI     = true -- false = poids uniquement pour les helicos joueurs (coupe la partie IA en cas de probleme)
+local PILOT_WEIGHT_KG     = 100  -- masse d'un pilote recupere (kg), equipement compris
+
+local PilotWeightOnBoard  = {}   -- [nom de l'unite helico] = nombre de pilotes a bord
+local PilotWeightDone     = {}   -- [nom du pilote] = true : evite de compter 2 fois le meme pilote
+
+local function addPilotWeight(uName, pilotName)
+	if not PILOT_WEIGHT_ENABLE or not uName or PilotWeightDone[pilotName] then
+		return
+	end
+
+	local ok, err = pcall(function()
+		local u = Unit.getByName(uName)
+		if not u or not u:isExist() then
+			return
+		end
+
+		local isPlayer = (u:getPlayerName() ~= nil)
+		if not isPlayer and not PILOT_WEIGHT_AI then
+			return
+		end
+
+		PilotWeightDone[pilotName] = true
+
+		local n = (PilotWeightOnBoard[uName] or 0) + 1
+		PilotWeightOnBoard[uName] = n
+		trigger.action.setUnitInternalCargo(uName, n * PILOT_WEIGHT_KG)
+
+		env.info("DCE_SAR pilotWeight ADD helico: " ..
+		tostring(uName) ..
+		" player: " .. tostring(isPlayer) .. " pilotes: " .. tostring(n) .. " masse: " .. tostring(n * PILOT_WEIGHT_KG))
+	end)
+
+	if not ok then
+		env.info("DCE_SAR pilotWeight ERROR add: " .. tostring(err))
+	end
+end
+
+--remet la masse a 0 quand l'helico se pose sur une base (airbase, FARP, navire)
+local pilotWeightHandler = {}
+function pilotWeightHandler:onEvent(event)
+	if event.id ~= world.event.S_EVENT_LAND or not event.place then
+		return
+	end
+
+	local init = event.initiator
+	if not init then
+		return
+	end
+
+	local ok, uName = pcall(function() return init:getName() end)
+
+	if ok and uName and PilotWeightOnBoard[uName] then
+		PilotWeightOnBoard[uName] = nil
+
+		local ok2, err = pcall(trigger.action.setUnitInternalCargo, uName, 0)
+		if not ok2 then
+			env.info("DCE_SAR pilotWeight ERROR reset: " .. tostring(err))
+		end
+
+		env.info("DCE_SAR pilotWeight RESET helico: " .. tostring(uName))
+	end
+end
+
+if PILOT_WEIGHT_ENABLE then
+	world.addEventHandler(pilotWeightHandler)
+end
+
+
 function DespawnSoldierAliasPilot(arg)
 	local pilotName = arg[1]
 	local embarkation = arg[2]
@@ -89,22 +163,25 @@ function DespawnSoldierAliasPilot(arg)
 	local uSAR_Name = arg[4]
 
 
-	env.info("DCE_DespawnSoldierAliasPilot START "..tostring(pilotName))
+	env.info("DCE_DespawnSoldierAliasPilot START " .. tostring(pilotName))
 
 	for MGRS_Chute, zone in pairs(ZoneSAR) do
 		for pilotN, ejectedPilot in ipairs(zone) do
-			if ejectedPilot.name and ejectedPilot.name == pilotName    then	--and ejectedPilot.embarked ~= true
-
-				env.info( "DCE_SAR: the pilot :"..pilotName.." is on board ".." ejectedPilot.coalitionId: "..tostring(ejectedPilot.coalitionId))
+			if ejectedPilot.name and ejectedPilot.name == pilotName then --and ejectedPilot.embarked ~= true
+				env.info("DCE_SAR: the pilot :" ..
+				pilotName .. " is on board " .. " ejectedPilot.coalitionId: " .. tostring(ejectedPilot.coalitionId))
 				-- trigger.action.outText("DCE_SAR: the pilot:"..EjectedPilotName.." is on board", 10)
 
 				if ejectedPilot.coalitionId then
-					trigger.action.outTextForCoalition(ejectedPilot.coalitionId, "SAR Coalition: the pilot:"..pilotName.." is on board", 10)
+					trigger.action.outTextForCoalition(ejectedPilot.coalitionId,
+						"SAR Coalition: the pilot:" .. pilotName .. " is on board", 10)
 				end
 
 				EjectedPilotOnBoard[uSAR_Name] = EjectedPilotOnBoard[uSAR_Name] or {}
-				table.insert(EjectedPilotOnBoard[uSAR_Name],pilotName)
+				table.insert(EjectedPilotOnBoard[uSAR_Name], pilotName)
 				-- _affiche(EjectedPilotOnBoard)
+
+				addPilotWeight(uSAR_Name, pilotName)
 
 				ejectedPilot.embarked = embarkation
 				ejectedPilot.status = "rescued"
@@ -123,16 +200,16 @@ function DespawnSoldierAliasPilot(arg)
 
 				local soldier = Unit.getByName(pilotName)
 
-				if soldier and soldier:isExist()  then
+				if soldier and soldier:isExist() then
 					-- if not embarkation or embarkation == nil then
-						soldier:destroy()
-						env.info("DCE_DespawnSoldierAliasPilot despawn/destroy ")
+					soldier:destroy()
+					env.info("DCE_DespawnSoldierAliasPilot despawn/destroy ")
 					-- end
 					-- trigger.action.outText("DespawnSoldierAliasPilot "..tostring(EjectedPilot.name), 30)
 
 					StopRadioTransmission(pilotName)
 
-					env.info("DCE_DespawnSoldierAliasPilot FIN "..tostring(pilotName))
+					env.info("DCE_DespawnSoldierAliasPilot FIN " .. tostring(pilotName))
 				end
 			end
 		end
@@ -2297,6 +2374,9 @@ function GetOutGDFM(arg)
 		end
 	end
 end
+
+
+
 
 
 if campL.SAR and campL.SAR.helicopter then

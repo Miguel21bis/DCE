@@ -5,7 +5,8 @@
 --Ce fichier utilise les globales debuGenTxt, denom_NeDonnePasTOUT, multipackByTargetName, status_counter_ATO definies dans ATO_Gen_Main.lua AVANT cet Include, et cree la globale ATO.
 -------------------------------------------------------------------------------------------------------
 if not versionDCE then versionDCE = {} end
-versionDCE["ATO_Gen_60_Package.lua"] = "1.21.142"
+versionDCE["ATO_Gen_60_Package.lua"] = "1.21.143"
+--1.21.143 : MULTIPACK_SURPLUS (2e mecanisme, voir MultipackSecondChance) : un squad sans aucun vol principal peut prendre une cible deja servie (nbPack <= 0), dans la limite de MULTIPACK_SURPLUS_MAX packages par cible.
 --1.21.142 : MINSCORE_START (etape 2a du minscore adaptatif, voir MinscoreStartAdjust) : a la 1re mission, vols bas / helicos sans SAM ni AAA connu = minscore ignore ;
 --           les autres vols = minscore divise par MINSCORE_START_DIV, qui remonte jusqu'a la normale en MINSCORE_START_MISSIONS missions. MINSCORE_START = false desactive tout.
 --1.21.141 : MP_CIBLE_RESERVEE (pas de package IA classique sur la cible MP), complement hors plafond prorata, candidats complement = drafts sans vol cree.
@@ -108,6 +109,12 @@ end
 --  2) les avions pris SONT COMPTES dans prorataUsed : la part restante de l'IA sur cette tache diminue,
 --     donc le MP est servi en premier et l'IA se partage le reste (pas de double distribution) ;
 --  3) la limite reste le STOCK REEL (AcftAvail[squad].unassigned) : on ne cree jamais d'avion.
+
+-- ---------------------------------------------------------------- BLOC 1 ----
+
+--Mettre a false pour revenir au comportement d'avant (le joueur solo est plafonne par la part de sa tache)
+if SP_PLAYER_IGNORE_PRORATA == nil then SP_PLAYER_IGNORE_PRORATA = true end
+
 local function MP_Overdrive(side, draft, arg_Role, arg_Entry)
 
 	if arg_Role == "main" then
@@ -119,6 +126,12 @@ local function MP_Overdrive(side, draft, arg_Role, arg_Entry)
 		if draft.task == "Transport" and getMultiPlaneTask(side, draft.name, draft.type, "Transport") then
 			return true
 		end
+		--SOLO : les drafts de l'escadrille du joueur ne sont pas plafonnes par la part par tache.
+		--Le stock reel (AcftAvail[squad].unassigned) reste la limite, et les avions pris sont comptes dans prorataUsed
+		--(meme effet que le multijoueur : le joueur est servi en premier, l'IA se partage le reste).
+		if SP_PLAYER_IGNORE_PRORATA and SinglePlayer and isPlayerRelatedDraft(draft) then
+			return true
+		end
 		return false
 	end
 
@@ -127,6 +140,47 @@ local function MP_Overdrive(side, draft, arg_Role, arg_Entry)
 	end
 
 	return false
+end
+
+
+--=====================================================================================================
+--MULTIPACK_SURPLUS (2e mecanisme) : un squad qui n'a encore aucun vol principal peut rejoindre une cible deja servie
+--=====================================================================================================
+--Pourquoi: nbPack (1 par defaut) bloque tout nouveau package sur une cible deja prise. Un squad dont toutes les cibles sont prises par d'autres
+--(ex: Mi-24P rouges, cibles 1-1 / 1-2 prises par un MiG-27K et un Su-25) ne vole alors jamais ("MultiPACKAGE A 0").
+--Regle : si MULTIPACK_SURPLUS est actif, la tache du draft est dans MULTIPACK_SURPLUS_TASKS, le squad n'a AUCUN vol principal dans l'ATO,
+--et la cible a recu moins de MULTIPACK_SURPLUS_MAX packages au total, le draft est autorise malgre nbPack <= 0.
+--Les constantes MULTIPACK_SURPLUS, MULTIPACK_SURPLUS_MAX, MULTIPACK_SURPLUS_TASKS sont definies dans ATO_Gen_Main.lua (valeurs par defaut ici si absentes).
+local multipackExtraByTarget = {}		--packages deja crees au-dela de nbPack, par cible (remis a zero a chaque passage du fichier)
+
+local function SquadHasMainFlight(side, squadName)
+	for _, pack in ipairs(ATO[side] or {}) do
+		for _, flight in ipairs(pack.main or {}) do
+			if flight.name == squadName then return true end
+		end
+	end
+	return false
+end
+
+--true si ce draft peut creer un package malgre nbPack <= 0
+local function MultipackSecondChance(side, draft)
+
+	if MULTIPACK_SURPLUS == false then return false end
+
+	local tasks = MULTIPACK_SURPLUS_TASKS or { ["Strike"] = true, ["Anti-ship Strike"] = true, ["Runway Attack"] = true }
+	if not tasks[draft.task] then return false end
+
+	local max = MULTIPACK_SURPLUS_MAX or 3
+	local extra = multipackExtraByTarget[draft.target_name] or 0
+	if extra >= max - 1 then return false end
+
+	if SquadHasMainFlight(side, draft.name) then return false end
+
+	if Debug.debug then
+		debugLog(draft.id.." AtoG MULTIPACK_SURPLUS_2 squad sans vol principal : cible deja servie acceptee ("..tostring(draft.target_name)..", extra "..extra.."/"..(max - 1)..")")
+	end
+
+	return true
 end
 
 --=====================================================================================================
@@ -343,7 +397,12 @@ function createATO_table(draftPriority)
 					--MP_MULTI_TYPE : un vol principal demande par un joueur (main_overideMP) n'est pas limite par le nombre de packages de la cible
 					--(sinon le 2e type d'helico CSAR sur la meme cible est rejete : nbPack tombe a 0 apres le 1er package).
 					--Les drafts IA restent bloques une fois la cible servie (nbPack <= 0).
-					if multipackByTargetName[draft.target_name]["nbPack"] > 0 or draft.main_overideMP then
+					local multipackSecond = false
+					if multipackByTargetName[draft.target_name]["nbPack"] <= 0 and not draft.main_overideMP then
+						multipackSecond = MultipackSecondChance(side, draft)
+					end
+
+					if multipackByTargetName[draft.target_name]["nbPack"] > 0 or draft.main_overideMP or multipackSecond then
 
 						if draft.target.firepower.max > 0 and draft.target.firepower.max >= draft.target.firepower.min then	--the target of this draft sortie must have a need for firepower above the minimum firepower threshold
 							local available_Main = AcftAvail[draft.name].unassigned											--shortcut for available aircraft for this draft sortie
@@ -1478,6 +1537,9 @@ function createATO_table(draftPriority)
 											end
 
 											if multipackByTargetName[draft.target_name] and multipackByTargetName[draft.target_name]["nbPack"] then
+												if multipackByTargetName[draft.target_name]["nbPack"] <= 0 then
+													multipackExtraByTarget[draft.target_name] = (multipackExtraByTarget[draft.target_name] or 0) + 1
+												end
 												multipackByTargetName[draft.target_name]["nbPack"] = multipackByTargetName[draft.target_name]["nbPack"] -1
 											end
 

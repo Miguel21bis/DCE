@@ -839,11 +839,120 @@ local function rangeIntersectsWave(range, wave)
 end
 
 
+--==================================== BLOC 1 (debut) ====================================
+
+-- Taches dont la frequence doit etre reglable par les CLIENTS : c'est leur radio qui compte,
+-- pas celle du ravitailleur / de l'AWACS.
+local clientNetTasks = {
+	EWR = true,
+	AWACS = true,
+	Refueling = true,
+	AFAC = true,
+}
+
+-- Types d'avions clients du cote joueur (TypePlanePlayer + groupes multijoueur).
+-- Liste vide si le cote n'est pas celui du joueur ou si aucun type n'est connu dans Db_Frequency.
+local function clientTypesForSide(side)
+	local list, seen = {}, {}
+	if side ~= PlayerSide then return list end
+
+	local function add(t)
+		if t and not seen[t] and Db_Frequency[t] then
+			seen[t] = true
+			list[#list + 1] = t
+		end
+	end
+
+	add(TypePlanePlayer)
+
+	if Multi and Multi.NbGroup and Multi.NbGroup >= 1 and Multi.Group then
+		for k = 1, Multi.NbGroup do
+			local g = Multi.Group[k]
+			if g and (not g.side or g.side == side) then
+				add(g.PlaneType)
+			end
+		end
+	end
+
+	return list
+end
+
+-- Restreint la plage "range" a ce que les radios du type "clientType" savent regler
+-- (premiere radio de Db_Frequency[type].radio qui recoupe la plage). nil si aucune.
+local function narrowToType(range, clientType)
+	local db = Db_Frequency[clientType]
+	if not db or not db.radio then return nil end
+
+	for _, radio in ipairs(db.radio) do
+		for _, r in ipairs(radio.range or {}) do
+			if r.min and r.max then
+				local minF = math.max(range.min, r.min)
+				local maxF = math.min(range.max, r.max)
+				if maxF > minF then
+					return { min = minF, max = maxF }
+				end
+			end
+		end
+	end
+
+	return nil
+end
+
+-- Bande + plage reglables par TOUS les types de clients du cote (ordre WavePriority du cote).
+-- Retourne nil, {} si impossible (le comportement d'origine prend alors le relais).
+local function getRangesForClientNet(side)
+	local types = clientTypesForSide(side)
+	if not types[1] then return nil, {} end
+
+	for _, wave in ipairs(WavePriority[side].plane) do
+		local common = RadioWaveCommon[side] and RadioWaveCommon[side][wave]
+		if common and common.min and common.max then
+			local rng = { min = common.min, max = common.max }
+			for _, ct in ipairs(types) do
+				if rng then rng = narrowToType(rng, ct) end
+			end
+			if rng then
+				return wave, { rng }
+			end
+		end
+	end
+
+	return nil, {}
+end
+
+-- La frequence "freq" convient-elle a ce vol ?
+-- Vol ravitailleur / AWACS / AFAC / EWR du cote joueur : elle doit etre reglable par tous les clients.
+-- Autres vols : elle doit etre reglable par leur propre type (comportement d'origine).
+local function freqOkForFlight(freq, flightType, task, side)
+	if clientNetTasks[task] and side == PlayerSide then
+		local types = clientTypesForSide(side)
+		if types[1] then
+			for _, ct in ipairs(types) do
+				if not FreqCapabilityNG1(freq, ct) then
+					return false
+				end
+			end
+			return true
+		end
+	end
+
+	return FreqCapabilityNG1(freq, flightType)
+end
+
 local function getRangesForContext(side, task, type_withData, flightOrPackage)
 	-- print()
-    -- print("getRangesForContext A called for side "..tostring(side).." task "..tostring(task).." type_withData "..tostring(type_withData).." flightOrPackage "..tostring(flightOrPackage))
-	-- cas spécial : réseaux commandement joueur
+	-- print("getRangesForContext A called for side "..tostring(side).." task "..tostring(task).." type_withData "..tostring(type_withData).." flightOrPackage "..tostring(flightOrPackage))
 
+	-- cas 0 : ravitailleur / AWACS / AFAC / EWR du cote joueur -> bande reglable par les clients
+	if clientNetTasks[task] and side == PlayerSide and not IsHelicopter[type_withData] then
+		local wave, ranges = getRangesForClientNet(side)
+		if wave then
+			return wave, ranges
+		end
+
+	end
+
+	-- cas spécial : réseaux commandement joueur
 	if specialTasks[task] and side == PlayerSide and (not type_withData or not IsHelicopter[type_withData]) then
 		if not IsHelicopter[type_withData] then
 			for _, wave in ipairs(WavePriority[side].plane) do
@@ -857,7 +966,7 @@ local function getRangesForContext(side, task, type_withData, flightOrPackage)
 		end
 	end
 
-    -- cas normal : coalition
+	-- cas normal : coalition
 	if not IsHelicopter[type_withData] then
 		-- _affiche(WavePriority[side], "wavePriority[side]: ")
 		for _, wave in ipairs(WavePriority[side].plane) do
@@ -888,8 +997,10 @@ local function getRangesForContext(side, task, type_withData, flightOrPackage)
 	end
 
 	-- print("getRangesForContext Z return nil ")
-    return nil, {}
+	return nil, {}
 end
+
+--===================================== BLOC 1 (fin) =====================================
 
 
 
@@ -956,11 +1067,9 @@ local function generateRandomFrequency(ranges)
 end
 
 
+--==================================== BLOC 2 (debut) ====================================
+
 function GetFrequencyNG(side, target_name, task, type, wave, flightOrPackage, groupName, from)
-	
-    -- print()
-	-- print("GetFrequencyNG 0 called for side "..tostring(side).." target_name "..tostring(target_name).." task "..tostring(task).." type_withData "..tostring(type)
-    -- .." wave " ..tostring(wave).." flightOrPackage "..tostring(flightOrPackage).." groupName "..tostring(groupName).." From: "..tostring(from))
 
 	AssignedTargetFrequency[side] = AssignedTargetFrequency[side] or {}
 	AssignedGroupFrequency = AssignedGroupFrequency or {}
@@ -981,9 +1090,9 @@ function GetFrequencyNG(side, target_name, task, type, wave, flightOrPackage, gr
 
 		if AssignedGroupFrequency[side][groupKey] then
 			local freqCache = AssignedGroupFrequency[side][groupKey]
-			-- print("GetFrequencyNG A1 ")
-			if FreqCapabilityNG1(freqCache, type) then
-				-- print("GetFrequencyNG A2 returning cached frequency for groupKey "..tostring(groupKey).." freq "..tostring(AssignedGroupFrequency[side][groupKey]))
+			-- CORRECTIF : pour un ravitailleur / AWACS / AFAC / EWR du cote joueur, la validation se fait
+			-- avec les types de CLIENTS (freqOkForFlight), plus avec le type du ravitailleur.
+			if freqOkForFlight(freqCache, type, task, side) then
 				return AssignedGroupFrequency[side][groupKey]
 			end
 		end
@@ -994,11 +1103,8 @@ function GetFrequencyNG(side, target_name, task, type, wave, flightOrPackage, gr
 	----------------------------------------------------------------
 	if target_name and flightOrPackage and AssignedTargetFrequency[side][target_name][flightOrPackage] then
 		local freqCache = AssignedTargetFrequency[side][target_name][flightOrPackage]
-		
-		-- print("GetFrequencyNG B2 ")
-		if FreqCapabilityNG1(freqCache, type) then
 
-			-- print("GetFrequencyNG B2 returning cached frequency for target "..tostring(target_name).." flightOrPackage: " .. tostring(flightOrPackage) .. " freq "..tostring(AssignedTargetFrequency[side][target_name][flightOrPackage]))
+		if freqOkForFlight(freqCache, type, task, side) then
 			return freqCache
 		end
 	end
@@ -1012,26 +1118,20 @@ function GetFrequencyNG(side, target_name, task, type, wave, flightOrPackage, gr
 	if wave then
 		selectedWave = wave
 
-        -- print("GetFrequencyNG C1 wave provided "..tostring(wave).." for side "..tostring(side).." task "..tostring(task).." type_withData "..tostring(type).." flightOrPackage "..tostring(flightOrPackage))
-
 		if RadioWaveCommon[side] and RadioWaveCommon[side][wave] then
 			ranges = { RadioWaveCommon[side][wave] }
-            -- print("GetFrequencyNG C2 ranges found for wave "..tostring(wave).." for side "..tostring(side).." task "..tostring(task).." type_withData "..tostring(type).." flightOrPackage "..tostring(flightOrPackage))
 		end
 	else
 		selectedWave, ranges = getRangesForContext(side, task, type, flightOrPackage)
-        -- print("GetFrequencyNG C3 wave selected "..tostring(selectedWave).." for side "..tostring(side).." task "..tostring(task).." type_withData "..tostring(type).." flightOrPackage "..tostring(flightOrPackage))
 	end
 
 	----------------------------------------------------------------
 	-- 4. GÉNÉRATION
 	----------------------------------------------------------------
 	local freq = generateRandomFrequency(ranges)
-	if not freq then 
-		-- _affiche(ranges, "ranges: ")
+	if not freq then
 		-- print("GetFrequencyNG D no frequency generated for side "..tostring(side).." task "..tostring(task).." type_withData "..tostring(type).." wave "..tostring(selectedWave))
-		return nil 
-
+		return nil
 	end
 
 	----------------------------------------------------------------
@@ -1048,6 +1148,8 @@ function GetFrequencyNG(side, target_name, task, type, wave, flightOrPackage, gr
 	-- print("GetFrequencyNG E returning frequency "..tostring(freq).." for side "..tostring(side).." target_name "..tostring(target_name).." task "..tostring(task).." type_withData "..tostring(type).." wave "..tostring(selectedWave).." groupKey "..tostring(groupKey))
 	return freq
 end
+
+--===================================== BLOC 2 (fin) =====================================
 
 
 ----------------------------------------------------------------

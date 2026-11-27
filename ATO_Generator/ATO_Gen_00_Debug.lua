@@ -929,6 +929,291 @@ function ExplainPlayerRejectionSP(squadName)
 	return msg
 end
 
+-- ---------------------------------------------------------------- BLOC 1 ----
+
+local playerNoFlightPath = "Debug/PlayerNoFlight.log"
+
+--Liste "cle=valeur" des champs simples d'une table (nombres, textes, booleens), triee.
+local function dumpScalars(t)
+	if type(t) ~= "table" then
+		return tostring(t)
+	end
+
+	local parts = {}
+	for k, v in pairs(t) do
+		local tv = type(v)
+		if tv == "number" or tv == "string" or tv == "boolean" then
+			parts[#parts + 1] = tostring(k).."="..tostring(v)
+		end
+	end
+	table.sort(parts)
+
+	return table.concat(parts, " | ")
+end
+
+--Ecrit dans Debug/PlayerNoFlight.log tout ce que le generateur sait sur l'echec du joueur a cette passe.
+--Ne doit JAMAIS faire planter la generation : tout est dans un pcall.
+function LogPlayerNoFlight(squadName)
+
+	local ok, err = pcall(function()
+
+		local L = {}
+		local function add(txt) L[#L + 1] = txt end
+
+		add("")
+		add("================ PASSE "..tostring(GeneratorPass)
+			.." | "..os.date("%Y-%m-%d %H:%M:%S")
+			.." | escadrille: "..tostring(squadName)
+			.." | Daytime: "..tostring(Daytime).." ================")
+
+		--1) le message montre au joueur
+		for _, line in ipairs(ExplainPlayerRejectionSP(squadName)) do
+			add("Message joueur : "..line)
+		end
+
+		--2) type d'avion du joueur (premier echec enregistre, sinon variable globale connue)
+		local planeType
+		if PlayerAssignFailure and PlayerAssignFailure[1] then
+			planeType = PlayerAssignFailure[1].requestedPlane
+		end
+		planeType = planeType or TypePlanePlayer
+		add("Avion joueur : "..tostring(planeType))
+
+		--3) les echecs enregistres (memes lignes que [FAIL] a la console, mais avec tous les details)
+		if PlayerAssignFailure and #PlayerAssignFailure > 0 then
+			for i, f in ipairs(PlayerAssignFailure) do
+				add("Echec "..i.." : draft="..tostring(f.draftId)
+					.." etape="..tostring(f.stage)
+					.." raison="..tostring(f.reason)
+					.." ligne="..tostring(f.line))
+				if type(f.details) == "table" and next(f.details) then
+					add("   details : "..dumpScalars(f.details))
+				end
+			end
+		else
+			add("Echec : aucun echec joueur enregistre (le draft du joueur n'a rien rejete)")
+		end
+
+		--4) loadouts connus pour cet avion (cause la plus bete : l'avion n'est pas dans db_loadouts)
+		local structurel = false
+		if planeType and LoadoutsList then
+			local ll = LoadoutsList[planeType]
+			if not ll then
+				structurel = true
+				add("Loadouts : LoadoutsList['"..tostring(planeType).."'] n'existe PAS")
+			else
+				local tasks = {}
+				for task, loadouts in pairs(ll) do
+					local n = 0
+					if type(loadouts) == "table" then
+						for _ in pairs(loadouts) do n = n + 1 end
+					end
+					tasks[#tasks + 1] = tostring(task).."("..n..")"
+				end
+				table.sort(tasks)
+				add("Loadouts : taches connues = "..table.concat(tasks, ", "))
+			end
+		end
+
+		--5) avions disponibles pour l'escadrille
+		local av = AcftAvail and AcftAvail[squadName]
+		if av then
+			add("Avions : "..dumpScalars(av))
+		else
+			add("Avions : AcftAvail ne contient rien pour cette escadrille")
+		end
+
+		if av and type(av.prorataTask) == "table" then
+			add("Parts par tache : "..dumpScalars(av.prorataTask))
+		end
+		if av and type(av.prorataUsed) == "table" then
+			add("Parts utilisees : "..dumpScalars(av.prorataUsed))
+		end
+
+		--6) meilleur rejet retenu pour l'escadrille (circuit rejectStep)
+		local st = SquadGenerationStatus and SquadGenerationStatus[squadName]
+		if st and st.bestReject then
+			local br = st.bestReject
+			add("Rejet dominant : "..tostring(br.dominantReason))
+			if br.finalReject then
+				add("Dernier rejet : etape="..tostring(br.finalReject.step)
+					.." raison="..tostring(br.finalReject.reason)
+					.." ligne="..tostring(br.finalReject.line)
+					.." bloc="..tostring(br.finalReject.bloc))
+				if type(br.finalReject.data) == "table" then
+					add("   details : "..dumpScalars(br.finalReject.data))
+				end
+			end
+			if type(br.rejectStats) == "table" then
+				local stats = {}
+				for k, n in pairs(br.rejectStats) do
+					stats[#stats + 1] = tostring(k).." x"..tostring(n)
+				end
+				table.sort(stats)
+				add("Compteurs de rejets : "..table.concat(stats, " ; "))
+			end
+		else
+			add("Rejet dominant : aucune donnee (l'escadrille n'a pas ete evaluee, ou a ete ecartee avant tout test)")
+		end
+
+		--7) etape la plus avancee atteinte
+		local dp = DraftProgress and DraftProgress[squadName]
+		if dp then
+			add("Etape la plus avancee : "..dumpScalars(dp))
+		end
+
+		--8) 2e circuit de rejet (createATO_table)
+		local er = escortRejectReasons and escortRejectReasons[squadName]
+		if er then
+			for _, e in ipairs(er) do
+				add("Rejet package : "..tostring(e.sujet)
+					.." (code "..tostring(e.reasonCode)..")")
+			end
+		end
+
+		--9) verdict automatique quand la cause est evidente
+		if structurel then
+			add("VERDICT : cause STRUCTURELLE (aucun loadout pour cet avion). Le temps qui passe ne change rien, recommencer est inutile.")
+		end
+
+		--ecriture : "w" a la toute premiere passe du process, "a" ensuite
+		local mode = "a"
+		if (GeneratorPass or 1) <= 1 then
+			mode = "w"
+		end
+
+		local file = io.open(playerNoFlightPath, mode)
+		if file then
+			file:write(table.concat(L, "\n"))
+			file:write("\n")
+			file:close()
+		end
+	end)
+
+	if not ok then
+		print("LogPlayerNoFlight : erreur interne ignoree : "..tostring(err))
+	end
+end
+
+
+local squadStockPath = "Debug/SquadStock.log"
+
+--Une ligne par escadrille : stock au moment de la generation, parts par tache, avions reellement presents dans l'ATO,
+--et si elle a produit un vol. Sert a comprendre pourquoi une passe genere peu d'avions (ex : 25 au lieu de 65).
+--"assigned" = avions retires du stock ; "enATO" = avions des vols reellement presents dans l'ATO. Ils devraient etre egaux.
+function LogSquadStock()
+
+	local ok, err = pcall(function()
+
+		if not AcftAvail then
+			return
+		end
+
+		--avions presents dans l'ATO, par escadrille (meme parcours que FindFlightByName)
+		local enATO = {}
+		local totalATO = 0
+		if ATO then
+			for _, pack in pairs(ATO) do
+				for p = 1, #pack do
+					for _, flight in pairs(pack[p]) do
+						if type(flight) == "table" then
+							for f = 1, #flight do
+								local fl = flight[f]
+								if type(fl) == "table" and fl.name then
+									local n = tonumber(fl.number) or 0
+									enATO[fl.name] = (enATO[fl.name] or 0) + n
+									totalATO = totalATO + n
+								end
+							end
+						end
+					end
+				end
+			end
+		end
+
+		local names = {}
+		for name in pairs(AcftAvail) do
+			names[#names + 1] = name
+		end
+		table.sort(names)
+
+		local L = {}
+		L[#L + 1] = ""
+		L[#L + 1] = "================ PASSE "..tostring(GeneratorPass)
+			.." | "..os.date("%Y-%m-%d %H:%M:%S")
+			.." | MissionInstance="..tostring(MissionInstance)
+			.." | CampTotalTimeH="..tostring(CampTotalTimeH)
+			.." ================"
+
+		local nbVol, nbSansVol, totalAssigned = 0, 0, 0
+
+		for _, name in ipairs(names) do
+
+			local a = AcftAvail[name]
+
+			if type(a) == "table" then
+
+				local st = SquadGenerationStatus and SquadGenerationStatus[name]
+				local vol = st and (st.mainGenerated or st.supportGenerated)
+
+				if vol then nbVol = nbVol + 1 else nbSansVol = nbSansVol + 1 end
+
+				totalAssigned = totalAssigned + (tonumber(a.assigned) or 0)
+
+				local nbIndispo = 0
+				if type(a.unavailable) == "table" then
+					nbIndispo = #a.unavailable
+				end
+
+				local ligne = name
+					.." | vol="..(vol and "OUI" or "non")
+					.." | ready="..tostring(a.ready)
+					.." serviceable="..tostring(a.serviceable)
+					.." indispo="..nbIndispo
+					.." available="..tostring(a.available)
+					.." assigned="..tostring(a.assigned)
+					.." enATO="..tostring(enATO[name] or 0)
+					.." unassigned="..tostring(a.unassigned)
+					.." | calcule: cycle="..tostring(a.computedAtCycle).." temps="..tostring(a.computedAtTime)
+
+				--ecart entre le stock retire et les avions reellement dans l'ATO
+				if (tonumber(a.assigned) or 0) ~= (enATO[name] or 0) then
+					ligne = ligne.." | !! ECART assigned/enATO"
+				end
+
+				if type(a.prorataTask) == "table" then
+					ligne = ligne.." | parts: "..dumpScalars(a.prorataTask)
+				end
+				if type(a.prorataUsed) == "table" and next(a.prorataUsed) then
+					ligne = ligne.." | utilise: "..dumpScalars(a.prorataUsed)
+				end
+
+				L[#L + 1] = ligne
+			end
+		end
+
+		L[#L + 1] = "Escadrilles avec vol: "..nbVol.." | sans vol: "..nbSansVol
+		L[#L + 1] = "TOTAL avions assigned (stock retire): "..totalAssigned.." | TOTAL avions dans l'ATO: "..totalATO
+
+		local mode = "a"
+		if (GeneratorPass or 1) <= 1 then
+			mode = "w"
+		end
+
+		local file = io.open(squadStockPath, mode)
+		if file then
+			file:write(table.concat(L, "\n"))
+			file:write("\n")
+			file:close()
+		end
+	end)
+
+	if not ok then
+		print("LogSquadStock : erreur interne ignoree : "..tostring(err))
+	end
+end
+
+
 --A appeler depuis les lanceurs (BAT_FirstMission / BAT_SkipMission / DEBRIEF_Master) en solo.
 function PrintPlayerRejectionSP()
 
@@ -941,6 +1226,9 @@ function PrintPlayerRejectionSP()
 	end
 
 	print()
+
+	--trace dans un fichier, quelle que soit la valeur de Debug.debug
+	LogPlayerNoFlight(squadName)
 end
 
 --A appeler depuis les lanceurs en multijoueur.

@@ -1080,6 +1080,7 @@ end
 Include("DC_StaticAircraft.lua")
 Include("DC_Prune.lua")
 Include("DC_Briefing.lua")
+Include("DC_RadioAudit.lua")   -- audit radio -> Debug/RadioAudit.log
 Include("DC_Final_steps.lua")
 
 -- Écrit toujours le fichier (jamais de suppression) pour éviter tout état

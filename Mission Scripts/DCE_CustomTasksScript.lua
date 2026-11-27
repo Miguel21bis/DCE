@@ -7,6 +7,7 @@ GroupStateMemory = GroupStateMemory or {}
 
 
 local selectedTransport = 0			--util pour embarked
+local SAR_HOVER_ONLY = true -- true = recuperation en stationnaire uniquement (pas d'atterrissage)
 local attackCounter	= {}
 local falseCycleCount = {}												--table to count how many flights have already attacked and distribute subsequent attacks accordingly
 
@@ -3358,17 +3359,55 @@ end	--Custom_RTB_2_Base
 
 --ajoute des wpt lorsqu'il trouve un EjectedPilot en plus
 function Custom_AddWptSAR(grpname, baseName, mgrsChute, speed, alt)
-	
+
 
 	local current_time = timer.getTime()
 	env.info( "current_time: "..tostring(current_time).." Custom_AddWptSAR A, grpname |"..tostring(grpname).."|"..tostring(baseName).."|"..tostring(speed).."|"..tostring(alt))
 
+	--tache "Script" a coller dans un ComboTask de waypoint
+	local function scriptTask(num, cmd)
+		return
+		{
+			["enabled"] = true,
+			["auto"] = false,
+			["id"] = "WrappedAction",
+			["number"] = num,
+			["params"] =
+			{
+				["action"] =
+				{
+					["id"] = "Script",
+					["params"] =
+					{
+						["command"] = cmd,
+					},
+				},
+			},
+		}
+	end
+
+	--numero du point nomme "Attack" dans une liste de waypoints (0 si absent)
+	local function findAttackPoint(pts)
+		if pts then
+			for Npoint, point in ipairs(pts) do
+				if point.name == "Attack" then
+					return Npoint
+				end
+			end
+		end
+		return 0
+	end
+
 	local function execute()
 		local flight = Group.getByName(grpname)
-		local coalitionId = tostring(flight:getCoalition())						--obligé pour le string, car 0 est impossible en numerotation de table	
+		if not flight or not flight:isExist() then
+			return
+		end
+
+		local coalitionId = tostring(flight:getCoalition())						--obligé pour le string, car 0 est impossible en numerotation de table
 		local leader = flight:getUnit(1)
 		local base = Unit.getByName(baseName)								--trouve le CV si c'en est un
-		local  gpGid = Group.getID(flight)
+		local gpGid = Group.getID(flight)
 
 		if not base or base == nil then
 			base = Airbase.getByName(baseName)								--trouve la base si c'est un Airbase
@@ -3413,13 +3452,12 @@ function Custom_AddWptSAR(grpname, baseName, mgrsChute, speed, alt)
 
 			for MGRS_Chute, zone in pairs(ZoneSAR) do
 				for N_Pilot, uPilot in ipairs(zone) do
-					if string.lower(uPilot.sideName) == CoalitionIdAlphaToName[coalitionId] then
-						if uPilot.pos and uPilot.name and uPilot.embarked ~= true and Unit.getByName(uPilot.name) and (uPilot.status == "MIA" or uPilot.status == "EVAC_possible") then
-							local distance = math.sqrt(math.pow(pt_start.x - uPilot.pos.x, 2) +
-							math.pow(pt_start.y - uPilot.pos.y, 2))
+					if  string.lower(uPilot.sideName) ==  coalitionId[coalitionId]  then
+						if uPilot.name and uPilot.embarked ~= true  and (uPilot.status ==  "MIA" or uPilot.status ==  "EVAC_possible" )  then
+							local distance = math.sqrt(math.pow(pt_start.x - uPilot.x, 2) + math.pow(pt_start.y - uPilot.y, 2))
 							if distance < selectedDistance then
 								selectedDistance = distance
-								pt_dest = { x = uPilot.pos.x, y = uPilot.pos.y, z = uPilot.pos.z }
+								pt_dest = uPilot
 								nb_survivor = nb_survivor + 1
 							end
 						end
@@ -3438,48 +3476,31 @@ function Custom_AddWptSAR(grpname, baseName, mgrsChute, speed, alt)
 
 				newRoute = {
 					[1] =
+					{
+						["alt"] = tonumber(pt_start.z + 100),
+						["action"] = "Turning Point",
+						["type"] = "Turning Point",
+						["alt_type"] = "BARO",
+						["name"] = "if nb_survivor >= 1",
+						["speed"] = tonumber(speed),
+						["task"] =
 						{
-							["alt"] = tonumber(pt_start.z + 100),
-							["action"] = "Turning Point",
-							["type"] = "Turning Point",
-							["alt_type"] = "BARO",
-							["name"] = "if nb_survivor >= 1",
-							["speed"] = tonumber(speed),
-							["task"] =
+							["id"] = "ComboTask",
+							["params"] =
 							{
-								["id"] = "ComboTask",
-								["params"] =
+								["tasks"] =
 								{
-									["tasks"] =
-									{
-										[1] =
-										{
-											["enabled"] = true,
-											["auto"] = false,
-											["id"] = "WrappedAction",
-											["number"] = 1,
-											["params"] =
-											{
-												["action"] =
-												{
-													["id"] = "Script",
-													["params"] =
-													{
-														["command"] = "Custom_Altitude('" .. grpname .. "',  '  nil  ', '" .. "1" .. "')",
-													},
-												},
-											},
-										}, -- end of [2]	
-									}, -- end of ["tasks"]
-								}, -- end of ["params"]
-							}, -- end of ["task"]
-							["ETA"] = current_time ,
-							["ETA_locked"] = true,
-							["y"] = pt_start.y,
-							["x"] = pt_start.x,
-							["formation_template"] = "",
-							["speed_locked"] = true,
-						}, -- end of [1]  
+									[1] = scriptTask(1, "Custom_Altitude('" .. grpname .. "',  '  nil  ', '" .. "1" .. "')"),
+								}, -- end of ["tasks"]
+							}, -- end of ["params"]
+						}, -- end of ["task"]
+						["ETA"] = current_time ,
+						["ETA_locked"] = true,
+						["y"] = pt_start.y,
+						["x"] = pt_start.x,
+						["formation_template"] = "",
+						["speed_locked"] = true,
+					}, -- end of [1]
 					[2] =
 					{
 						["alt"] = tonumber(pt_dest.z + 100),
@@ -3518,25 +3539,7 @@ function Custom_AddWptSAR(grpname, baseName, mgrsChute, speed, alt)
 							{
 								["tasks"] =
 								{
-									[1] =
-									{
-
-										["enabled"] = true,
-										["auto"] = false,
-										["id"] = "WrappedAction",
-										["number"] = 1,
-										["params"] =
-										{
-											["action"] =
-											{
-												["id"] = "Script",
-												["params"] =
-												{
-													["command"] = "Custom_SAR('" .. grpname .. "', '" .. baseName .. "', '" .. pt_landing.x .. "', '" .. pt_landing.y .. "', '" .. mgrsChute .. "', '" .. speed .. "', '" .. alt .. "')",
-												}, -- end of ["params"]
-											}, -- end of ["action"]
-										}, -- end of ["params"]
-									}, -- end of [1]					
+									[1] = scriptTask(1, "Custom_SAR('" .. grpname .. "', '" .. baseName .. "', '" .. pt_landing.x .. "', '" .. pt_landing.y .. "', '" .. mgrsChute .. "', '" .. speed .. "', '" .. alt .. "')"),
 								}, -- end of ["tasks"]
 							}, -- end of ["params"]
 						}, -- end of ["task"]
@@ -3562,24 +3565,7 @@ function Custom_AddWptSAR(grpname, baseName, mgrsChute, speed, alt)
 							{
 								["tasks"] =
 								{
-									[1] =
-									{
-										["enabled"] = true,
-										["auto"] = false,
-										["id"] = "WrappedAction",
-										["number"] = 2,
-										["params"] =
-										{
-											["action"] =
-											{
-												["id"] = "Script",
-												["params"] =
-												{
-													["command"] = "Custom_Altitude('" .. grpname .. "',  '  nil  ', '" .. "4" .. "')",
-												},
-											},
-										},
-									}, -- end of [2]
+									[1] = scriptTask(2, "Custom_Altitude('" .. grpname .. "',  '  nil  ', '" .. "4" .. "')"),
 								}, -- end of ["tasks"]
 							}, -- end of ["params"]
 						}, -- end of ["task"]
@@ -3620,72 +3606,34 @@ function Custom_AddWptSAR(grpname, baseName, mgrsChute, speed, alt)
 						['helipadId'] = tonumber(pt_landing.Id),
 					}
 				}
-			else	--if nb_survivor >= 1 and FuelPercent >= 0.5 and selectedDistance < 30001 then 
-					--si rien d'autre, on rentre à la base
+			else	--si rien d'autre, on rentre à la base
 
-				--reprise de la route originale pour rentrer, en supprimant la partie INGRESS
+				--CSAR : reprise de la route originale pour rentrer, en supprimant la partie INGRESS
+				--(la route d'origine est cherchee en premier dans MissGroupByName, car Custom_SAR a ecrase LastInjectFlightPlan avec sa propre route, qui ne contient plus "Attack")
+				local copyRoute = nil
 				if string.find(grpname, "CSAR") then
-					local copyRoute = {}
-					local foundAeronef = false
-
-					for tblGrpId, value in pairs(LastInjectFlightPlan) do
-						if tblGrpId == gpGid then
-							copyRoute = Deepcopy(value.params.route.points)
-							foundAeronef = true
-							break
-						end
-					end
-
-                    if not foundAeronef then
-						
-						copyRoute = MissGroupByName[grpname].route
-
-						-- for _coalition, coalition in pairs(env.mission.coalition) do
-						-- 	for Ncountry, _country in pairs(coalition.country) do
-						-- 		if _country.helicopter then
-						-- 			for Ngroup, _group in pairs(_country.helicopter.group) do
-						-- 				if _group.groupId == gpGid then
-						-- 					copyRoute = Deepcopy(_group.route.points)
-						-- 					foundAeronef = true
-						-- 					break
-						-- 				end
-						-- 			end
-						-- 		end
-						-- 		if foundAeronef then break end
-						-- 	end
-						-- 	if foundAeronef then break end
-						-- end
-					end
-
+					local src
 					local attackPoint = 0
-					for Npoint, point in ipairs(copyRoute) do
-						if point.name == "Attack" then
-							attackPoint = Npoint
-							break
-						end
+
+					local mg = MissGroupByName[grpname]
+					src = mg and mg.route and mg.route.points
+					attackPoint = findAttackPoint(src)
+
+					if attackPoint == 0 then
+						local lastPlan = LastInjectFlightPlan[gpGid]
+						src = lastPlan and lastPlan.params and lastPlan.params.route and lastPlan.params.route.points
+						attackPoint = findAttackPoint(src)
 					end
 
-					-- table.remove(copyRoute, Npoint)
-					-- www
-					--https://stackoverflow.com/questions/12394841/safely-remove-items-from-an-array-table-while-iterating
-					-- nouvelle façon de supprimer des elements d'une table, sans le tps ultra long de table.remove
-					if foundAeronef and attackPoint > 0 then
-						local n=#copyRoute
-						for i=1,n do
-							if i < attackPoint-1 then
-								copyRoute[i]=nil
-							end
-						end
+					if attackPoint > 0 then
+						--copie profonde, a partir du point juste avant "Attack" (on ne touche pas a la route d'origine)
+						local depart = attackPoint - 1
+						if depart < 1 then depart = 1 end
 
-						local j=0
-						for i=1,n do
-							if copyRoute[i]~=nil then
-								j=j+1
-								copyRoute[j]=copyRoute[i]
-							end
-						end
-						for i=j+1,n do
-							copyRoute[i]=nil
+						local copie = Deepcopy(src)
+						copyRoute = {}
+						for i = depart, #copie do
+							copyRoute[#copyRoute + 1] = copie[i]
 						end
 
 						copyRoute[1].ETA_locked = true
@@ -3697,24 +3645,7 @@ function Custom_AddWptSAR(grpname, baseName, mgrsChute, speed, alt)
 							{
 								["tasks"] =
 								{
-									[1] =
-									{
-										["enabled"] = true,
-										["auto"] = false,
-										["id"] = "WrappedAction",
-										["number"] = 1,
-										["params"] =
-										{
-											["action"] =
-											{
-												["id"] = "Script",
-												["params"] =
-												{
-													["command"] = "Custom_Altitude('" .. grpname .. "',  '  nil  ', '" .. "1" .. "')",
-												},
-											},
-										},
-									}, -- end of [1]
+									[1] = scriptTask(1, "Custom_Altitude('" .. grpname .. "',  '  nil  ', '" .. "1" .. "')"),
 								}, -- end of ["tasks"]
 							}, -- end of ["params"]
 						} -- end of ["task"]
@@ -3723,58 +3654,42 @@ function Custom_AddWptSAR(grpname, baseName, mgrsChute, speed, alt)
 						copyRoute[1].x = pt_start.x
 						copyRoute[1].y = pt_start.y
 						copyRoute[1]["alt"] = tonumber(pt_start.z + 100)
-
-						newRoute = copyRoute
-					else
-						return
 					end
-				else	--if string.find(grpname, "CSAR") then
+				end
 
+				if copyRoute then
+
+					newRoute = copyRoute
+
+				else	--pas de CSAR, ou pas de route d'origine exploitable : route generique (depart avec tag 1, puis Landing)
 
 					newRoute = {
 						[1] =
+						{
+							["alt"] = tonumber(pt_start.z + 100),
+							["action"] = "Turning Point",
+							["type"] = "Turning Point",
+							["alt_type"] = "BARO",
+							["name"] = "ELSE SAR&Autre",
+							["speed"] = tonumber(speed),
+							["task"] =
 							{
-								["alt"] = tonumber(pt_start.z + 100),
-								["action"] = "Turning Point",
-								["type"] = "Turning Point",
-								["alt_type"] = "BARO",
-								["name"] = "ELSE SAR&Autre",
-								["speed"] = tonumber(speed),
-								["task"] =
+								["id"] = "ComboTask",
+								["params"] =
 								{
-									["id"] = "ComboTask",
-									["params"] =
+									["tasks"] =
 									{
-										["tasks"] =
-										{
-											[1] =
-											{
-												["enabled"] = true,
-												["auto"] = false,
-												["id"] = "WrappedAction",
-												["number"] = 1,
-												["params"] =
-												{
-													["action"] =
-													{
-														["id"] = "Script",
-														["params"] =
-														{
-														 ["command"] = "Custom_Altitude('" .. grpname .. "',  '  nil  ', '" .. "1" .. "')",
-														},
-													},
-												},
-											}, -- end of [2]
-										}, -- end of ["tasks"]
-									}, -- end of ["params"]
-								}, -- end of ["task"]
-								["ETA"] = current_time + 1 ,
-								["ETA_locked"] = true,
-								["y"] = pt_start.y,
-								["x"] = pt_start.x,
-								["formation_template"] = "",
-								["speed_locked"] = true,
-							}, -- end of [1]  
+										[1] = scriptTask(1, "Custom_Altitude('" .. grpname .. "',  '  nil  ', '" .. "1" .. "')"),
+									}, -- end of ["tasks"]
+								}, -- end of ["params"]
+							}, -- end of ["task"]
+							["ETA"] = current_time + 1 ,
+							["ETA_locked"] = true,
+							["y"] = pt_start.y,
+							["x"] = pt_start.x,
+							["formation_template"] = "",
+							["speed_locked"] = true,
+						}, -- end of [1]
 						[2] =
 						{
 							["alt"] = tonumber((pt_dest.z + pt_landing.z + 100) / 2),
@@ -3803,8 +3718,9 @@ function Custom_AddWptSAR(grpname, baseName, mgrsChute, speed, alt)
 							['helipadId'] = tonumber(pt_landing.Id),
 						}
 					}
-				end	--else CSAR
-			end
+
+				end	--if copyRoute
+			end	--if nb_survivor >= 1 and fuelPercent >= 0.5 and selectedDistance < 30001
 
 			local Mission = {
 				id = 'Mission',
@@ -3825,12 +3741,10 @@ function Custom_AddWptSAR(grpname, baseName, mgrsChute, speed, alt)
 				end
 			end
 
+			--ajoute le plan de vol dans db, pour utiliser plus tard si necessaire, car DCS ne garde pas en env.mission les plan de vol ajouté à l'arrache
 			LastInjectFlightPlan[gpGid] = Mission
 			local ctr = flight:getController()
 			Controller.setTask(ctr, Mission)
-
-			--ajoute le plan de vol dans db, pour utiliser plus tard si necessaire, car DCS ne garde pas en env.mission les plan de vol ajouté à l'arrache
-
 
 		end
 	end
@@ -3839,6 +3753,7 @@ function Custom_AddWptSAR(grpname, baseName, mgrsChute, speed, alt)
 
 
 end	--Custom_AddWptSAR
+
 
 
 ----------------------------------------------------------------------------------------------------
@@ -3911,7 +3826,7 @@ function Custom_SAR(grpname, baseName, baseNameX, baseNameY, mgrsChute, speed, a
 					local authorisesRescue = true
 					local wrongSide = false
 					local eny_Side = DCS_ENI_Side[uPilot.sideName]
-					if campL.boundary and campL.boundary[eny_Side] and campL.boundary[eny_Side] ~= nil then
+					if not string.find(grpname, "CSAR") and campL.boundary and campL.boundary[eny_Side] and campL.boundary[eny_Side] ~= nil then
 						wrongSide =  CheckPointInPoly_XY_2({x=uPilot.pos.x,y=uPilot.pos.y} , campL.boundary[eny_Side])
 						if wrongSide  then
 							authorisesRescue = false
@@ -3959,7 +3874,7 @@ function Custom_SAR(grpname, baseName, baseNameX, baseNameY, mgrsChute, speed, a
 
 		-- si pas de présence de soldat, simulant le piloteEjecté: on sort (cas des ejected en mer, par exemple)
 		if pt_dest.x == 0 then
-
+			env.info("DCE_Custom_SAR: aucun pilote eligible pour " .. tostring(grpname) .. " -> route conservee")
 			return
 		end
 
@@ -4012,6 +3927,8 @@ function Custom_SAR(grpname, baseName, baseNameX, baseNameY, mgrsChute, speed, a
 
 		end
 
+        if SAR_HOVER_ONLY then pt_dest.landingPossible = false end
+		
 		-- le debut de la route, identique pour tous
 		local route = {
 			[1] =
