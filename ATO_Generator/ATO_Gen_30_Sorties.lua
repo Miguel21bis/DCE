@@ -12,6 +12,16 @@ versionDCE["ATO_Gen_30_Sorties.lua"] = "1.21.142"
 --           (le complement IA est calcule dans ATO_Gen_60_Package.lua, MP_COMPLEMENT). Chercher "MP_ONE_DRAFT" / "MP_IGNORE_STOCK".
 if MP_IGNORE_STOCK == nil then MP_IGNORE_STOCK = true end
 
+--CSAR : un pilote ejecte est une cible comme les autres (chercher "CSAR_PROXI" et "CSAR_SELECTED_UNIT_ONLY").
+--  Avant : une seule escadrille par pilote (selectedUnitSAR, la plus proche), toutes les autres refusees (csar_not_selected_unit).
+--  Si cette escadrille n'avait plus d'appareil (pris par une tache plus prioritaire), le pilote n'avait aucune mission.
+--  Maintenant : toutes les escadrilles CSAR a portee font leur draft ; la plus proche est preferee par le score (CSAR_PROXI_KM).
+--CSAR_SELECTED_UNIT_ONLY = true : retour a l'ancien comportement (exclusion des autres escadrilles).
+--CSAR_PROXI_KM : score CSAR multiplie par CSAR_PROXI_KM / (CSAR_PROXI_KM + distance base-pilote en km)
+--  (100 : 37 km -> x0.73, 107 km -> x0.48, 281 km -> x0.26). 0 = pas de preference de distance.
+if CSAR_SELECTED_UNIT_ONLY == nil then CSAR_SELECTED_UNIT_ONLY = false end
+if CSAR_PROXI_KM == nil then CSAR_PROXI_KM = 100 end
+
 --MP_TRACE : journal dedie a la generation multijoueur (pourquoi tant de vols sur la cible MP ?). Mettre MP_TRACE = false pour couper.
 --Fichier : Campaigns\<campagne>\Debug\Wargame\ScriptsModPart\MP_Trace.log (ecrase au 1er passage, complete aux passes suivantes)
 if MP_TRACE == nil then MP_TRACE = true end
@@ -261,6 +271,18 @@ local function buildDraftSorties(
 			draftSortiesEntry.score = target.priority
 		else
 			draftSortiesEntry.score = target.priority / route_threat
+		end
+
+		--CSAR_PROXI : l'escadrille la plus proche du pilote est preferee (score plus haut), sans exclure les autres
+		if task == "CSAR" and CSAR_PROXI_KM and CSAR_PROXI_KM > 0 then
+			local csarBase = db_airbases[unit.base]
+			if csarBase and csarBase.x and csarBase.y and target.x and target.y then
+				local distKm = GetDistance(csarBase, target) / 1000
+				local proxiCoef = CSAR_PROXI_KM / (CSAR_PROXI_KM + distKm)
+				draftSortiesEntry.score = draftSortiesEntry.score * proxiCoef
+				draftSortiesEntry.csarDistKm = math.floor(distKm)		--lu par la trace CSAR (ATO_Gen_95_CsarTrace.lua)
+				draftSortiesEntry.csarProxiCoef = proxiCoef
+			end
 		end
 
 		if unit.player then
@@ -584,10 +606,10 @@ function processEligibleLoadout(draftContext, sideName, task, target, target_nam
 				)
 			end
 
-			--selectionne une escadrille CSAR la plus proche de l'EjectedPilot
-			--(selectedUnitSAR est recalcule juste avant la generation : voir RecomputeSelectedUnitSAR dans ATO_Gen_Main.lua)
+			--CSAR_SELECTED_UNIT_ONLY (false par defaut) : ancienne regle, une seule escadrille (selectedUnitSAR) par pilote ejecte.
+			--Desactivee : toutes les escadrilles CSAR a portee font leur draft, la plus proche est preferee par le score (CSAR_PROXI_KM, buildDraftSorties).
 			local proxiCSAR = true
-			if task == "CSAR" and target.selectedUnitSAR and target.selectedUnitSAR ~= "" then
+			if CSAR_SELECTED_UNIT_ONLY and task == "CSAR" and target.selectedUnitSAR and target.selectedUnitSAR ~= "" then
 				if unit.name ~= target.selectedUnitSAR then
 					proxiCSAR = false
 				end
@@ -846,6 +868,13 @@ function processEligibleLoadout(draftContext, sideName, task, target, target_nam
 
 						local remainingFirepowerNeeded = target.firepower.max - assignedFirepower
 
+						--CSAR_PROXI : plusieurs escadrilles font maintenant un draft pour le meme pilote. Des la 2e, remainingFirepowerNeeded
+						--tombe a 0 puis en negatif : GetWeightedRandom(min, <min) peut rendre <= 0 et donc un draft a 0 appareil.
+						--Pour le CSAR, chaque draft demande au moins le minimum (1 helico) ; le package (nbPack = 1) n'en gardera qu'un.
+						if task == "CSAR" and remainingFirepowerNeeded < target.firepower.min then
+							remainingFirepowerNeeded = target.firepower.min
+						end
+
 						-- if remainingFirepowerNeeded <= 0 and not draftContext.overideMP_A then
 
 						-- 	if isDebugModeA3 then
@@ -962,7 +991,7 @@ function processEligibleLoadout(draftContext, sideName, task, target, target_nam
 						end
 
 						--self escort
-						if currentLoadout.self_escort then															--if the loadout is capable of self-escort
+						if currentLoadout.self_escort then														--if the loadout is capable of self-escort
 							draftContext.state.route.threats.air_total = draftContext.state.route.threats.air_total / 2										--reduce the fighter threat by half
 							if draftContext.state.route.threats.air_total < 0.5 then
 								draftContext.state.route.threats.air_total = 0.5

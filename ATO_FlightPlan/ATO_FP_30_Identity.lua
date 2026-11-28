@@ -242,16 +242,56 @@ local function SegmentsMatch(a, b)
 	return true
 end
 
-function GetSidenumber(flight, nUnit)				--not local, also used in DC_StaticAircraft
+--TAIL_UNIQUE : numero tire au hasard (escadron sans plage de sidenumber, ou plage mal ecrite), mais UNIQUE dans l'escadron.
+--Avant : math.random(1, 99) sans rien noter -> deux avions du meme escadron pouvaient avoir le meme numero.
+--Tire 001 a 099 (100 essais), puis cherche le premier libre de 001 a 999. Le numero est note dans sidenumbers[squadron].
+---@param squadron string
+---@return string
+local function RandomFreeTail(squadron)
+	if sidenumbers[squadron] == nil then
+		sidenumbers[squadron] = {}
+	end
+	local used = sidenumbers[squadron]
 
-	local squadron = flight.name
+	local s
+	for i = 1, 100 do
+		s = string.format("%03d", math.random(1, 99))
+		if not used[s] then break end
+	end
+
+	if used[s] then
+		for n = 1, 999 do
+			local candidate = string.format("%03d", n)
+			if not used[candidate] then
+				s = candidate
+				break
+			end
+		end
+	end
+
+	if used[s] then
+		AddLog("GetSidenumber() TAIL_UNIQUE : plus aucun numero libre (001-999) pour l'escadron "..tostring(squadron)..", doublon "..tostring(s))
+	end
+
+	used[s] = true
+	return s
+end
+
+function GetSidenumber(flight, nUnit)				--not local, also used in DC_StaticAircraft (qui passe l'escadron de oob_air : name, sidenumber, type, player)
+
+	--TAIL_UNIQUE : protection, si on recoit un nom au lieu d'une table (ancien appel de DC_StaticAircraft)
+	if type(flight) ~= "table" then
+		flight = { name = tostring(flight) }
+	end
+
+	local squadron = flight.name or "?"
 	local lower = flight.sidenumber and flight.sidenumber[1] or nil
 	local upper = flight.sidenumber and flight.sidenumber[2] or nil
 	local player = flight.player
 	local client = flight.client
 	local type = flight.type
 
-	local s																			--new sidenumber (chaine finale, ex: "EF182")
+	local s																	--new sidenumber (chaine finale, ex: "EF182")
 	local counter = 0
 
 	if type == "F-4E-45MC" and mission_ini.persistentACFT_TailNb and mission_ini.persistentACFT_TailNb ~= "" then
@@ -271,9 +311,7 @@ function GetSidenumber(flight, nUnit)				--not local, also used in DC_StaticAirc
 	end
 
 	if not lower or not upper then												--pas de plage définie, cas normal (aucun sidenumber configuré pour ce squadron)
-		s = math.random(1, 99)										--us a random number
-		s = string.format("%03d", s)
-		return tostring(s)
+		return RandomFreeTail(squadron)											--TAIL_UNIQUE : numero au hasard, mais unique dans l'escadron
 	end
 
 	local lowerSegs = SplitSegments(lower)
@@ -281,9 +319,7 @@ function GetSidenumber(flight, nUnit)				--not local, also used in DC_StaticAirc
 
 	if not SegmentsMatch(lowerSegs, upperSegs) then			--lower et upper sont fournis mais de formats incompatibles : véritable erreur de configuration
 		AddLog("GetSidenumber() incompatible sidenumber format for squadron "..tostring(squadron)..", lower: "..tostring(lower)..", upper: "..tostring(upper)..", falling back to random number")
-		s = math.random(1, 99)
-		s = string.format("%03d", s)
-		return tostring(s)
+		return RandomFreeTail(squadron)											--TAIL_UNIQUE : numero au hasard, mais unique dans l'escadron
 	end
 
 	if sidenumbers[squadron] == nil then										--sidenumber squadron entry does not exist
@@ -377,6 +413,11 @@ function GetSidenumber(flight, nUnit)				--not local, also used in DC_StaticAirc
 					break
 				end
 			end
+		end
+
+		--TAIL_UNIQUE : la plage de l'escadron est pleine (plus d'avions que de numeros) : doublon inevitable, on le signale
+		if s and sidenumbers[squadron][s] then
+			AddLog("GetSidenumber() TAIL_UNIQUE : plage pleine pour l'escadron "..tostring(squadron).." ("..tostring(lower).." - "..tostring(upper).."), doublon "..tostring(s).." : elargir la plage dans oob_air")
 		end
 	end
 
@@ -513,13 +554,13 @@ end
 -- 			Assigned_freq[tonumber(freq)] = basename
 -- 		end
 -- 	else
--- 		-- _affiche(base.ATC_frequency, "AA base.ATC_frequency") 
+-- 		-- _affiche(base.ATC_frequency, "AA base.ATC_frequency")
 -- 	end
 -- end
 
 
 ---- function to assign A-A TACAN channels ----
-local channel_tacan = {}																--table to store tanker TACAN channels
+local channel_tacan = {}														--table to store tanker TACAN channels
 -- https://forums.eagle.ru/showpost.php?p=3821502&postcount=139
 -- https://forums.eagle.ru/topic/199994-tacan-and-dl-last-update/
 -- 37-67  ??.?

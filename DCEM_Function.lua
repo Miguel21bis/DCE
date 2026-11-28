@@ -650,12 +650,16 @@ local function WriteIfChanged(path, text)
     return true
 end
 
+-- Interrupteur : true = écrit un Debug/RadioRangeModule_<module>.lua par module (diagnostic). false = rien n'est écrit ni relu (plus rapide).
+local WRITE_RADIO_MODULE_FILES = false
+
 radioInfo.moduleFiles = 0
 radioInfo.moduleFilesWritten = 0
 radioInfo.moduleFilesFailed = 0
 radioInfo.modulesWithRawData = 0
 
 local okFiles, errFiles = pcall(function()
+    if not WRITE_RADIO_MODULE_FILES then return end
     for planeType, _ in pairs(radioRanges) do
         local raw = radioData[planeType]
         local text

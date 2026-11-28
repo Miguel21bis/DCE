@@ -133,11 +133,10 @@ local function AddUncontrolledAircraft(side, unit, number, parkingId, base)
 
 		end
 
-		if unit.sidenumber and unit.sidenumber[1] and unit.sidenumber[2] then											--squadron has sidenumbers defined
-			group.units[1]["onboard_num"] = GetSidenumber(unit.name, unit.sidenumber[1])			--get new sidenumber
-		else																								--squadron has no sidenumbers defined
-			group.units[1]["onboard_num"] = "0" .. math.random(1, 99)													--us a random number
-		end
+		--TAIL_UNIQUE : meme fonction que pour les vols (ATO_FP_30_Identity.lua), en lui passant l'escadron complet (avant : son nom seul, donc plage ignoree)
+		--plage de l'escadron si elle existe, sinon numero au hasard ; dans les deux cas jamais le numero d'un autre avion de l'escadron (vols compris)
+		--nUnit = 2 : pas de regle "numero rond pour le leader", ni de numero reserve au joueur
+		group.units[1]["onboard_num"] = GetSidenumber(unit, 2)
 
 		--multiple skins for aircraft
 		if type(group.units[1]["livery_id"]) == "table" then														--if skin is a table
@@ -179,7 +178,7 @@ local function StaticBudget(baseName)
 	local base = db_airbases[baseName]
 	local limit = tonumber(base.LimitedParkNb)
 	if not limit then
-		return 0																			--pas de LimitedParkNb dans db_airbases : aucun static sur cette base
+		return 0																	--pas de LimitedParkNb dans db_airbases : aucun static sur cette base
 	end
 
 	local pic = 0
@@ -261,7 +260,7 @@ end
 -- 		if country.static then																--if country has static objects
 -- 			for n = #country.static.group, 1, -1 do											--iterate through static groups backwards
 -- 				local linkUnit = country.static.group[n].route.points[1].linkUnit			--ID of unit to which static is linked
--- 				if linkUnit then															--if static is linked to a unit
+-- 				if linkUnit then														--if static is linked to a unit
 -- 					for _c,c in pairs(side.country) do										--country table (number array)
 -- 						if c.ship then														--country has ships
 -- 							for _g,g in pairs(c.ship.group) do								--groups table (number array)
