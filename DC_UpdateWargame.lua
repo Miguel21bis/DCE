@@ -476,7 +476,9 @@ for sideName, countries in pairs(oob_ground) do
 	end
 end
 
-print("DcUW synthese: "..dbgFormationsFound.." formation(s) wargame trouvee(s) dans targetlist, "..dbgGroupsUpserted.." (sous-)groupe(s) cree(s)/mis a jour, "..dbgGroupsRemoved.." groupe(s) retire(s)")
+if Debug.debug then
+	print("DcUW synthese: "..dbgFormationsFound..' formation(s) wargame trouvee(s) dans targetlist, '..dbgGroupsUpserted..' (sous-)groupe(s) cree(s)/mis a jour, '..dbgGroupsRemoved..' groupe(s) retire(s)')
+end
 
 --=====================================================================================================
 -- 3) construit WG_ConvoysData depuis Active/wargame_logistics.lua (écrit par DCE_Manager)
@@ -572,6 +574,9 @@ else
 		end
 		--si builtCount == 0 (tous skippes), WG_ConvoysData reste nil : campL.wargame_convoys sera absent
 
-		print("DcUW wargame_logistics: "..builtCount.." convoi(s) injecte(s) dans WG_ConvoysData, "..skippedCount.." ignore(s)")
+		if Debug.debug then
+			print("DcUW wargame_logistics: "..builtCount.." convoi(s) injecte(s) dans WG_ConvoysData, "..skippedCount.." ignore(s)")
+		end
+		
 	end
 end

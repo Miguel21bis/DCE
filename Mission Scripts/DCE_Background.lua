@@ -42,53 +42,6 @@ local function hotSpotSAM()
 end
 
 
---[[ local function hotSpotSAMOLD()
-    if not campL.groundthreats then return end
-
-    local clusterThreshold = 100000 -- Distance max pour regrouper les SAMs
-
-    for sideName, antiAirCover in pairs(campL.groundthreats) do
-        local clusters = {}
-
-        -- Parcourir chaque SAM
-        for _, cover in ipairs(antiAirCover) do
-            local addedToCluster = false
-
-			if cover.class == "SAM" then
-				-- Ajouter le SAM à un cluster existant s'il est proche
-				for _, cluster in ipairs(clusters) do
-					local dist = calculateDistance(cover.x, cover.y, cluster.centerX, cluster.centerY)
-					if dist <= clusterThreshold then
-						cluster.totalWeight = cluster.totalWeight + 1
-						cluster.sumX = cluster.sumX + cover.x
-						cluster.sumY = cluster.sumY + cover.y
-						cluster.centerX = cluster.sumX / cluster.totalWeight
-						cluster.centerY = cluster.sumY / cluster.totalWeight
-						addedToCluster = true
-						break
-					end
-				end
-
-				-- Si aucun cluster n'est trouvé, en créer un nouveau
-				if not addedToCluster then
-					table.insert(clusters, {
-						totalWeight = 1,
-						sumX = cover.x,
-						sumY = cover.y,
-						centerX = cover.x,
-						centerY = cover.y,
-					})
-				end
-			end
-        end
-
-        -- Sauvegarder les clusters comme des hotspots
-        hotSpotAirDefense[sideName] = {}
-        for _, cluster in ipairs(clusters) do
-            table.insert(hotSpotAirDefense[sideName], { x = cluster.centerX, y = cluster.centerY })
-        end
-    end
-end ]]
 
 
 local function chooseBestHotspot(pos, sideName)
@@ -1247,74 +1200,481 @@ end
 -- end
 
 
+--////////////////////////////////////////////////////////////////////////////////////////////
+-- EWR_magic - version AUDIT / TEST du 28/11/2026
+-- Fusionne les détections de tous les capteurs d'un camp listés dans GCI.EWR (EWR, AWACS, navires, radars SAM)
+-- et annonce à chaque joueur (ou IA de test) qui a activé l'EWR les menaces ennemies les plus proches.
+--
+-- Etape 2 (28/11/2026), changements visibles dans les annonces (repérés [ETAPE 2] dans le code) :
+--   - aspect COLD réellement calculé (|angle| >= 135°) et ANNONCE ; DRAG = 110-135° ; plus d'angle NaN
+--   - altitude arrondie au plus proche (avant : au millier inférieur en ft, supérieur en m), à 100 près si très bas
+--   - regroupement : vrai écart de cap (tolérance 45°) ; les ailiers ne sont plus séparés selon l'ordre de lecture
+--   - un auditeur ne lit que les pistes des capteurs de SON camp (mêmes ennemis annoncés, moins de calcul)
+--   - radars d'un groupe reconnus par attributs DCS (SAM SR, SAM TR, EWR, AWACS) pour les logs SRC COMPO / VERITE
+--   inchangé : limite de 3 annonces, cadence de 60 s, throttle de 15 s, textes des annonces
+--
+-- Etape 1 (28/11/2026) :
+--   - fiabilité : gardes isExist / nil partout, xpcall autour du passage : la fonction est TOUJOURS relancée,
+--     même après une erreur (avant : une seule erreur Lua arrêtait l'EWR pour toute la mission)
+--   - un groupe radar listé sous plusieurs noms n'est interrogé qu'une fois par passage (même résultat, moins d'appels)
+--   - code mort supprimé : branche "oldSoluce" et boucle des amis (bearingFriend), qui ne s'exécutaient jamais
+--   - logs : toutes les lignes commencent par "DCE_EWRM" (filtrer le dcs.log sur ce mot)
+--   - IA de test : une par camp, réglable ci-dessous, ses annonces vont UNIQUEMENT dans le log
+--
+-- Lecture des logs :
+--   PASS        1 ligne par passage : sources, détections, pistes, groupes, auditeurs, annonces, durée
+--   SRC         changement d'état d'une source (toujours) / état de chaque source à chaque passage (DEBUG)
+--   SRC COMPO   composition du groupe source et état ON/OFF de chacun de ses radars (à chaque changement)
+--   SRC NON-UNITE  objets détectés qui ne sont pas des unités (statiques, armes...) : catégorie, nombre, 3 types en exemple
+--   PISTE       chaque piste retenue après détection (DEBUG)
+--   GROUPE      chaque groupe après regroupement (DEBUG)
+--   OPT         contenu de EWR_optionPlayer à chaque passage (DEBUG)
+--   LST         1 ligne par auditeur servi (joueur ou IA) : contacts en portée, ennemis, annonces
+--   ANN         chaque annonce (IA : toujours ; joueur : DEBUG), avec aspect, angle, distance, source
+--   HORS        ennemis en portée mais non annoncés à cause de la limite de 3 (DEBUG)
+--   AUDITEUR    apparition / disparition d'un auditeur entre deux passages (toujours)
+--   IA TEST     changement d'état d'une IA de test : absente, inactive, au sol, en vol, morte (toujours)
+--   ERROR       erreur Lua : étape en cours + message + traceback (toujours) ; la fonction est relancée
+--   VERITE      comparaison avions ennemis réels / détectés / annoncés (section [VERITE], voir plus bas)
+--////////////////////////////////////////////////////////////////////////////////////////////
 
+-- ===================== REGLAGES DE TEST (à modifier ici) =====================
+EWR_MAGIC_DEBUG = false -- true : log détaillé (source par source, piste par piste, annonce par annonce)
+-- false : résumé par passage + changements d'état + erreurs + annonces des IA de test
 
-local function EWR_magic()
+EWR_MAGIC_TEST_AI = { -- une IA par camp qui "écoute" l'EWR comme un joueur ; ses annonces vont UNIQUEMENT dans le log
+	blue = "", -- nom exact de l'UNITE (pas du groupe), ex : "Pack 6 - VF-101 - CAP 1-1"      (vide = désactivé)
+	red  = "", -- nom exact de l'UNITE (pas du groupe), ex : "Pack 14 - 21 TFS - CAP 1-1"     (vide = désactivé)
+}
+-- =============================================================================
 
-	local target_tracks = {
-		["blue"] = {},
-		["red"] = {}
+local EWRM_TAG = "DCE_EWRM "
+local EWRM_CYCLE = 60          -- secondes entre deux passages (inchangé)
+local EWRM_pass = 0            -- numéro du passage en cours
+local EWRM_step = "chargement" -- étape en cours, écrite dans le log en cas d'erreur
+local EWRM_srcState = {}       -- [nom source] = dernier état connu, pour ne logguer que les changements
+local EWRM_aiState = {}        -- [nom IA test] = dernier état connu
+local EWRM_listenerLast = {}   -- auditeurs servis au passage précédent : [nom] = camp
+local EWRM_testAI = {}         -- [nom unité IA test] = camp configuré
+local EWRM_compoState = {}     -- [nom source] = dernière composition/état radar loggé (log au changement)
+local EWRM_notUnitState = {}   -- [nom source] = dernières catégories "non unité" loggées (log au changement)
+local EWRM_radarByType = {}    -- cache : [typeName] = true/false, l'unité porte-t-elle un radar
+EWRM_srcRadar = {}             -- [nom source] = { on, total, eye } : état radar du groupe au passage courant
+-- (lu par la section [VERITE] ; inoffensif si elle est supprimée)
+
+local function EWRM_log(txt)
+	env.info(EWRM_TAG .. txt)
+end
+
+local function EWRM_dbg(txt)
+	if EWR_MAGIC_DEBUG then
+		env.info(EWRM_TAG .. txt)
+	end
+end
+
+-- nombre -> texte arrondi, sans planter sur nil ni NaN
+local function EWRM_fmt(n)
+	if type(n) ~= "number" then return tostring(n) end
+	if n ~= n then return "NaN" end
+	return string.format("%.0f", n)
+end
+
+-- noms des catégories d'objets DCS, pour les logs
+local EWRM_OBJ_CAT = { [1] = "unite", [2] = "arme", [3] = "statique", [4] = "base", [5] = "decor", [6] = "cargo" }
+
+-- l'unité porte-t-elle un radar ? (décidé une seule fois par type d'unité pour toute la mission, loggué)
+-- [ETAPE 2] hasSensors(RADAR) répondait "oui" pour tout un site SA-2 (lanceurs, camions...) : on se fie d'abord
+-- aux attributs DCS ; getSensors() ne sert qu'en secours pour les avions et navires (jamais pour le matériel au sol)
+local EWRM_RADAR_ATTR = { "SAM SR", "SAM TR", "EWR", "AWACS" }
+
+local function EWRM_hasRadar(u)
+	local typeName = u:getTypeName()
+	if EWRM_radarByType[typeName] == nil then
+		local has, why = false, "aucun attribut radar"
+		local desc = (getCachedDesc and getCachedDesc(u)) or u:getDesc()
+		local attr = desc and desc.attributes
+
+		if attr then
+			for _, a in ipairs(EWRM_RADAR_ATTR) do
+				if attr[a] then
+					has, why = true, "attribut " .. a
+					break
+				end
+			end
+		end
+
+		if not has and desc and desc.category ~= Unit.Category.GROUND_UNIT and u.getSensors and Unit.SensorType then
+			local sensors = u:getSensors()
+			local radars = sensors and sensors[Unit.SensorType.RADAR]
+			if radars and next(radars) then
+				has, why = true, "getSensors (avion/navire)"
+			end
+		end
+
+		EWRM_radarByType[typeName] = has
+		EWRM_log("RADAR TYPE '" .. tostring(typeName) .. "' : " .. (has and "OUI" or "non") .. " (" .. why .. ")")
+	end
+	return EWRM_radarByType[typeName]
+end
+
+-- composition d'un groupe source : radars (avec ON/OFF) et autres unités
+-- remplit EWRM_srcRadar[srcName] et renvoie le texte pour le log
+local function EWRM_groupCompo(srcName, grp)
+	local units = grp:getUnits() or {}
+	local radars, others, otherOrder = {}, {}, {}
+	local nOn, nRad = 0, 0
+	local eye = nil
+
+	for _, u in ipairs(units) do
+		if u and u:isExist() then
+			local typeName = tostring(u:getTypeName())
+			if EWRM_hasRadar(u) then
+				nRad = nRad + 1
+				local on = false
+				if u.getRadar then
+					on = u:getRadar() and true or false
+				end
+				if on then nOn = nOn + 1 end
+				table.insert(radars, typeName .. (on and " ON" or " OFF"))
+				-- antenne de référence pour la ligne de vue : premier radar allumé, sinon premier radar
+				if not eye or (on and not eye.on) then
+					local p = u:getPoint()
+					eye = { x = p.x, y = p.y, z = p.z, on = on }
+				end
+			else
+				if not others[typeName] then
+					others[typeName] = 0
+					table.insert(otherOrder, typeName)
+				end
+				others[typeName] = others[typeName] + 1
+			end
+		end
+	end
+
+	EWRM_srcRadar[srcName] = { on = nOn, total = nRad, eye = eye }
+
+	local othersTxt = ""
+	for _, t in ipairs(otherOrder) do
+		othersTxt = othersTxt .. t .. " x" .. others[t] .. ", "
+	end
+	local radarTxt = (#radars > 0) and table.concat(radars, ", ") or "AUCUN RADAR DANS LE GROUPE"
+
+	return "groupe '" ..
+		tostring(grp:getName()) .. "' " .. #units .. " unites | radars (" .. nOn .. "/" .. nRad .. " ON) : " ..
+		radarTxt .. " | autres : " .. othersTxt
+end
+
+-- horloge CPU si os est disponible (DCE désanitise io, os probablement aussi), sinon nil
+local function EWRM_clock()
+	if os and os.clock then return os.clock() end
+	return nil
+end
+
+-- message d'erreur + pile d'appels, pour retrouver la ligne fautive du premier coup
+local function EWRM_errorHandler(err)
+	if debug and debug.traceback then
+		return debug.traceback(tostring(err), 2)
+	end
+	return tostring(err)
+end
+
+-- distance 3D entre deux points
+local function EWRM_getDistance3D(point1, point2)
+	local dx = point1.x - point2.x
+	local dy = point1.y - point2.y
+	local dz = point1.z - point2.z
+	return math.sqrt(dx ^ 2 + dy ^ 2 + dz ^ 2)
+end
+
+-- arrondi au pas de 2 NM supérieur
+local function EWRM_roundTo2NmUp(number)
+	return math.ceil(number / 2) * 2
+end
+
+-- aspect de l'ennemi par rapport à moi ; renvoie aussi l'angle pour les logs
+-- angle = 0 : l'ennemi pointe son nez sur moi ; 180 : il me tourne le dos
+-- [ETAPE 2] COLD existe vraiment (avant : jamais atteint), et il est ANNONCE comme les autres
+--           calcul protégé : plus de NaN (cible sur moi, ou arrondi qui sort acos de [-1, 1])
+local EWRM_ASPECT_HOT   = 25  -- |angle| < 25           : HOT
+local EWRM_ASPECT_FLANK = 70  -- 25  <= |angle| < 70    : FLANK
+local EWRM_ASPECT_BEAM  = 110 -- 70  <= |angle| < 110   : BEAM
+local EWRM_ASPECT_DRAG  = 135 -- 110 <= |angle| < 135   : DRAG
+-- |angle| >= 135         : COLD
+
+local function EWRM_calculateAspect(arg_myPosVec3, arg_Enemy)
+	local enemyPos = arg_Enemy.position
+	local forward = enemyPos.x -- vecteur avant de l'ennemi
+	local targetPosVec3 = arg_Enemy.pointVec3
+
+	-- vecteur ennemi -> moi
+	local dx = arg_myPosVec3.x - targetPosVec3.x
+	local dz = arg_myPosVec3.z - targetPosVec3.z
+
+	local magnitude_forward = math.sqrt(forward.x ^ 2 + forward.z ^ 2)
+	local magnitude_relative = math.sqrt(dx ^ 2 + dz ^ 2)
+	if magnitude_forward < 0.0001 or magnitude_relative < 1 then
+		return "UNKNOWN", nil -- cible sur moi ou vecteur avant nul : pas d'aspect calculable
+	end
+
+	local cosA = (forward.x * dx + forward.z * dz) / (magnitude_forward * magnitude_relative)
+	if cosA > 1 then cosA = 1 elseif cosA < -1 then cosA = -1 end
+	local angle = math.deg(math.acos(cosA))
+
+	local cross_product = forward.x * dz - forward.z * dx
+	if cross_product < 0 then
+		angle = -angle
+	end
+
+	local a = math.abs(angle)
+	local aspect
+	if a < EWRM_ASPECT_HOT then
+		aspect = "HOT"
+	elseif a < EWRM_ASPECT_FLANK then
+		aspect = "FLANK"
+	elseif a < EWRM_ASPECT_BEAM then
+		aspect = "BEAM"
+	elseif a < EWRM_ASPECT_DRAG then
+		aspect = "DRAG"
+	else
+		aspect = "COLD"
+	end
+
+	return aspect, angle
+end
+
+-- compteurs d'un camp pour le passage en cours
+local function EWRM_newStats()
+	return {
+		srcTotal = 0,
+		srcOk = 0,
+		srcZero = 0,
+		srcKo = 0,
+		srcDup = 0,
+		raw = 0,
+		noObj = 0,
+		notExist = 0,
+		notUnit = 0,
+		notAir = 0,
+		notActive = 0,
+		notInAir = 0,
+		dupTrack = 0,
+		sameSide = 0,
+		tracks = 0,
+		groups = 0,
+		headingReject = 0,
 	}
+end
 
-	--EWR target detection
-	ErrorMsg = "DCE_EWR_magic target detection."																--Error message in case follow on code fails
-	for ewr_side, ewr_table in pairs(GCI.EWR) do													--iterate through sides in EWR table
-		for ewr_name, bool in pairs(ewr_table) do													--iterate through EWR radars	
-			ErrorMsg = "DCE_EWR_magic target detection: "	.. ewr_name											--Error message in case follow on code fails
-			local unit = Unit.getByName(ewr_name)													--get EWR unit
-			if unit then																			--if unit exists
-				local ctr = unit:getGroup():getController()											--get unit controller
-				local targets = ctr:getDetectedTargets()											--get detected targets of this EWR
+-- inscription des IA de test au chargement : elles passent par la clé "nom d'unité" déjà gérée par EWR_magic
+EWR_optionPlayer = EWR_optionPlayer or {}
+for side, name in pairs(EWR_MAGIC_TEST_AI) do
+	if type(name) == "string" and name ~= "" then
+		EWRM_testAI[name] = side
+		EWR_optionPlayer[name] = { EWR_on = true, isTestAI = true }
+		EWRM_log("CONFIG IA de test " .. tostring(side) .. " : '" .. name .. "' -> EWR_on force a true")
+	end
+end
+EWRM_log("CONFIG chargement : DEBUG=" .. tostring(EWR_MAGIC_DEBUG) .. " distance=" .. tostring(EWR_Magic_DISTANCE_KM) ..
+	"km cycle=" ..
+	EWRM_CYCLE ..
+	"s IA test blue='" .. tostring(EWR_MAGIC_TEST_AI.blue) .. "' red='" .. tostring(EWR_MAGIC_TEST_AI.red) .. "'")
 
-				for t = 1, #targets do																--iterate through detected targets
-					if targets[t].object then
-						local target = targets[t].object
-						local objCat
 
-						if target then
-							objCat = Object.getCategory(target)
+-- vérifie à chaque passage que les IA de test sont toujours inscrites, et loggue leur état quand il change
+local function EWRM_checkTestAI()
+	for name, side in pairs(EWRM_testAI) do
+		if not EWR_optionPlayer[name] or not EWR_optionPlayer[name].EWR_on then
+			EWR_optionPlayer[name] = EWR_optionPlayer[name] or {}
+			EWR_optionPlayer[name].EWR_on = true
+			EWR_optionPlayer[name].isTestAI = true
+			EWRM_log("IA TEST " .. side .. " '" .. name .. "' : option EWR absente ou OFF, reinjectee")
+		end
+
+		local state
+		local u = Unit.getByName(name)
+		if not u then
+			state = "ABSENTE (pas encore apparue, despawn, ou nom faux)"
+		elseif not u:isExist() then
+			state = "MORTE"
+		elseif not u:isActive() then
+			state = "INACTIVE (late activation)"
+		elseif not u:inAir() then
+			state = "AU SOL"
+		else
+			state = "EN VOL"
+		end
+
+		if u and u:isExist() then
+			local realSide = CoalitionIdToName[u:getCoalition()]
+			if realSide ~= side then
+				state = state .. " ATTENTION camp reel=" .. tostring(realSide) .. " (configure " .. side .. ")"
+			end
+			if u:getPlayerName() then
+				state = state .. " ATTENTION un joueur est dans cette unite"
+			end
+		end
+
+		if EWRM_aiState[name] ~= state then
+			EWRM_log("IA TEST " ..
+			side .. " '" .. name .. "' : " .. tostring(EWRM_aiState[name] or "?") .. " -> " .. state)
+			EWRM_aiState[name] = state
+		end
+	end
+end
+
+
+--==================== [VERITE] DIAGNOSTIC VERITE TERRAIN - DEBUT ====================
+-- Pour chaque auditeur, compare les avions ennemis REELLEMENT présents (lus directement dans la mission,
+-- sans passer par les radars) à ce que les radars du camp ont détecté et à ce que l'EWR a annoncé.
+-- But : savoir si un trou d'annonce vient des radars (relief, portée, radar coupé) ou de EWR_magic.
+--
+-- Pour DESACTIVER : EWR_MAGIC_TRUTH = false
+-- Pour SUPPRIMER  : effacer tout ce qui est entre les lignes "[VERITE] ... DEBUT" et "[VERITE] FIN".
+--                   La ligne d'appel dans EWR_magic_body (marquée [VERITE]) peut rester : sans cette section elle ne fait rien.
+-- Une erreur dans cette section est loggée mais ne perturbe jamais le reste de l'EWR (appel protégé par pcall).
+--
+-- Logs :
+--   VERITE ... -> ANNONCE #n               avion réel annoncé (tout va bien)
+--   VERITE ... -> DETECTE NON ANNONCE      vu par un radar mais pas annoncé (limite 3) : cause dans EWR_magic
+--   VERITE ... -> DETECTE MAIS ABSENT ...  vu par un radar, mais pas dans les contacts de l'auditeur : cause dans EWR_magic
+--   VERITE ... -> NON DETECTE | sources    aucun radar ne le voit : cause côté radars ; pour les sources les plus
+--                                          proches : distance, ligne de vue (relief), radar ON/OFF
+--   VERITE RESUME ...                      1 ligne par auditeur (toujours, si EWR_MAGIC_TRUTH = true)
+--   Les lignes de détail par avion ne sortent qu'avec EWR_MAGIC_DEBUG = true.
+
+EWR_MAGIC_TRUTH = false
+
+local EWRM_TRUTH_MAX_SRC = 4 -- nombre de sources (les plus proches) détaillées pour un avion non détecté
+local EWRM_TRUTH_MAST = 15   -- hauteur d'antenne ajoutée aux radars au sol/navires pour le test de vue (m), approximation
+
+local function EWRM_truthCheck(listener, listenerName, who, lisVec3, maxKm, target_tracks, eniList, nAnn)
+	local lisSide = CoalitionIdToName[listener:getCoalition()]
+	local eniSide = DCS_ENI_Side[lisSide]
+	local eniSideId = coalition.side[string.upper(tostring(eniSide))]
+	if not eniSideId then
+		EWRM_log("VERITE '" ..
+		tostring(listenerName) .. "' : camp ennemi introuvable (camp=" .. tostring(lisSide) .. "), diagnostic ignore")
+		return
+	end
+
+	-- ce que l'EWR a fait de chaque avion détecté : [id unité] = texte
+	local annState = {}
+	for n, a in ipairs(eniList) do
+		if a.group and a.group.ids then
+			for _, id in ipairs(a.group.ids) do
+				if n <= nAnn then
+					annState[id] = "ANNONCE #" .. n .. " (groupe x" .. tostring(a.qte) .. ")"
+				else
+					annState[id] = "DETECTE NON ANNONCE (limite 3, rang " .. n .. ")"
+				end
+			end
+		end
+	end
+
+	-- sources du camp de l'auditeur : position de l'antenne et état des radars DU GROUPE
+	-- (lu dans EWRM_srcRadar, rempli pendant la détection ; l'unité nommée peut être un lanceur sans radar)
+	local sources = {}
+	local nSrcAlive, nSrcDead, nSrcOn = 0, 0, 0
+	if GCI and GCI.EWR and GCI.EWR[lisSide] then
+		for srcName, _ in pairs(GCI.EWR[lisSide]) do
+			local u = Unit.getByName(srcName)
+			if u and u:isExist() then
+				nSrcAlive = nSrcAlive + 1
+				local desc = (getCachedDesc and getCachedDesc(u)) or u:getDesc()
+				local isAir = desc and
+				(desc.category == Unit.Category.AIRPLANE or desc.category == Unit.Category.HELICOPTER)
+
+				local rad = EWRM_srcRadar and EWRM_srcRadar[srcName]
+				local eye
+				local radarTxt
+				if rad and rad.eye then
+					eye = { x = rad.eye.x, y = rad.eye.y, z = rad.eye.z } -- position d'une unité radar du groupe
+				else
+					local p = u:getPoint()                 -- à défaut : unité nommée
+					eye = { x = p.x, y = p.y, z = p.z }
+				end
+				if not isAir then
+					eye.y = eye.y + EWRM_TRUTH_MAST
+				end
+				if rad then
+					radarTxt = "radars ON " .. rad.on .. "/" .. rad.total
+					if rad.on > 0 then nSrcOn = nSrcOn + 1 end
+				else
+					radarTxt = "radars ? (groupe non interroge ce passage : doublon ?)"
+				end
+				table.insert(sources, { name = srcName, eye = eye, radar = radarTxt })
+			else
+				nSrcDead = nSrcDead + 1
+			end
+		end
+	end
+
+	-- avions ennemis réels, en vol, dans la portée de l'auditeur
+	local nReal, nOk, nDetNoAnn, nNotDet = 0, 0, 0, 0
+
+	for _, cat in ipairs({ Group.Category.AIRPLANE, Group.Category.HELICOPTER }) do
+		for _, gp in pairs(coalition.getGroups(eniSideId, cat) or {}) do
+			for _, u in ipairs(gp:getUnits() or {}) do
+				if u and u:isExist() and u:isActive() and u:inAir() then
+					local p = u:getPoint()
+					local dx = p.x - lisVec3.x
+					local dz = p.z - lisVec3.z
+					local dist = math.sqrt(dx * dx + dz * dz)
+
+					if dist / 1000 <= maxKm then
+						nReal = nReal + 1
+						local id = u:getID()
+						local agl = p.y - land.getHeight({ x = p.x, y = p.z })
+						local base = "VERITE " ..
+							tostring(lisSide) .. " '" .. tostring(listenerName) .. "' " .. who .. " : '" ..
+							tostring(u:getName()) .. "' " .. tostring(u:getTypeName()) ..
+							" dist=" ..
+							EWRM_fmt(dist / 1000) .. "km alt=" .. EWRM_fmt(p.y) .. "m sol+" .. EWRM_fmt(agl) .. "m -> "
+
+						-- vu par une source ? (tous camps : si un radar ennemi le voit, c'est que DCS renvoie aussi des amis)
+						local seenBy
+						for side, tracks in pairs(target_tracks) do
+							if tracks[id] then
+								seenBy = (seenBy and (seenBy .. ", ") or "") ..
+								side .. ":'" .. tostring(tracks[id].src) .. "'"
+							end
 						end
 
-
-						if objCat and objCat == Object.Category.UNIT then
-
-							-- local unitCat = Unit.getCategory(target) -- toujours cassé
-
-							local desc = target:getDesc()
-							local unitCat = desc.category
-
-							if unitCat and (unitCat == Unit.Category.AIRPLANE or unitCat == Unit.Category.HELICOPTER) then
-
-								if target:isActive() and target:inAir() then
-
-									local target_unitId = target:getID()
-									local targetVec3 = target:getPoint()
-									local target_pos = target:getPosition() -- Obtenir la position et l'orientation de la cible
-
-									-- Heading (cap)
-									local heading = math.atan2(target_pos.x.z, target_pos.x.x)
-									heading = math.deg(heading) -- Conversion en degrés
-									if heading < 0 then
-										heading = heading + 360 -- Ajuster pour avoir un angle positif (0-360°)
-									end
-									-- Arrondi au multiple de 5 le plus proche
-									heading = math.floor((heading + 2.5) / 5) * 5
-
-									local targetCoalitionId = target:getCoalition() -- Récupère la coalition de la cible
-
-									local target_typeName = Object.getTypeName(target)
-
-									target_tracks[ewr_side][target_unitId] = {
-										pointVec3 = targetVec3,
-										category = unitCat,
-										qte = 1,
-										heading = heading,
-										coalition = targetCoalitionId,
-										typeName = target_typeName,
-										position = target_pos,
-									}
+						if annState[id] then
+							if string.sub(annState[id], 1, 7) == "ANNONCE" then
+								nOk = nOk + 1
+							else
+								nDetNoAnn = nDetNoAnn + 1
+							end
+							EWRM_dbg(base .. annState[id] .. " vu par " .. tostring(seenBy))
+						elseif seenBy then
+							nDetNoAnn = nDetNoAnn + 1
+							EWRM_dbg(base ..
+							"DETECTE MAIS ABSENT DES CONTACTS (regroupe avec un avion hors portee ?) vu par " .. seenBy)
+						else
+							nNotDet = nNotDet + 1
+							if EWR_MAGIC_DEBUG then
+								-- les sources les plus proches : distance, ligne de vue, radar
+								local list = {}
+								for _, s in ipairs(sources) do
+									local sdx = p.x - s.eye.x
+									local sdz = p.z - s.eye.z
+									table.insert(list, { s = s, d = math.sqrt(sdx * sdx + sdz * sdz) })
 								end
+								table.sort(list, function(a, b) return a.d < b.d end)
 
+								local txt = ""
+								for k = 1, math.min(EWRM_TRUTH_MAX_SRC, #list) do
+									local s = list[k].s
+									local vis = land.isVisible(s.eye, p) and "a vue" or "MASQUE relief"
+									txt = txt ..
+									" | '" ..
+									s.name .. "' " .. EWRM_fmt(list[k].d / 1000) .. "km " .. vis .. " " .. s.radar
+								end
+								if #list == 0 then
+									txt = " | aucune source vivante dans le camp " .. tostring(lisSide)
+								end
+								EWRM_dbg(base .. "NON DETECTE" .. txt)
 							end
 						end
 					end
@@ -1323,328 +1683,636 @@ local function EWR_magic()
 		end
 	end
 
+	EWRM_log("VERITE RESUME " .. tostring(lisSide) .. " '" .. tostring(listenerName) .. "' " .. who ..
+		" : ennemis reels en portee " .. nReal .. " | annonces " .. nOk .. " | detectes non annonces " .. nDetNoAnn ..
+		" | NON DETECTES " ..
+		nNotDet ..
+		" || sources camp : vivantes " ..
+		nSrcAlive .. " (dont avec au moins 1 radar ON : " .. nSrcOn .. ") mortes/absentes " .. nSrcDead)
+end
+--==================== [VERITE] FIN ====================
 
-	--##############################################################
-	--regroupement des tracks, pour eviter d'en avoir de trop
-	--################################################################
-	local groupedTracks = {} -- Table pour stocker les groupes regroupés
-	local groupingDistance = 4000 -- Distance maximale en mètres
-	local altitudeTolerance = 2000 -- Tolérance d'altitude en mètres
-	local orientationTolerance = 180 -- Tolérance de cap en degrés
 
-	-- Fonction pour calculer la distance entre deux points 3D
-	local function getDistance3D(point1, point2)
-		local dx = point1.x - point2.x
-		local dy = point1.y - point2.y
-		local dz = point1.z - point2.z
-		return math.sqrt(dx^2 + dy^2 + dz^2)
+local function EWR_magic_body()
+	local t0 = EWRM_clock()
+
+	EWRM_step = "controle GCI"
+	if not GCI or not GCI.EWR then
+		EWRM_log("ERROR passage #" .. EWRM_pass .. " : GCI ou GCI.EWR absent (GCIdata.lua charge ?), rien a faire")
+		return
+	end
+	if not EWR_optionPlayer then EWR_optionPlayer = {} end
+	local maxKm = tonumber(EWR_Magic_DISTANCE_KM) or 150
+
+	EWRM_step = "IA de test"
+	EWRM_checkTestAI()
+
+	if EWRM_pass == 1 then
+		for side, tab in pairs(GCI.EWR) do
+			local n, names = 0, ""
+			for ewr_name, _ in pairs(tab) do
+				n = n + 1
+				names = names .. "'" .. tostring(ewr_name) .. "' "
+			end
+			EWRM_log("SOURCES GCI.EWR " .. tostring(side) .. " : " .. n .. " noms : " .. names)
+		end
 	end
 
-	-- Parcourir chaque coalition dans target_tracks
-	for coalitionName, coalitionTracks in pairs(target_tracks) do
-		groupedTracks[coalitionName] = {} -- Initialiser la table pour cette coalition
+	local stats = {}
 
-		-- Itérer sur les avions de la coalition
-		for trackId, trackData in pairs(coalitionTracks) do
-			local foundGroup = false
+	--##############################################################
+	-- 1. DETECTION : on interroge chaque groupe radar listé dans GCI.EWR
+	--##############################################################
+	local target_tracks = {
+		["blue"] = {},
+		["red"] = {}
+	}
+	local groupsDone = {} -- [id groupe] = nom de la source qui l'a déjà fait interroger ce passage
+	EWRM_srcRadar = {} -- état radar des groupes, rempli pendant la détection de ce passage
 
-			-- Vérifier si ce track correspond à un groupe existant
-			for _, group in ipairs(groupedTracks[coalitionName]) do
-				if getDistance3D(group.pointVec3, trackData.pointVec3) <= groupingDistance
-					and math.abs(group.pointVec3.y - trackData.pointVec3.y) <= altitudeTolerance
-					and math.abs((group.heading - trackData.heading) % 360) <= orientationTolerance
-					and group.typeName == trackData.typeName then
+	for ewr_side, ewr_table in pairs(GCI.EWR) do
+		if not stats[ewr_side] then stats[ewr_side] = EWRM_newStats() end
+		local st = stats[ewr_side]
+		target_tracks[ewr_side] = target_tracks[ewr_side] or {} -- tolère un camp autre que blue/red
+		local ewrSideId = coalition.side[string.upper(tostring(ewr_side))]
 
-					-- Incrémenter le nombre d'avions dans le groupe
-					group.qte = group.qte + 1
-					foundGroup = true
-					break
+		for ewr_name, _ in pairs(ewr_table) do
+			EWRM_step = "detection source '" .. tostring(ewr_name) .. "'"
+			st.srcTotal = st.srcTotal + 1
+
+			local state
+			local nDet, nKept = 0, 0
+			local srcInfo = ""
+
+			local unit = Unit.getByName(ewr_name)
+			if not unit then
+				state = "ABSENTE"
+				st.srcKo = st.srcKo + 1
+			elseif not unit:isExist() then
+				state = "MORTE"
+				st.srcKo = st.srcKo + 1
+			else
+				local grp = unit:getGroup()
+				if not grp then
+					state = "SANS GROUPE"
+					st.srcKo = st.srcKo + 1
+				else
+					local gid = grp:getID()
+					if groupsDone[gid] then
+						state = "DOUBLON (groupe deja interroge via '" .. tostring(groupsDone[gid]) .. "')"
+						st.srcDup = st.srcDup + 1
+						EWRM_srcRadar[ewr_name] = EWRM_srcRadar[groupsDone[gid]] -- même groupe, même état radar
+					else
+						groupsDone[gid] = ewr_name
+
+						-- composition du groupe et état de ses radars : log à chaque changement (radar qui s'allume/s'éteint, unité détruite)
+						EWRM_step = "composition source '" .. tostring(ewr_name) .. "'"
+						local compo = EWRM_groupCompo(ewr_name, grp)
+						if EWRM_compoState[ewr_name] ~= compo then
+							EWRM_log("SRC COMPO " .. tostring(ewr_side) .. " '" .. tostring(ewr_name) .. "' : " .. compo)
+							EWRM_compoState[ewr_name] = compo
+						end
+
+						EWRM_step = "detection source '" .. tostring(ewr_name) .. "'"
+						local notUnitCats = {} -- [catégorie] = { n = nombre, samples = "types vus" }
+						local notUnitOrder = {}
+						local ctr = grp:getController()
+						local targets = ctr and ctr:getDetectedTargets()
+						if not targets then
+							state = "SANS CONTROLEUR"
+							st.srcKo = st.srcKo + 1
+						else
+							nDet = #targets
+							st.raw = st.raw + nDet
+
+							for t = 1, nDet do
+								local obj = targets[t].object
+								if not obj then
+									st.noObj = st.noObj + 1
+								elseif not obj:isExist() then
+									st.notExist = st.notExist + 1
+								elseif Object.getCategory(obj) ~= Object.Category.UNIT then
+									st.notUnit = st.notUnit + 1
+									-- décompte par catégorie, avec 3 types en exemple (pour savoir ce que sont ces objets)
+									local cat = Object.getCategory(obj)
+									local c = notUnitCats[cat]
+									if not c then
+										c = { n = 0, samples = {}, seen = {} }
+										notUnitCats[cat] = c
+										table.insert(notUnitOrder, cat)
+									end
+									c.n = c.n + 1
+									if #c.samples < 3 and obj.getTypeName then
+										local tn = tostring(obj:getTypeName())
+										if not c.seen[tn] then
+											c.seen[tn] = true
+											table.insert(c.samples, tn)
+										end
+									end
+								else
+									local desc = (getCachedDesc and getCachedDesc(obj)) or obj:getDesc()
+									local unitCat = desc and desc.category
+
+									if unitCat ~= Unit.Category.AIRPLANE and unitCat ~= Unit.Category.HELICOPTER then
+										st.notAir = st.notAir + 1
+									elseif not obj:isActive() then
+										st.notActive = st.notActive + 1
+									elseif not obj:inAir() then
+										st.notInAir = st.notInAir + 1
+									else
+										local target_unitId = obj:getID()
+										if target_tracks[ewr_side][target_unitId] then
+											st.dupTrack = st.dupTrack + 1 -- déjà vue par une autre source du même camp
+										else
+											local targetVec3 = obj:getPoint()
+											local target_pos = obj:getPosition()
+
+											-- cap, arrondi à 5°
+											local heading = math.deg(math.atan2(target_pos.x.z, target_pos.x.x))
+											if heading < 0 then
+												heading = heading + 360
+											end
+											heading = math.floor((heading + 2.5) / 5) * 5
+
+											local targetCoalitionId = obj:getCoalition()
+											if ewrSideId and targetCoalitionId == ewrSideId then
+												st.sameSide = st.sameSide +
+												1 -- ami vu par son propre radar (info : DCS renvoie-t-il des amis ?)
+											end
+
+											target_tracks[ewr_side][target_unitId] = {
+												pointVec3 = targetVec3,
+												category = unitCat,
+												qte = 1,
+												heading = heading,
+												coalition = targetCoalitionId,
+												typeName = Object.getTypeName(obj),
+												position = target_pos,
+												name = obj:getName(), -- pour les logs
+												src = ewr_name, -- pour les logs : première source qui l'a vue
+											}
+											st.tracks = st.tracks + 1
+											nKept = nKept + 1
+										end
+									end
+								end
+							end
+
+							-- objets "non unité" : log quand la liste des catégories change (toujours), avec les nombres (DEBUG)
+							if #notUnitOrder > 0 or EWRM_notUnitState[ewr_name] then
+								local sig, detail = "", ""
+								for _, cat in ipairs(notUnitOrder) do
+									local c = notUnitCats[cat]
+									local catName = "cat" ..
+									tostring(cat) .. "(" .. tostring(EWRM_OBJ_CAT[cat] or "?") .. ")"
+									sig = sig .. catName .. " "
+									detail = detail ..
+									catName .. " x" .. c.n .. " [" .. table.concat(c.samples, ", ") .. "] "
+								end
+								if sig == "" then
+									sig = "aucun"; detail = "aucun"
+								end
+								if EWRM_notUnitState[ewr_name] ~= sig then
+									EWRM_log("SRC NON-UNITE " ..
+									tostring(ewr_side) .. " '" .. tostring(ewr_name) .. "' : " .. detail)
+									EWRM_notUnitState[ewr_name] = sig
+								end
+								EWRM_dbg("SRC NON-UNITE " ..
+								tostring(ewr_side) .. " '" .. tostring(ewr_name) .. "' : " .. detail)
+							end
+
+							if nDet == 0 then
+								state = "ACTIVE MAIS 0 DETECTION"
+								st.srcZero = st.srcZero + 1
+							else
+								state = "ACTIVE"
+								st.srcOk = st.srcOk + 1
+							end
+						end
+					end
+				end
+
+				-- précisions utiles pour une source aérienne (AWACS) ou au sol
+				if unit:isExist() then
+					local uDesc = (getCachedDesc and getCachedDesc(unit)) or unit:getDesc()
+					if uDesc and (uDesc.category == Unit.Category.AIRPLANE or uDesc.category == Unit.Category.HELICOPTER) then
+						srcInfo = unit:inAir() and " [avion en vol]" or " [avion AU SOL]"
+					end
 				end
 			end
 
-			-- Si aucun groupe trouvé, créer un nouveau groupe avec les données de cet avion
+			-- log du changement d'état (toujours), puis de l'état courant (DEBUG)
+			if EWRM_srcState[ewr_name] ~= state then
+				EWRM_log("SRC " .. tostring(ewr_side) .. " '" .. tostring(ewr_name) .. "' : " ..
+					tostring(EWRM_srcState[ewr_name] or "?") .. " -> " .. state .. srcInfo)
+				EWRM_srcState[ewr_name] = state
+			end
+			EWRM_dbg("SRC " .. tostring(ewr_side) .. " '" .. tostring(ewr_name) .. "' " .. state .. srcInfo ..
+				" det=" .. nDet .. " nouvelles_pistes=" .. nKept)
+		end
+	end
+
+
+	--##############################################################
+	-- 2. REGROUPEMENT des pistes (logique inchangée, compteurs ajoutés)
+	--##############################################################
+	EWRM_step = "regroupement"
+	local groupedTracks = {}
+	local groupingDistance = 4000 -- distance maximale en mètres
+	local altitudeTolerance = 2000 -- tolérance d'altitude en mètres
+	local orientationTolerance = 45 -- [ETAPE 2] écart de cap max en degrés (avant 180 avec un calcul faux : voir plus bas)
+
+	for coalitionName, coalitionTracks in pairs(target_tracks) do
+		groupedTracks[coalitionName] = {}
+		if not stats[coalitionName] then stats[coalitionName] = EWRM_newStats() end
+		local st = stats[coalitionName]
+
+		for trackId, trackData in pairs(coalitionTracks) do
+			EWRM_dbg("PISTE " ..
+				coalitionName .. " id=" .. tostring(trackId) .. " '" .. tostring(trackData.name) .. "' " ..
+				tostring(trackData.typeName) .. " coal=" .. tostring(trackData.coalition) ..
+				" x=" .. EWRM_fmt(trackData.pointVec3.x) .. " z=" .. EWRM_fmt(trackData.pointVec3.z) ..
+				" alt=" .. EWRM_fmt(trackData.pointVec3.y) .. "m cap=" .. tostring(trackData.heading) ..
+				" src='" .. tostring(trackData.src) .. "'")
+
+			local foundGroup = false
+
+			for _, group in ipairs(groupedTracks[coalitionName]) do
+				if EWRM_getDistance3D(group.pointVec3, trackData.pointVec3) <= groupingDistance
+					and math.abs(group.pointVec3.y - trackData.pointVec3.y) <= altitudeTolerance
+					and group.typeName == trackData.typeName then
+					-- [ETAPE 2] vrai écart d'angle, symétrique (avant : (35-40)%360 = 355 => ailiers séparés selon l'ordre)
+					local capDiff = math.abs(group.heading - trackData.heading) % 360
+					if capDiff > 180 then capDiff = 360 - capDiff end
+
+					if capDiff <= orientationTolerance then
+						group.qte = group.qte + 1
+						group.members = group.members .. ", " .. tostring(trackData.name)
+						table.insert(group.ids, trackId)
+						foundGroup = true
+						break
+					else
+						st.headingReject = st.headingReject + 1 -- refus dû au seul test de cap (défaut B2)
+					end
+				end
+			end
+
 			if not foundGroup then
 				table.insert(groupedTracks[coalitionName], {
 					category = trackData.category,
 					coalition = trackData.coalition,
 					heading = trackData.heading,
 					pointVec3 = trackData.pointVec3,
-					qte = 1, -- Initialement 1 avion
+					qte = 1,
 					typeName = trackData.typeName,
 					position = trackData.position,
+					members = tostring(trackData.name), -- pour les logs
+					src = trackData.src, -- pour les logs
+					ids = { trackId },   -- pour les logs : id des unités du groupe
 				})
+			end
+		end
+
+		st.groups = #groupedTracks[coalitionName]
+
+		if EWR_MAGIC_DEBUG then
+			for n, group in ipairs(groupedTracks[coalitionName]) do
+				EWRM_dbg("GROUPE " ..
+					coalitionName .. " #" .. n .. " x" .. group.qte .. " " .. tostring(group.typeName) ..
+					" coal=" .. tostring(group.coalition) .. " alt=" .. EWRM_fmt(group.pointVec3.y) ..
+					"m cap=" .. tostring(group.heading) .. " membres: " .. group.members)
 			end
 		end
 	end
 
 
-	local function roundTo2NmUp(number)
-		-- Diviser le nombre par 2 pour travailler avec des pas de 2 NM
-		local scaled = number / 2
-		-- Arrondir à l'entier supérieur le plus proche
-		local rounded = math.ceil(scaled)
-		-- Revenir à l'échelle d'origine en multipliant par 2
-		return rounded * 2
+	--##############################################################
+	-- 3. AUDITEURS : joueurs et IA qui ont l'EWR activé
+	--##############################################################
+	EWRM_step = "liste des options"
+	if EWR_MAGIC_DEBUG then
+		local nOpt = 0
+		for optName, opt in pairs(EWR_optionPlayer) do
+			nOpt = nOpt + 1
+			EWRM_dbg("OPT '" .. tostring(optName) .. "' EWR_on=" .. tostring(opt.EWR_on) ..
+				" lasTime=" .. EWRM_fmt(opt.lasTime) .. (opt.isTestAI and " (IA de test)" or ""))
+		end
+		if nOpt == 0 then
+			EWRM_dbg("OPT EWR_optionPlayer vide : aucun joueur n'a de menu EWR, aucune IA de test")
+		end
 	end
 
-
-	local function calculateAspect(arg_myPosVec3, arg_Enemy)
-		local aspect = "UNKNOWN"
-
-		local enemyPos = arg_Enemy.position
-		local forward = enemyPos.x -- Forward vector (direction de l'ennemi)
-		local targetPosVec3 = arg_Enemy.pointVec3 -- Position de l'ennemi
-
-		-- Calcul du vecteur relatif de l'ennemi à moi
-		local dx = arg_myPosVec3.x - targetPosVec3.x
-		local dz = arg_myPosVec3.z - targetPosVec3.z
-		local relative = {x = dx, z = dz}
-
-		-- Produit scalaire pour l'angle
-		local dot_product = forward.x * relative.x + forward.z * relative.z
-		local magnitude_forward = math.sqrt(forward.x^2 + forward.z^2)
-		local magnitude_relative = math.sqrt(relative.x^2 + relative.z^2)
-		local angle = math.deg(math.acos(dot_product / (magnitude_forward * magnitude_relative)))
-
-		-- Produit vectoriel pour le signe
-		local cross_product = forward.x * relative.z - forward.z * relative.x
-		if cross_product < 0 then
-			angle = -angle -- Angle négatif si à gauche
-		end
-
-		-- Déterminer l'aspect en fonction des seuils logiques
-		if angle > -25 and angle < 25 then
-			aspect = "HOT" -- Approche directe
-		elseif angle > -70 and angle < 70 then
-			aspect = "FLANK" -- Oblique
-		elseif angle > -110 and angle < 110 then
-			aspect = "BEAM" -- Perpendiculaire
-		elseif angle > -180 and angle < 180 then
-			aspect = "DRAG" -- S'éloigne obliquement
-		else
-			aspect = "COLD" -- Fuite directe
-		end
-
-		return aspect, angle
-	end
-
-
-	-- Définir les camps et catégories à parcourir
-	local coalitions = {coalition.side.BLUE, coalition.side.RED}
-	local categories = {Group.Category.AIRPLANE, Group.Category.HELICOPTER}
+	local coalitions = { coalition.side.BLUE, coalition.side.RED }
+	local categories = { Group.Category.AIRPLANE, Group.Category.HELICOPTER }
 	local locTimer = timer.getTime()
 
+	local listenerNow = {}
+	local nListeners, nPlayers, nAI, nAnnTotal, nThrottled = 0, 0, 0, 0, 0
 
 	for _, sideNum in ipairs(coalitions) do
-		for categoryN, category in ipairs(categories) do
-			-- Obtenir les groupes pour le camp et la catégorie
-			local groups = coalition.getGroups(sideNum, category)
+		for _, category in ipairs(categories) do
+			EWRM_step = "auditeurs camp " .. tostring(sideNum) .. " categorie " .. tostring(category)
+			local groups = coalition.getGroups(sideNum, category) or {}
 
-			for gpN, gp in pairs(groups) do
-				local wingman = gp:getUnits()
-				for winmanN, _unit in ipairs(wingman) do
-					if _unit and _unit:isActive() then --and _unit:inAir()
-						local playerName =  _unit:getPlayerName()
+			for _, gp in pairs(groups) do
+				local wingman = gp:getUnits() or {}
+				for _, _unit in ipairs(wingman) do
+					if _unit and _unit:isExist() and _unit:isActive() then
+						local playerName = _unit:getPlayerName()
 						local unitName = _unit:getName()
 
 						local trucName
 						if playerName and EWR_optionPlayer[playerName] and EWR_optionPlayer[playerName].EWR_on then
 							trucName = playerName
 						end
-
 						if unitName and EWR_optionPlayer[unitName] and EWR_optionPlayer[unitName].EWR_on then
 							trucName = unitName
 						end
 
-						if EWR_optionPlayer[trucName] and ( not EWR_optionPlayer[trucName]["lasTime"] or EWR_optionPlayer[trucName]["lasTime"] +15  < locTimer) then
+						if trucName and EWR_optionPlayer[trucName] then
+							EWRM_step = "auditeur '" .. tostring(trucName) .. "'"
+							local opt = EWR_optionPlayer[trucName]
+							local isAI = (playerName == nil)
+							local who = isAI and "IA" or "JOUEUR"
+							local sideTxt = tostring(CoalitionIdToName[sideNum])
+							listenerNow[trucName] = sideTxt
 
-							local player = _unit
-							local playerId = Unit.getID(player)
-							local playerVec3 = player:getPoint()				--get target point
+							if opt.lasTime and opt.lasTime + 15 >= locTimer then
+								nThrottled = nThrottled + 1
+								EWRM_dbg("LST " ..
+									sideTxt .. " '" .. trucName .. "' " .. who .. " ignore : derniere annonce il y a " ..
+									EWRM_fmt(locTimer - opt.lasTime) .. "s (< 15s)")
+							else
+								nListeners = nListeners + 1
+								if isAI then nAI = nAI + 1 else nPlayers = nPlayers + 1 end
 
-							local playerCoalitionId = player:getCoalition()
-							local sidePlayerName = CoalitionIdToName[playerCoalitionId]
-							local sideENI_Name = DCS_ENI_Side[sidePlayerName]
+								local playerId = Unit.getID(_unit)
+								local playerVec3 = _unit:getPoint()
+								local playerCoalitionId = _unit:getCoalition()
+								local sidePlayerName = CoalitionIdToName[playerCoalitionId]
+								local sideENI_Name = DCS_ENI_Side[sidePlayerName]
 
-							local targetTracks_km_thisPlayer = {}
+								-- contacts en portée : [ETAPE 2] uniquement ce que voient les capteurs DU CAMP de l'auditeur
+								-- (avant : aussi les radars adverses, qui ne renvoient que ses amis : calcul inutile, rien annoncé)
+								local targetTracks_km_thisPlayer = {}
+								for _, target in pairs(groupedTracks[sidePlayerName] or {}) do
+									do
+										if target and type(target) == "table" and target.pointVec3 and target.pointVec3.x and target.pointVec3.y then
+											local dx = target.pointVec3.x - playerVec3.x
+											local dz = target.pointVec3.z - playerVec3.z
+											local distance = math.sqrt(dx ^ 2 + dz ^ 2)
 
-							for  _, targets in pairs(groupedTracks) do
-								for _, target in pairs(targets) do
-									if target and type(target) == "table" and target.pointVec3.x and target.pointVec3.y then
-
-										-- Calcul de la distance
-										local dx = target.pointVec3.x - playerVec3.x
-										local dz = target.pointVec3.z - playerVec3.z
-										local distance = math.sqrt(dx^2 + dz^2)
-
-										if (distance/1000) <= EWR_Magic_DISTANCE_KM then
-											
-											--attention ici on stocke une table avec la distance
-											-- target.distance = distance
-                                            -- table.insert(targetTracks_km_thisPlayer, target)
-											
-											table.insert(targetTracks_km_thisPlayer, {
-												target = target,     -- référence globale
-												distance = distance -- donnée privée du joueur
-                                            })
-										
+											if (distance / 1000) <= maxKm then
+												table.insert(targetTracks_km_thisPlayer, {
+													target = target, -- référence globale
+													distance = distance -- donnée propre à ce joueur
+												})
+											end
 										end
 									end
 								end
-							end
 
-							-- triage de la table en fonction de la distance
-							table.sort(targetTracks_km_thisPlayer, function(a,b) return a.distance < b.distance  end)
+								table.sort(targetTracks_km_thisPlayer, function(a, b) return a.distance < b.distance end)
 
-							local i = 1
-							local plotContactDetected = {
-								red = {},
-								blue = {},
-							}
-							-- for trackN, target in pairs(targetTracks_km_thisPlayer) do
-							for trackN, item in ipairs(targetTracks_km_thisPlayer) do
-								local target = item.target -- le vrai track EWR
-                                local distance = item.distance -- la distance privée du joueur
-								
-								-- Conversion des distances
-								local distanceKm = math.floor(distance / 1000) -- En kilomètres
-								local displayDistance, displayAltitude, displayDistUnit, displayAltUnit
+								local plotContactDetected = {
+									red = {},
+									blue = {},
+								}
+								local nInRange = #targetTracks_km_thisPlayer
+								local nEniInRange, nOtherInRange = 0, 0
 
-								if campL.unitSystem and campL.unitSystem == "metric" then
-									displayDistance = math.ceil(distance / 4000) * 4000 -- En mètres, arrondi à 4 km près
-									displayAltitude = math.ceil(target.pointVec3.y / 1000) * 1000 -- Altitude en mètres, arrondi à 1000m
-									displayDistUnit = "m"
-									displayAltUnit = "m"
-								else
-									displayDistance = roundTo2NmUp(distance / 1852) -- En miles nautiques, arrondi à 2 Nm près
-									displayAltitude = math.floor((target.pointVec3.y * 3.281) / 1000) * 1000 -- Altitude en pieds	
-									displayDistUnit = "NM"
-									displayAltUnit = "ft"
-								end
+								for _, item in ipairs(targetTracks_km_thisPlayer) do
+									local target = item.target
+									local distance = item.distance
 
+									local distanceKm = math.floor(distance / 1000)
+									local displayDistance, displayAltitude, displayDistUnit, displayAltUnit
 
-								-- Calcul du bearing
-								local dx = target.pointVec3.x - playerVec3.x
-								local dz = target.pointVec3.z - playerVec3.z
-								local angleRad = math.atan2(dz, dx) -- Angle en radians
-								local bearing = math.deg(angleRad) -- Conversion en degrés
-								if bearing < 0 then
-									bearing = bearing + 360 -- Ajuster pour un cap de 0 à 360°
-								end
-
-								-- Arrondi au multiple de 5 le plus proche
-								bearing = math.floor((bearing + 2.5) / 5) * 5
-
-								local aspect = ""
-								local sideIFF = "Contact"
-								local sideContact = ""
-								if target.coalition and target.coalition ~= 0 and target.coalition ~= playerCoalitionId then
-									sideIFF = "ENEMY"
-									sideContact = sideENI_Name
-									aspect = calculateAspect(playerVec3, target)
-								else
-									sideIFF = "Friend"
-									sideContact = sidePlayerName
-								end
-
-								local catTarget = "aircraft"
-								if target.category and target.category == Unit.Category.HELICOPTER then
-									catTarget = "helicopter"
-									aspect = ""
-								end
-
-								local oldSoluce = false
-								if oldSoluce then
-									-- Affichage si la distance est dans les limites
-									if (distanceKm > 2 ) or (distanceKm <= 2 and sideIFF == "ENEMY" ) then
-
-										-- local freq = camp.EWR_frequency[coalitionIdNumeric[sideNum]][1]
-										local speak = target.qte.." "..sideIFF.." "..catTarget.." "..tostring(aspect).." Bearing: "..string.format("%.0f", bearing).."° |  Distance: "..tostring(displayDistance).." "..displayDistUnit.." | Altitude: "..tostring(displayAltitude).." "..displayAltUnit
-
-										timer.scheduleFunction(EWR_speaking, {playerId, speak}, timer.getTime() + (i*3))
-										-- timer.scheduleFunction(sendTTSMessage, {freq, "AM", speak}, timer.getTime() + (i*2))
-
-										EWR_optionPlayer[trucName]["lasTime"] = locTimer
-										i = i + 1
-										if i > 6 then break end
+									if campL and campL.unitSystem and campL.unitSystem == "metric" then
+										displayDistance = math.ceil(distance / 4000) * 4000                   -- en mètres, arrondi à 4 km
+										displayAltitude = math.floor(target.pointVec3.y / 1000 + 0.5) *
+										1000                                                                  -- [ETAPE 2] arrondi au plus proche (avant : supérieur)
+										if displayAltitude == 0 then displayAltitude = math.floor(target.pointVec3.y /
+											100 + 0.5) * 100 end                                              -- très bas : à 100 m près
+										displayDistUnit = "m"
+										displayAltUnit = "m"
+									else
+										displayDistance = EWRM_roundTo2NmUp(distance / 1852)                            -- en NM, arrondi à 2 NM
+										displayAltitude = math.floor((target.pointVec3.y * 3.281) / 1000 + 0.5) *
+										1000                                                                            -- [ETAPE 2] arrondi au plus proche (avant : inférieur)
+										if displayAltitude == 0 then displayAltitude = math.floor((target.pointVec3.y * 3.281) /
+											100 + 0.5) * 100 end                                                        -- très bas : à 100 ft près
+										displayDistUnit = "NM"
+										displayAltUnit = "ft"
 									end
-								else
-									-- Affichage si la distance est dans les limites
-									if (distanceKm > 2) or (distanceKm <= 2 and sideIFF == "ENEMY" ) then
-										-- local freq = camp.EWR_frequency[coalitionIdNumeric[sideNum]][1]
-										local speak = target.qte.." "..sideIFF.." "..catTarget.." "..tostring(aspect).." Bearing: "..string.format("%.0f", bearing).."° |  Distance: "..tostring(displayDistance).." "..displayDistUnit.." | Altitude: "..tostring(displayAltitude).." "..displayAltUnit
 
-										local annonce = {
-											distanceKm = distanceKm,
-											speak = speak,
-											qte = target.qte,
-											target_pointVec3 = target.pointVec3,
-											playerPointVec3 = playerVec3,
-											bearing = bearing,
-										}
+									-- relèvement
+									local dx = target.pointVec3.x - playerVec3.x
+									local dz = target.pointVec3.z - playerVec3.z
+									local bearing = math.deg(math.atan2(dz, dx))
+									if bearing < 0 then
+										bearing = bearing + 360
+									end
+									bearing = math.floor((bearing + 2.5) / 5) * 5
 
-										table.insert(plotContactDetected[sideContact], annonce)
+									local aspect = ""
+									local angle = nil
+									local sideIFF = "Contact"
+									local sideContact = ""
+									if target.coalition and target.coalition ~= 0 and target.coalition ~= playerCoalitionId then
+										sideIFF = "ENEMY"
+										sideContact = sideENI_Name
+										aspect, angle = EWRM_calculateAspect(playerVec3, target)
+										nEniInRange = nEniInRange + 1
+									else
+										sideIFF = "Friend"
+										sideContact = sidePlayerName
+										nOtherInRange = nOtherInRange + 1
+									end
 
+									local catTarget = "aircraft"
+									if target.category and target.category == Unit.Category.HELICOPTER then
+										catTarget = "helicopter"
+										aspect = ""
+									end
+
+									if (distanceKm > 2) or (distanceKm <= 2 and sideIFF == "ENEMY") then
+										local speak = target.qte ..
+											" " .. sideIFF .. " " .. catTarget .. " " .. tostring(aspect) ..
+											" Bearing: " ..
+											string.format("%.0f", bearing) ..
+											"° |  Distance: " .. tostring(displayDistance) ..
+											" " ..
+											displayDistUnit ..
+											" | Altitude: " .. tostring(displayAltitude) .. " " .. displayAltUnit
+
+										if sideContact and plotContactDetected[sideContact] then
+											table.insert(plotContactDetected[sideContact], {
+												distanceKm = distanceKm,
+												speak = speak,
+												qte = target.qte,
+												target_pointVec3 = target.pointVec3,
+												playerPointVec3 = playerVec3,
+												bearing = bearing,
+												-- pour les logs
+												aspect = aspect,
+												angle = angle,
+												typeName = target.typeName,
+												members = target.members,
+												src = target.src,
+												group = target, -- pour le diagnostic vérité terrain
+											})
+										else
+											EWRM_log("ERROR auditeur '" ..
+												trucName .. "' : camp du contact inconnu (sideContact=" ..
+												tostring(sideContact) .. "), contact ignore")
+										end
 									end
 								end
-							end
 
-							-- Affichage si la distance est dans les limites
-							if (plotContactDetected ) then
-								local bearingFriend = {}
-								for annonceN, annonce in pairs(plotContactDetected[sideENI_Name]) do
-									timer.scheduleFunction(EWR_speaking, {playerId, annonce.speak, i}, timer.getTime() + (i*3))
-									-- timer.scheduleFunction(sendTTSMessage, {freq, "AM", speak}, timer.getTime() + (i*2))
+								-- annonces : uniquement les ennemis, 3 maximum, les plus proches d'abord (inchangé)
+								local eniList = (sideENI_Name and plotContactDetected[sideENI_Name]) or {}
+								local i = 1
+								local nAnn = 0
 
-									EWR_optionPlayer[trucName]["lasTime"] = locTimer
+								for n, annonce in ipairs(eniList) do
+									local detail = " [" ..
+										tostring(annonce.typeName) .. " aspect=" .. tostring(annonce.aspect) ..
+										" angle=" ..
+										EWRM_fmt(annonce.angle) .. " dist=" .. tostring(annonce.distanceKm) .. "km" ..
+										" alt=" ..
+										EWRM_fmt(annonce.target_pointVec3.y) ..
+										"m src='" .. tostring(annonce.src) .. "'" ..
+										" membres: " .. tostring(annonce.members) .. "]"
+
+									if isAI then
+										-- IA de test : log uniquement (personne ne lit l'écran d'une IA)
+										EWRM_log("ANN " ..
+										sideTxt .. " '" .. trucName .. "' IA #" .. i .. " : " .. annonce.speak .. detail)
+									else
+										timer.scheduleFunction(EWR_speaking, { playerId, annonce.speak, i },
+											timer.getTime() + (i * 3))
+										EWRM_dbg("ANN " ..
+											sideTxt ..
+											" '" .. trucName .. "' JOUEUR #" .. i .. " (dans " .. (i * 3) .. "s) : " ..
+											annonce.speak .. detail)
+									end
+
+									opt.lasTime = locTimer
+									nAnn = nAnn + 1
 									i = i + 1
 									if i >= 4 then break end
-
-									if i == 1 then
-										bearingFriend[1] = annonce.bearing
-									elseif i == 2 then
-										bearingFriend[2] = annonce.bearing
-									end
-
 								end
 
-								for j = 1, #bearingFriend do
-									env.info("DCE_plotContactDetected_b passe C_A j: "..tostring(j))
-
-									for annonceN, annonce in pairs(plotContactDetected[sidePlayerName]) do
-										env.info("DCE_plotContactDetected_b passe C_B annonce: "..tostring(annonce.speak))
-
-										-- Normaliser les angles
-										local bearingFriendAngle = NormalizeAngle(bearingFriend[j].bearing)
-										local annonceAngle = NormalizeAngle(annonce.bearing)
-
-										-- Calculer la différence absolue en tenant compte du cercle
-										local diff = math.abs(annonceAngle - bearingFriendAngle)
-										diff = math.min(diff, 360 - diff) -- Prendre en compte l'enroulement
-
-										if diff <= 20 then
-											timer.scheduleFunction(EWR_speaking, {playerId, annonce.speak, i}, timer.getTime() + (i * 3))
-											-- timer.scheduleFunction(sendTTSMessage, {freq, "AM", speak}, timer.getTime() + (i*2))
-										end
+								-- ennemis en portée mais non annoncés (limite de 3) : utile pour régler le filtre plus tard
+								if EWR_MAGIC_DEBUG and #eniList > nAnn then
+									for n = nAnn + 1, #eniList do
+										local a = eniList[n]
+										EWRM_dbg("HORS " ..
+											sideTxt .. " '" .. trucName .. "' non annonce (limite 3) : " .. a.speak ..
+											" [" ..
+											tostring(a.typeName) ..
+											" aspect=" .. tostring(a.aspect) .. " angle=" .. EWRM_fmt(a.angle) ..
+											" dist=" .. tostring(a.distanceKm) .. "km src='" .. tostring(a.src) .. "']")
 									end
 								end
 
+								nAnnTotal = nAnnTotal + nAnn
+
+								local resume = "LST " .. sideTxt .. " '" .. trucName .. "' " .. who ..
+									" x=" ..
+									EWRM_fmt(playerVec3.x) ..
+									" z=" .. EWRM_fmt(playerVec3.z) .. " alt=" .. EWRM_fmt(playerVec3.y) .. "m" ..
+									" | en portee (" ..
+									maxKm ..
+									"km): " ..
+									nInRange .. " (eni " .. nEniInRange .. ", amis/neutres " .. nOtherInRange .. ")" ..
+									" | annonces " .. nAnn .. " | non annonces (limite 3) " .. (#eniList - nAnn)
+								if nAnn == 0 then
+									resume = resume .. " | AUCUNE MENACE ANNONCEE (rien affiche)"
+								end
+								EWRM_log(resume)
+
+								-- [VERITE] diagnostic vérité terrain : section à part, désactivable (EWR_MAGIC_TRUTH) et supprimable ;
+								-- sans la section cette ligne ne fait rien ; pcall : un bug du diagnostic ne casse pas l'EWR
+								if EWR_MAGIC_TRUTH and EWRM_truthCheck then
+									local okT, errT = pcall(EWRM_truthCheck, _unit, trucName, who, playerVec3, maxKm,
+										target_tracks, eniList, nAnn)
+									if not okT then EWRM_log("ERROR VERITE auditeur '" ..
+										tostring(trucName) .. "' : " .. tostring(errT)) end
+								end
 							end
-
 						end
 					end
 				end
 			end
 		end
 	end
-	
-	return timer.getTime() + 60
 
+	-- apparition / disparition des auditeurs entre deux passages
+	EWRM_step = "suivi des auditeurs"
+	for name, side in pairs(EWRM_listenerLast) do
+		if not listenerNow[name] then
+			local opt = EWR_optionPlayer[name]
+			local why
+			if not opt then
+				why = "plus d'entree dans EWR_optionPlayer"
+			elseif not opt.EWR_on then
+				why = "EWR passe a OFF"
+			else
+				why = "EWR toujours ON mais unite introuvable ou inactive (mort, changement de slot, despawn ?)"
+			end
+			EWRM_log("AUDITEUR DISPARU " .. side .. " '" .. name .. "' : " .. why)
+		end
+	end
+	for name, side in pairs(listenerNow) do
+		if not EWRM_listenerLast[name] then
+			EWRM_log("AUDITEUR NOUVEAU " .. side .. " '" .. name .. "'")
+		end
+	end
+	EWRM_listenerLast = listenerNow
+
+
+	--##############################################################
+	-- 4. RESUME DU PASSAGE
+	--##############################################################
+	EWRM_step = "resume"
+	local dur = ""
+	local t1 = EWRM_clock()
+	if t0 and t1 then
+		dur = " duree=" .. string.format("%.1f", (t1 - t0) * 1000) .. "ms"
+	end
+
+	local txt = "PASS #" .. EWRM_pass .. " t=" .. EWRM_fmt(timer.getTime()) .. dur
+	for side, st in pairs(stats) do
+		txt = txt .. " || " .. side .. " src ok " .. st.srcOk .. "/" .. st.srcTotal ..
+			" (0det " .. st.srcZero .. ", ko " .. st.srcKo .. ", doublon " .. st.srcDup .. ")" ..
+			" det brut " .. st.raw .. " pistes " .. st.tracks .. " groupes " .. st.groups ..
+			" rejets[noObj " ..
+			st.noObj .. " mort " .. st.notExist .. " pasUnite " .. st.notUnit .. " pasAvion " .. st.notAir ..
+			" inactif " .. st.notActive .. " auSol " .. st.notInAir .. " vuDeja " .. st.dupTrack .. "]" ..
+			" amisVusParSonRadar " .. st.sameSide .. " refusCap " .. st.headingReject
+	end
+	txt = txt ..
+		" || auditeurs " ..
+		nListeners .. " (joueurs " .. nPlayers .. ", IA " .. nAI .. ", throttle " .. nThrottled .. ")" ..
+		" annonces " .. nAnnTotal
+	EWRM_log(txt)
 end
 
 
---////////////////////////////////////////////////////////////////////////////////////////////
---test EWR (fin)
+local function EWR_magic()
+	EWRM_pass = EWRM_pass + 1
+	EWRM_step = "debut"
+
+	local ok, err = xpcall(EWR_magic_body, EWRM_errorHandler)
+	if not ok then
+		EWRM_log("ERROR passage #" .. EWRM_pass .. " etape=" .. tostring(EWRM_step) .. " : " .. tostring(err))
+	end
+
+	-- relance TOUJOURS, même après une erreur
+	return timer.getTime() + EWRM_CYCLE
+end
 
 
 function MonitorPlayerAircraftActivity(arg)

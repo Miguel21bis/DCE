@@ -21,6 +21,37 @@ known issues:
 - [pedro]	lands on another ship instead of CV or LHA
 - [target]	a squadron is assigned to a target while another squadron (identical type&task) is based closer to it.
 
+known issues:
+- [pedro]    lands on another ship instead of CV or LHA
+- [target]   a squadron is assigned to a target while another squadron (identical type&task) is based closer to it
+- [heli]     SA342 may still crash into mountainsides
+-- ##  Version xx.xxx.xxx
+    ###  Fixed
+        RadioF10: crashes in ReFueling/RequestCAP (no tanker/CAP found), bingo distance cache, "Get out" menu targeting wrong player
+        SAR: radio beacon bugs; CSAR direct return with empty route
+        removed Perf_* instrumentation (crash when campL.debug enabled)
+    ###  Changed
+        helicopters: new valley-following altitude algorithm (DCE_Altitude.lua), no fixed attack altitude
+        SAR/CSAR: hoist rescue only, CSAR returns through valleys
+        scripts reorganised (DCE_ prefix, DCE_Util_Common / DCE_Background / DCE_RadioF10)
+    ###  Add
+        DCE_Convoys, DCE_Airlift (Wargame), flight tracks (MissionTracks.txt), DCE_Markers (F10 markers from DCE_Manager)
+        compatible with DCE_Manager
+		
+
+### Fixed
+- Generator: no more flights created beyond available aircraft; support flights no longer duplicated; 1-2 aircraft rules respected
+- Duplicate group/unit IDs and names after template import (base_mission kept, imported element renumbered)
+- Red helicopters (Mi-24P...) not flying: up to 3 packages per target when squadrons outnumber targets
+- humainOnly: AI flights of a human-only squadron no longer fly when the player picks another squadron
+### Added
+- humainProhibit_IAOnly squadron flag (squadron never offered to a human)
+- Wargame airlift: AI and player helicopter supply flights, deliveries counted in the debrief
+- Wargame: a captured airbase is destroyed for good (squads and aircraft unusable)
+- Helicopter spawn/orbit altitude adapted to terrain relief (Caucasus, Kola)
+
+
+
 -- ##  Version 22.115.645
     ###  Fixed
         AH-64 datalink bug

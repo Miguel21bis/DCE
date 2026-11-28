@@ -289,8 +289,10 @@ function LoadFileAndUpdate(from)
 	local changes = CompareTargetLists(targetlist_init, targetlist)
 
 	-- Afficher les résultats
-	for _, added in ipairs(changes.added) do
-		print("Added TargetList: Name:", added.data.name)
+	if Debug.debug then
+		for _, added in ipairs(changes.added) do
+			print("Added TargetList: Name:", added.data.name)
+		end
 	end
 	-- for _, removed in ipairs(changes.removed) do
 	-- 	print("Removed TargetList: Name:", removed.data.name)
@@ -367,12 +369,11 @@ function LoadFileAndUpdate(from)
 	changes = CompareTableAlphaNumeric(db_airbases_init, db_airbases)
 
 	-- Afficher les résultats
-	for _, added in ipairs(changes.added) do
-		print("\nAdded db_airbases Name:", added.name)
+	if Debug.debug then
+		for _, added in ipairs(changes.added) do
+			print("\nAdded db_airbases Name:", added.name)
+		end
 	end
-	-- for _, removed in ipairs(changes.removed) do
-	-- 	print("\nRemoved db_airbases: Name:", removed.name)
-	-- end
 
 	-- Ajouter les éléments manquants dans db_airbases
 	for _, added in ipairs(changes.added) do
@@ -412,7 +413,7 @@ function LoadFileAndUpdate(from)
 					-- Trouver le prochain index numérique libre
 					local idx = #oob_air[side] + 1
 					oob_air[side][idx] = unitInit
-					print("Ajouté à oob_air["..side.."] : "..unitInit.name)
+					if Debug.debug then print("Ajouté à oob_air["..side.."] : "..unitInit.name) end
 				end
 			end
 		end
@@ -637,7 +638,7 @@ function LoadFileAndUpdate(from)
 	Include("DC_CheckTriggers.lua")
 
 
-	print('campDate E '..camp.date.year)
+	if Debug.debug then print('campDate E '..camp.date.year) end
 	--**************INITIALEMENT DANS MAIN_NextMission *****************************
 	--**************INITIALEMENT DANS MAIN_NextMission *****************************
 

@@ -1,10 +1,15 @@
--- DCE_ScanRelief.lua  (version 3)
--- OUTIL DE CREATION DE LA GRILLE DE RELIEF : fabrique DCE_ReliefData_<theatre>.lua, le fichier commun
--- lu par DCE_Altitude (en jeu) et par ScriptsMod (generation des missions).
+-- DCE_ScanRelief.lua  (version 4)
+-- OUTIL DE CREATION DE LA GRILLE DE RELIEF : fabrique DCE_ReliefData_<theatre>_AAAAMMJJ_HHMMSS.lua.
+-- Le fichier lu par DCE_Altitude (en jeu) et par ScriptsMod (generation des missions) reste
+-- DCE_ReliefData_<theatre>.lua : ce scanner NE LE TOUCHE JAMAIS. Pour adopter un scan, copie (ou renomme)
+-- le fichier date en DCE_ReliefData_<theatre>.lua.
 --
--- Ce n'est PAS un script de campagne : ne le mets pas dans "Mission Scripts", il n'est pas injecte par ScriptsMod.
+-- Deux facons de le lancer :
+--   - par ScriptsMod : MAIN_NextMission l'injecte et le declenche au MISSION START quand SCAN_RELIEF est vrai
+--     (variable d'environnement DCEM_SCAN_RELIEF=1 posee par DCE_Manager, ou SCAN_RELIEF = true a la main) ;
+--   - a la main, dans une mission de l'editeur (ci-dessous).
 --
--- UTILISATION (aucun hook, rien a installer dans Saved Games) :
+-- UTILISATION A LA MAIN (aucun hook, rien a installer dans Saved Games) :
 --   1) Dans l'editeur de mission DCS, ouvre une mission de la map voulue (n'importe laquelle, meme vide,
 --      avec un avion jouable).
 --   2) Declencheurs : nouvelle regle "MISSION START", action "DO SCRIPT" avec cette ligne
@@ -13,8 +18,9 @@
 --      ou bien action "DO SCRIPT FILE" qui pointe directement sur ce fichier (il sera alors copie dans le .miz :
 --      ne diffuse pas cette mission).
 --   3) Lance la mission (ne la mets pas en pause) et attends le message "TERMINE" (aussi dans dcs.log, "DCE_Scan").
---   4) Le fichier est ecrit dans  Saved Games\DCS\Mods\tech\DCE\ScriptsMod.NG\DATA\
---      (ou, si ce dossier est inaccessible, dans Saved Games\DCS\Logs\). Retire ensuite le declencheur.
+--   4) Le fichier date est ecrit dans  Saved Games\DCS\Mods\tech\DCE\ScriptsMod.NG\DATA\
+--      (ou, si ce dossier est inaccessible, dans Saved Games\DCS\Logs\). Aucun fichier existant n'est ecrase.
+--      Retire ensuite le declencheur.
 --   Il faut que DCS soit "desanitize" (io, lfs, os disponibles), comme pour le reste de DCE.
 --
 -- CONTENU DU FICHIER PRODUIT (format commun, ne rien modifier a la main) :
@@ -113,7 +119,10 @@ end
 -- 2) fichier de sortie : dossier DATA (cree si besoin), sinon Logs
 -------------------------------------------------------------------------------------------------------
 
-local fileName = "DCE_ReliefData_" .. theatre .. ".lua"
+-- nom date (heure locale) : un nouveau fichier a chaque scan, rien n'est ecrase.
+-- Le fichier de travail DCE_ReliefData_<theatre>.lua n'est jamais ecrit ici (promotion a la main).
+local stamp = os.date("%Y%m%d_%H%M%S")
+local fileName = "DCE_ReliefData_" .. theatre .. "_" .. stamp .. ".lua"
 
 local function openOutput()
 	local dir = CFG.OUT_DIR
@@ -276,8 +285,8 @@ local function step(_, t)
 		end
 	end
 
-	say(string.format("TERMINE : %s  (q = %d m, altitudes %d..%d m, %.0f s). Tu peux retirer ce declencheur de la mission.",
-		wr.path, q, gMin, gMax, os.clock() - tStart))
+	say(string.format("TERMINE : %s  (q = %d m, altitudes %d..%d m, %.0f s). Pour l'adopter : le copier en DCE_ReliefData_%s.lua. Tu peux retirer ce declencheur de la mission.",
+		wr.path, q, gMin, gMax, os.clock() - tStart, theatre))
 	if clampedMin > 0 then
 		env.info("DCE_Scan " .. clampedMin .. " valeurs MIN negatives ramenees a 0")
 	end

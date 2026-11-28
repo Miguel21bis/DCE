@@ -97,7 +97,7 @@ infoPopulate = infoPopulate .."Number of ship groups: "..tostring(NbGrShip).." |
 infoPopulate = infoPopulate .."Number of vehicle groups: "..tostring(NbGrvehicle).." |Number of vehicules: "..tostring(Nbvehicle).."\n"
 infoPopulate = infoPopulate .."Number of static groups: "..tostring(NbGrStatic).." |Number of statics: "..tostring(NbStatic).."\n\n"
 
-print(infoPopulate)
+if Debug.debug then print(infoPopulate) end
 
 --recherche si toutes les cibles des packages existent dans la mission
 function CustomGroupAttack(FlightName, TargetName, expend, weaponType, attackType, attackAlt, id_task)

@@ -3452,12 +3452,14 @@ function Custom_AddWptSAR(grpname, baseName, mgrsChute, speed, alt)
 
 			for MGRS_Chute, zone in pairs(ZoneSAR) do
 				for N_Pilot, uPilot in ipairs(zone) do
-					if  string.lower(uPilot.sideName) ==  coalitionId[coalitionId]  then
-						if uPilot.name and uPilot.embarked ~= true  and (uPilot.status ==  "MIA" or uPilot.status ==  "EVAC_possible" )  then
-							local distance = math.sqrt(math.pow(pt_start.x - uPilot.x, 2) + math.pow(pt_start.y - uPilot.y, 2))
+					if string.lower(uPilot.sideName) == CoalitionIdAlphaToName[coalitionId] then
+						if uPilot.name and uPilot.embarked ~= true and (uPilot.status == "MIA" or uPilot.status == "EVAC_possible") and uPilot.pos then
+							local distance = math.sqrt(math.pow(pt_start.x - uPilot.pos.x, 2) +
+							math.pow(pt_start.y - uPilot.pos.y, 2))
 							if distance < selectedDistance then
 								selectedDistance = distance
-								pt_dest = uPilot
+								pt_dest = { x = uPilot.pos.x, y = uPilot.pos.y, z = land.getHeight({ x = uPilot.pos.x, y =
+								uPilot.pos.y }), Id = 0 }
 								nb_survivor = nb_survivor + 1
 							end
 						end
@@ -3466,7 +3468,7 @@ function Custom_AddWptSAR(grpname, baseName, mgrsChute, speed, alt)
 			end
 
 			local newRoute = {}
-			if nb_survivor >= 1 and fuelPercent >= 0.5 and selectedDistance < 30001 then
+			if nb_survivor >= 1 and fuelPercent >= 0.5 and selectedDistance < 15001 then
 
 				local distance01 = math.sqrt(math.pow(pt_start.x - pt_dest.x, 2) + math.pow(pt_start.y - pt_dest.y, 2))
 				local heading = GetHeading({x=pt_dest.x, y=pt_dest.y} , {x=pt_landing.x, y=pt_landing.y} )
@@ -3654,6 +3656,21 @@ function Custom_AddWptSAR(grpname, baseName, mgrsChute, speed, alt)
 						copyRoute[1].x = pt_start.x
 						copyRoute[1].y = pt_start.y
 						copyRoute[1]["alt"] = tonumber(pt_start.z + 100)
+
+						--le point "Attack" (et les suivants) gardent leur Custom_SAR d'origine : on les retire, sinon l'helico refait un ramassage non voulu
+                        for i = 2, #copyRoute do
+                            local t = copyRoute[i].task and copyRoute[i].task.params and copyRoute[i].task.params.tasks
+                            if t then
+                                for j = #t, 1, -1 do
+                                    local cmd = t[j].params and t[j].params.action and t[j].params.action.params and
+                                        t[j].params.action.params.command
+                                    if cmd and (string.find(cmd, "Custom_SAR(", 1, true) or string.find(cmd, "Custom_AddWptSAR(", 1, true)) then
+                                        table.remove(t, j)
+                                    end
+                                end
+                            end
+                        end
+						
 					end
 				end
 
@@ -3945,6 +3962,19 @@ function Custom_SAR(grpname, baseName, baseNameX, baseNameY, mgrsChute, speed, a
 						{
 							["tasks"] =
 							{
+								[1] = {
+									["enabled"] = true,
+									["auto"] = false,
+									["id"] = "WrappedAction",
+									["number"] = 1,
+									["params"] = {
+										["action"] = {
+											["id"] = "Script",
+											["params"] = {
+												["command"] = "Custom_Altitude('" .. grpname .. "',  '  nil  ', '1')" }
+										}
+									},
+								},
 							}, -- end of ["tasks"]
 						}, -- end of ["params"]
 					}, -- end of ["task"]

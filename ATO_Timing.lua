@@ -195,12 +195,9 @@ for sideName, packs in pairs(ATO) do
 			tot = mainFlight.tot																			--set package tot
 			TOTtable[sideName][mainFlight.target_name] = tot															--store TOT for target
 		
-			print(
-				"TOT REUSE",
-				sideName,
-				mainFlight.target_name,
-				"stored="..tostring(TOTtable[sideName][mainFlight.target_name])
-			)
+			if Debug.debug then
+				print("TOT REUSE", sideName, mainFlight.target_name, "stored="..tostring(TOTtable[sideName][mainFlight.target_name]))
+			end
 		
 		elseif TOTtable[sideName][mainFlight.target_name] then														--target already has a TOT assigned from another package
 			if mainFlight.standoff == nil or mainFlight.standoff <= 15000 then		--if package overflies the target, add 15 seconds tot interval between multi-packages
@@ -240,15 +237,15 @@ for sideName, packs in pairs(ATO) do
 				end
 
 				tot = randtot
-				print("AtoT Ab tot < earliest tot: "..tostring(tot).." |randtot: "..tostring(randtot) )
+				if Debug.debug then print("AtoT Ab tot < earliest tot: "..tostring(tot).." |randtot: "..tostring(randtot) ) end
 
 			elseif tot > latest	then																			--if this tot is too late for this package
 				tot = latest																			--give package the latest possible tot
-				print("AtoT Ac  tot > latest  "..tostring(tot) )
+				if Debug.debug then print("AtoT Ac  tot > latest  "..tostring(tot) ) end
 			end
 			if earliest > latest then																			--if there is no valid TOT
 				tot = earliest
-				print("AtoT Ad earliest  "..tostring(earliest) .." >latest ".. tostring(latest))
+				if Debug.debug then print("AtoT Ad earliest  "..tostring(earliest) .." >latest ".. tostring(latest)) end
 			end
 		else
 			-- local earliest = pack[p].main[1].tot_from + 2400 + mission_ini.startup_time_player		--600	
@@ -523,7 +520,7 @@ for sideName, packs in pairs(ATO) do
 
 				-- AJOUT : pas de vAttack (Transport, helico, escorte de Transport...) -> on prend vCruise
 				if not main_vAttack then
-					print("AtoT: pas de vAttack pour "..tostring(flight[f].type).." task="..tostring(flight[f].task).." role="..tostring(role).." -> vCruise utilise")
+					if Debug.debug then print("AtoT: pas de vAttack pour "..tostring(flight[f].type).." task="..tostring(flight[f].task).." role="..tostring(role).." -> vCruise utilise") end
 					main_vAttack = main_vCruise
 				end
 

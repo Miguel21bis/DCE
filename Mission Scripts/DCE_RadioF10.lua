@@ -762,7 +762,11 @@ local function bingo(gpId, gpObj)
 						cntrl:setOption(AI.Option.Air.id.RTB_ON_BINGO, 2) -- RTB on Bingo  RTB_IGNORE_AAR
 						--OptionName.RTB_ON_BINGO
 
-						env.info("DCE_Bingo D__DD        " .. callSign .. " RTB_ON_BINGO set" .. report)
+						env.info("DCE_RECYCLE BINGO (DCE_Bingo D__DD) " ..
+						tostring(callSign) ..
+						" | groupe: " ..
+						tostring(groupName) ..
+						" | unite: " .. tostring(unit:getName()) .. " | RTB_ON_BINGO set | " .. report)
 					end
 				end
 			end

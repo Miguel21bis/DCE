@@ -35,9 +35,16 @@
 --         d'ou viennent les 7,5 s de "lecture" ; (b) a la fin de chaque plan : nombre, duree totale, duree max et nb de lenteurs des
 --         appels land.getHeight, cout du decodage des lignes de la grille, duree du tick le plus long, temps par phase.
 --         Mettre DCE_ALTI.PERF_DIAG = false pour couper les mesures.
+-- 1.5.4 : esquive des tirs. A chaque injection d'un morceau de plan, REACTION_ON_THREAT = EVADE_FIRE est applique au controleur du groupe
+--         ET a celui de chaque unite (le controleur d'une unite n'herite pas des options du groupe). DCE_ALTI.EVADE = false pour couper.
+-- 1.5.3 : journal lie au mode debug. DCE_ALTI.PROD n'est plus fige a true : non renseigne, il vaut (not campL.debug), decide UNE fois
+--         au premier appel (Custom_Altitude ou DCE_ALTI_Start), car campL peut ne pas exister au chargement du fichier.
+--         campL.debug vrai  -> journal complet (ROUTE_IN, NEW_WPT, TLM, BILAN...) ; sinon mode production comme avant.
+--         Le journal dedie s'ecrit dans PathDCE\Debug_InGame\DCE_ALTI_<date>_<heure>.log (dossier cree si besoin ; repli Logs\ si
+--         l'ouverture echoue). Reglage : DCE_ALTI.DEBUG_DIR. DCE_ALTI.PROD = true ou false force le mode quel que soit campL.debug.
 -------------------------------------------------------------------------------------------------------
 if not versionDCE then versionDCE = {} end
-versionDCE["Mission Scripts/DCE_Altitude.lua"] = "1.5.2-diag"
+versionDCE["Mission Scripts/DCE_Altitude.lua"] = "1.5.4"
 -------------------------------------------------------------------------------------------------------
 
 env.info("DCE START LOADING DCE_Altitude.lua " .. tostring(versionDCE["Mission Scripts/DCE_Altitude.lua"]))
@@ -118,7 +125,8 @@ AltiMaxHeli = {}
 -- (waypoint DCE_ALTI_DEMITOUR) puis rentre directement au DERNIER waypoint de la route (la base ; au pire, retour au point
 -- de depart). Les waypoints sautes et leurs taches sont perdus : ils sont listes dans NEW_PLAN (champ saut=).
 --
--- Journal dedie : Saved Games\<serveur>\Logs\DCE_ALTI_<date>_<heure>.log. Envoyer ce fichier pour analyse.
+-- Journal dedie (mode debug : campL.debug vrai) : <PathDCE>\Debug_InGame\DCE_ALTI_<date>_<heure>.log
+--   (repli : Saved Games\<serveur>\Logs\ si le dossier ne peut pas etre ecrit). Envoyer ce fichier pour analyse.
 --   PERF      cout de l'appel (ms)
 --   ROUTE_IN  route recue (avant modification)
 --   NEW_LEG   une ligne par jambe longue : A*, cellules explorees, ms, ECHEC ou APPROCHE (objectif inatteignable)
@@ -145,7 +153,9 @@ if not DCE_ALTI then DCE_ALTI = {} end
 local function dflt(k, v) if DCE_ALTI[k] == nil then DCE_ALTI[k] = v end end
 dflt("MODE", "NEW")         -- "NEW" ou "OFF"
 dflt("LOG", true)           -- journalise route recue, plan, perfs
-dflt("LOG_FILE", true)      -- journal dedie Logs\DCE_ALTI_<date>.log (false = tout dans dcs.log)
+dflt("LOG_FILE", true)      -- journal dedie DCE_ALTI_<date>.log (false = tout dans dcs.log)
+dflt("DEBUG_DIR", "Debug_InGame")   -- v1.5.3 : sous-dossier de PathDCE qui recoit le journal dedie (cree si besoin)
+dflt("EVADE", true)         -- v1.5.4 : esquive des tirs (REACTION_ON_THREAT = EVADE_FIRE) a chaque injection
 dflt("LOG_PROFIL", false)   -- journalise sol/plancher le long de la trajectoire (lignes PROFIL, volumineuses)
 dflt("TLM", true)           -- telemetrie de vol
 dflt("TLM_PERIOD", 5)       -- secondes entre deux lignes TLM par groupe
@@ -173,16 +183,41 @@ dflt("SCREEN", true)        -- message a l'ecran 3 s apres le chargement (versio
 dflt("RELIEF_TEST_N", 30)   -- nombre de cellules de la grille verifiees contre le vrai terrain au demarrage
 dflt("BILAN_PERIOD", 300)   -- secondes entre deux lignes BILAN (0 = aucune)
 dflt("ALERT_AGL", 20)       -- hauteur sol (m) sous laquelle une ALERTE_SOL est journalisee
-dflt("PROD", true)         -- true = mode production : plus de journal dedie, de telemetrie, de BILAN ni de message ecran
 dflt("PERF_DIAG", false)     -- v1.5.2-diag : lignes DIAG (mesures de temps) dans dcs.log ; false = aucune mesure
-if DCE_ALTI.PROD then
-	DCE_ALTI.LOG = false
-	DCE_ALTI.LOG_FILE = false
-	DCE_ALTI.LOG_PROFIL = false
-	DCE_ALTI.TLM = false
-	DCE_ALTI.SCREEN = false
-	DCE_ALTI.BILAN_PERIOD = 0
+
+-- v1.5.3 : mode production / debug.
+-- DCE_ALTI.PROD non renseigne : automatique, PROD = (not campL.debug), decide une seule fois quand campL existe.
+-- DCE_ALTI.PROD = true / false : force le mode, campL.debug est ignore.
+-- Mode production : journal dedie, telemetrie, BILAN et message ecran coupes (dcs.log ne recoit que les lignes PROD_TAGS).
+-- En attendant la decision (campL pas encore la), on reste en mode production : silencieux.
+local verbose = {   -- reglages du mode debug (valeurs des dflt ci-dessus, eventuellement changees avant le chargement)
+	LOG = DCE_ALTI.LOG, LOG_FILE = DCE_ALTI.LOG_FILE, LOG_PROFIL = DCE_ALTI.LOG_PROFIL,
+	TLM = DCE_ALTI.TLM, SCREEN = DCE_ALTI.SCREEN, BILAN_PERIOD = DCE_ALTI.BILAN_PERIOD,
+}
+local prodPending = (DCE_ALTI.PROD == nil)
+
+local function applyProd(p)
+	DCE_ALTI.PROD = p
+	if p then
+		DCE_ALTI.LOG = false
+		DCE_ALTI.LOG_FILE = false
+		DCE_ALTI.LOG_PROFIL = false
+		DCE_ALTI.TLM = false
+		DCE_ALTI.SCREEN = false
+		DCE_ALTI.BILAN_PERIOD = 0
+	else
+		for k, v in pairs(verbose) do DCE_ALTI[k] = v end
+	end
 end
+
+local function resolveProd()
+	if not prodPending then return end
+	if not campL then return end            -- campL pas encore charge : on reessaiera au prochain appel
+	prodPending = false
+	applyProd(not campL.debug)
+end
+
+applyProd(prodPending or DCE_ALTI.PROD)     -- etat de depart : production tant que rien n'est decide
 
 -- Profil par type : taux de montee (m/s) a 0, 1000, 2000, 3000, 4000, 5000 m, taux de descente "vd" (m/s).
 -- Valeurs a 4000 et 5000 m : EXTRAPOLEES (prudentes), a remplacer par la table du ScriptsMod (type + chargement).
@@ -208,7 +243,8 @@ DCE_ALTI_LAST = DCE_ALTI_LAST or {}
 DCE_ALTI_PENDING = DCE_ALTI_PENDING or {}
 local planCounter = 0
 
--- Journal dedie : un fichier par lancement de mission, Logs\\DCE_ALTI_<date>_<heure>.log (sans pollution de dcs.log).
+-- Journal dedie : un fichier par lancement de mission, <PathDCE>\Debug_InGame\DCE_ALTI_<date>_<heure>.log (sans pollution de dcs.log).
+-- Repli : Logs\DCE_ALTI_<date>_<heure>.log si le dossier Debug_InGame ne peut pas etre utilise.
 -- Seules les lignes courtes (ERREUR, PERF, NEW_SKIP, NEW_REPLI, NEW_COUT, FICHIER) sont aussi ecrites dans dcs.log.
 -- Si io/lfs sont indisponibles ou si le fichier ne s'ouvre pas, TOUT repart dans dcs.log (lignes "DCE_ALTI|...").
 local logFh = nil
@@ -222,11 +258,21 @@ local PROD_TAGS = { ERREUR = true, NEW_HORS = true, NEW_SKIP = true, NEW_REPLI =
 local tagCount = {}         -- nombre de lignes ecrites par mot-cle (sert au BILAN)
 
 local function logOpen()
+	if not DCE_ALTI.LOG_FILE then return end      -- v1.5.3 : logTried reste faux, on reessaiera si le mode passe en debug
 	logTried = true
-	if not DCE_ALTI.LOG_FILE then return end
 	local ok, fh, name = pcall(function()
 		if not (io and lfs and os and os.date) then return nil end
-		local nm = lfs.writedir() .. "Logs\\DCE_ALTI_" .. os.date("%Y%m%d_%H%M%S") .. ".log"
+		local stamp = os.date("%Y%m%d_%H%M%S")
+		-- 1) dossier Debug_InGame de la campagne (cree s'il n'existe pas ; lfs.mkdir est sans effet s'il existe deja)
+		if PathDCE and DCE_ALTI.DEBUG_DIR and DCE_ALTI.DEBUG_DIR ~= "" then
+			local dir = PathDCE .. DCE_ALTI.DEBUG_DIR .. "\\"
+			lfs.mkdir(dir)
+			local nm = dir .. "DCE_ALTI_" .. stamp .. ".log"
+			local f = io.open(nm, "a")
+			if f then return f, nm end
+		end
+		-- 2) repli : dossier Logs de Saved Games
+		local nm = lfs.writedir() .. "Logs\\DCE_ALTI_" .. stamp .. ".log"
 		return io.open(nm, "a"), nm
 	end)
 	if ok and fh then
@@ -240,6 +286,7 @@ local function logOpen()
 end
 
 local function dlog(tag, txt)
+	resolveProd()
 	tagCount[tag] = (tagCount[tag] or 0) + 1
 	if DCE_ALTI.PROD and not PROD_TAGS[tag] then return end
 	local line = "DCE_ALTI|" .. tag .. "|" .. txt
@@ -1273,6 +1320,28 @@ local function findLeader(grpName)
 	return nil, nil, "aucune unite en vol"
 end
 
+-- v1.5.4 : esquive des tirs sur le groupe et sur chaque unite (valeur DCS 2 = EVADE_FIRE si la constante est absente)
+local function applyEvade(flight, ctr)
+	if not DCE_ALTI.EVADE then return 0 end
+	local idOpt, valOpt = 1, 2
+	if AI and AI.Option and AI.Option.Air then
+		idOpt = AI.Option.Air.id.REACTION_ON_THREAT or idOpt
+		local v = AI.Option.Air.val and AI.Option.Air.val.REACTION_ON_THREAT
+		valOpt = (v and v.EVADE_FIRE) or valOpt
+	end
+	local n = 0
+	pcall(function() ctr:setOption(idOpt, valOpt); n = n + 1 end)
+	for _, u in ipairs(flight:getUnits()) do
+		if u and u:isExist() then
+			pcall(function()
+				local uc = u:getController()
+				if uc then uc:setOption(idOpt, valOpt); n = n + 1 end
+			end)
+		end
+	end
+	return n
+end
+
 local function injectChunk(grpName, plan, k)
 	local flight, leader, why = findLeader(grpName)
 	if not leader then return false, why end
@@ -1302,7 +1371,9 @@ local function injectChunk(grpName, plan, k)
 		addScriptTask(last, string.format("DCE_ALTI_Relay(%q, %d, %d)", grpName, plan.id, k))
 	end
 	local mission = { id = "Mission", params = { route = { points = points } } }
+	local nEvade = applyEvade(flight, ctr)
 	Controller.setTask(ctr, mission)
+	if nEvade > 0 then dlog("NEW_EVADE", string.format("%s|plan=%d|morceau=%d|controleurs=%d", grpName, plan.id, k, nEvade)) end
 	dlog("NEW_INJ", string.format("%s|plan=%d|morceau=%d/%d|wpt=%d|depart=%.0f;%.0f|alt1=%.0f", grpName, plan.id, k, #plan.chunks, #points,
 		pos.x, pos.z, tonumber(points[1].alt) or 0))
 	return true
@@ -1471,7 +1542,9 @@ local function bilanLine()
 end
 
 function DCE_ALTI_Start()
-	local ver = tostring(versionDCE["Mission Scripts/DCE_Altitude.lua"])
+	resolveProd()          -- v1.5.3 : mode production ou debug decide ici au plus tard (campL doit exister)
+	if not logTried then logOpen() end     -- ouvre le journal maintenant pour que la ligne START indique journal_dedie=true
+	local ver =tostring(versionDCE["Mission Scripts/DCE_Altitude.lua"])
 	local th = tostring(env and env.mission and env.mission.theatre)
 	local mode = tostring(DCE_ALTI.MODE)
 	local types = "tous"
@@ -1479,8 +1552,8 @@ function DCE_ALTI_Start()
 		types = ""
 		for k in pairs(DCE_ALTI.NEW_TYPES) do types = types .. k .. "," end
 	end
-	dlog("START", string.format("version=%s|mode=%s|theatre=%s|types=%s|tlm=%s|journal_dedie=%s", ver, mode, th, types,
-		tostring(DCE_ALTI.TLM), tostring(logFh ~= nil)))
+	dlog("START", string.format("version=%s|mode=%s|theatre=%s|types=%s|tlm=%s|journal_dedie=%s|prod=%s|campL.debug=%s", ver, mode, th, types,
+		tostring(DCE_ALTI.TLM), tostring(logFh ~= nil), tostring(DCE_ALTI.PROD), tostring(campL and campL.debug)))
 
 	local msg
 	if DCE_ALTI.MODE == "OFF" then
@@ -1495,10 +1568,11 @@ function DCE_ALTI_Start()
 		if reliefStatus.tag == "RELIEF_OK" and reliefStatus.bord == false then
 			dlog("BORD_ABSENT", "la grille ne marque aucune cellule hors carte (ff) : les routes peuvent longer le bord de la carte. Utiliser le fichier DCE_ReliefData_" .. th .. ".lua v1.4.0 ou regenerer la grille avec DCE_ScanRelief")
 		end
+		local jrn = tostring(DCE_ALTI.DEBUG_DIR) .. "\\DCE_ALTI_*.log"
 		if reliefStatus.tag == "RELIEF_OK" then
-			msg = "DCE_ALTI " .. ver .. " | mode " .. mode .. " | relief OK (" .. th .. ")" .. ((reliefStatus.bord == false) and " | ATTENTION : bord de carte NON interdit (grille ancienne)" or "") .. " | journal : Logs\\DCE_ALTI_*.log"
+			msg = "DCE_ALTI " .. ver .. " | mode " .. mode .. " | relief OK (" .. th .. ")" .. ((reliefStatus.bord == false) and " | ATTENTION : bord de carte NON interdit (grille ancienne)" or "") .. " | journal : " .. jrn
 		else
-			msg = "DCE_ALTI ATTENTION : " .. reliefStatus.tag .. " (" .. th .. ") : AUCUNE protection du relief (routes non modifiees). Voir Logs\\DCE_ALTI_*.log"
+			msg = "DCE_ALTI ATTENTION : " .. reliefStatus.tag .. " (" .. th .. ") : AUCUNE protection du relief (routes non modifiees). Voir " .. jrn
 		end
 	end
 	if DCE_ALTI.SCREEN then
@@ -1692,6 +1766,7 @@ end
 -- DCE_ALTI.MODE = "NEW" (defaut) : nouvel algo ; "OFF" : aucune modification des routes (journal et telemetrie seuls).
 ------------------------------------------------------------------------------------------------------
 function Custom_Altitude(grpName, wptAlti, wptTag, nbTry)
+	resolveProd()          -- v1.5.3 : mode production ou debug decide au plus tard ici (avant de lire DCE_ALTI.LOG / TLM)
 	nbTry = nbTry or 0
 	-- Groupe present des t=0 : l'index des groupes (MissGroupByName, DCE_RadioF10) n'est pas encore construit -> on reporte de 1 s.
 	if nbTry < 5 then
