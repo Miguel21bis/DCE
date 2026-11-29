@@ -818,6 +818,129 @@ function BuildLoadout()
 	end
 end
 
+--=========================================================================
+-- A AJOUTER A LA FIN DE FUNC_Loadout.lua
+--
+-- Controle "loadout humain" : le joueur (squad.player) et les clients Multi
+-- (squad.client) doivent avoir, pour leur type d'avion, au moins UN loadout
+-- dans LoadoutsList (donc prevu pour cette campagne / ce code_loadout).
+-- Sinon la generation est bloquee proprement, avec une explication claire.
+--
+-- Appel : MAIN_NextMission.lua, juste avant ATO_RouteGenerator.lua
+--     CheckHumanLoadoutsOrStop()
+--
+-- Sortie vers DCE_Manager (mode machine), dans cet ordre :
+--     ##DCEM_BLOCKED##NOLOADOUT|<type>|<squad>|<side>|<role>|<code_loadout>     (une ligne par avion fautif)
+--     ##DCEM_OUTCOME##FAILED|<message sur une ligne>                             (format deja existant)
+-- Fichier : Debug/Generation_Blocked.txt (message complet, ecrase a chaque blocage)
+-- Sortie : os.exit(1), tout est sur stdout (print), aucune saisie attendue en mode machine.
+-- Rien n'est ecrit avant ce controle dans MAIN_NextMission (ni .miz, ni Active\ de cette passe).
+--
+-- HUMAN_LOADOUT_CHECK = false : plus aucun controle (retour au comportement d'avant).
+--=========================================================================
+
+if HUMAN_LOADOUT_CHECK == nil then HUMAN_LOADOUT_CHECK = true end
+
+-- nombre de loadouts (toutes taches confondues) connus pour un type d'avion
+local function CountLoadoutsOfType(planeType)
+	local list = LoadoutsList and LoadoutsList[planeType]
+	if type(list) ~= "table" then return 0 end
+
+	local n = 0
+	for _, loadouts in pairs(list) do
+		if type(loadouts) == "table" then
+			for _, l in pairs(loadouts) do
+				if type(l) == "table" then n = n + 1 end
+			end
+		end
+	end
+	return n
+end
+
+-- renvoie la liste des avions humains sans loadout : { {type=, squad=, side=, role=}, ... }
+-- liste vide = tout va bien (ou impossible de juger : LoadoutsList absente)
+function FindHumanWithoutLoadout()
+	local problems = {}
+
+	if type(LoadoutsList) ~= "table" or next(LoadoutsList) == nil then
+		AddLog("HumanLoadout: LoadoutsList absente ou vide, controle impossible (ignore)")
+		return problems
+	end
+
+	local seen = {}
+	for sideName, squads in pairs(oob_air or {}) do
+		for _, squad in pairs(squads) do
+			if type(squad) == "table" and not squad.inactive and (squad.player or squad.client) then
+				local key = tostring(squad.name)
+				if not seen[key] then
+					seen[key] = true
+					if CountLoadoutsOfType(squad.type) == 0 then
+						problems[#problems + 1] = {
+							type  = tostring(squad.type),
+							squad = tostring(squad.name),
+							side  = tostring(sideName),
+							role  = squad.player and "player" or "client",
+						}
+					end
+				end
+			end
+		end
+	end
+
+	table.sort(problems, function(a, b) return a.squad < b.squad end)
+	return problems
+end
+
+-- arrete proprement la generation s'il y a un probleme, sinon ne fait rien
+function CheckHumanLoadoutsOrStop()
+	if not HUMAN_LOADOUT_CHECK then return end
+
+	local problems = FindHumanWithoutLoadout()
+	if #problems == 0 then return end
+
+	local codeLoadout = tostring(camp and camp.code_loadout or "")
+
+	-- message complet (console + fichier)
+	local lines = {}
+	lines[#lines + 1] = "MISSION GENERATION BLOCKED: no loadout defined for the aircraft type chosen by a human pilot."
+	lines[#lines + 1] = ""
+	for _, p in ipairs(problems) do
+		lines[#lines + 1] = " - " .. p.type .. "  (squadron " .. p.squad .. ", " .. p.side .. ", " .. p.role .. ")"
+	end
+	lines[#lines + 1] = ""
+	lines[#lines + 1] = "This campaign" .. ((codeLoadout ~= "") and (" (code_loadout \"" .. codeLoadout .. "\")") or "")
+		.. " has no loadout for the aircraft above, so no mission can be built for it."
+	lines[#lines + 1] = "What to do: pick another aircraft/squadron, or ask the campaign maker to add loadouts for this aircraft type."
+	local text = table.concat(lines, "\n")
+
+	print("\n" .. text .. "\n")
+	AddLog("|+HUMANLOADOUT| generation blocked: " .. #problems .. " human aircraft without loadout (first: " .. problems[1].type .. ")")
+
+	local f = io.open("Debug/Generation_Blocked.txt", "w")
+	if f then
+		f:write(os.date("%Y-%m-%d %H:%M:%S") .. "\n\n" .. text .. "\n")
+		f:close()
+	end
+
+	-- message sur une seule ligne pour ##DCEM_OUTCOME##
+	local names = {}
+	for _, p in ipairs(problems) do names[#names + 1] = p.type .. " (" .. p.squad .. ")" end
+	local oneLine = "No loadout defined in this campaign for: " .. table.concat(names, ", ")
+		.. ". Choose another aircraft or ask the campaign maker to add loadouts for it."
+
+	if DCEM_MachineMode then
+		for _, p in ipairs(problems) do
+			print("##DCEM_BLOCKED##NOLOADOUT|" .. p.type .. "|" .. p.squad .. "|" .. p.side .. "|" .. p.role .. "|" .. codeLoadout)
+		end
+		print("##DCEM_OUTCOME##FAILED|" .. oneLine)
+		os.exit(1)			--code NON NUL : DCE_Manager ne doit jamais croire a une generation reussie (0 = "mission generee")
+	else
+		os.execute 'pause'
+		os.exit(1)
+	end
+end
+
+
 
 
 

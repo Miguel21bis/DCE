@@ -7,6 +7,8 @@ if not versionDCE then versionDCE = {} end
 versionDCE["DEBRIEF_ExportMap.lua"] = "1.8.0"
 -------------------------------------------------------------------------------------------------------
 
+--  commentaires "Writes/Copies" : Debriefing/Mission_NN/...)
+
 --format du fichier (version = 1) :
 --debriefEvents = {
 --	version, mission, campaign, date = {day, month, year}, campTime, nbIncidents, unmatched,
@@ -920,7 +922,7 @@ local function ExportMap()
 		groundGroups = groundGroups,
 	}
 
-	local path = "Debriefing/DebriefEvents " .. tostring(camp.mission) .. ".lua"
+	local path = DebriefFilePath(tonumber(camp.mission), "DebriefEvents " .. tostring(camp.mission) .. ".lua")
 	local f = io.open(path, "w")
 	if not f then
 		error("cannot write " .. path)
@@ -959,7 +961,7 @@ local function CopyTracks()
 	src:close()
 	if not data or #data == 0 then return end
 
-	local path = "Debriefing/DebriefTracks " .. tostring(camp.mission) .. ".txt"
+	local path = DebriefFilePath(tonumber(camp.mission), "DebriefTracks " .. tostring(camp.mission) .. ".txt")
 	local dst = io.open(path, "wb")
 	if not dst then
 		error("cannot write " .. path)

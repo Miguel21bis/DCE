@@ -25,6 +25,7 @@ local heliRunOutSeconds   = 30			-- secondes de dégagement après le tir avant 
 local heliEgressClearance = 3500	-- hélicos : le retour Egress->base doit passer au moins à cette distance de la cible (m)
 local heliEgressStep      = 1000	-- hélicos : pas d'allongement de la distance d'Egress (cap fixe à 90 deg) (m)
 local heliEgressMaxDist   = 20000	-- hélicos : distance d'Egress maximale (m)
+local attackAfterIpDist   = 2000		-- m : le point Attack est placé à cette distance après l'IP (loadouts sans standoff, cible survolée)
 
 local floor = math.floor
 
@@ -902,6 +903,19 @@ function GetRoute(basePoint, target, profile, sideName, task, time, multipackn, 
 		local target_ip_heading = GetHeadingDegre(target, initialPoint)
 		local attackPoint = GetOffsetPoint(target, target_ip_heading, standoff)	--attack point is standoff range from target on straight IP-target line
 
+		local attackDebug = "standoff: "..floor(standoff)
+
+		-- Loadout sans standoff et cible survolée : les scripts d'attaque (Bombing...) sont poussés à l'Attack.
+		-- Trop près de la cible, l'IA n'a plus la distance de run-in et fait demi-tour : on recule l'Attack juste après l'IP.
+		if (task == "Strike" or task == "Anti-ship Strike" or task == "Runway Attack")
+		and not profile.standoff and standoff <= overflyLimit and initialPoint.ip_distance then
+			local attackDist = initialPoint.ip_distance - attackAfterIpDist
+			if attackDist > standoff then
+				attackPoint = GetOffsetPoint(target, target_ip_heading, attackDist)
+				attackDebug = "Attack reculee, distance cible: "..floor(attackDist).." (IP + "..attackAfterIpDist.." m)"
+			end
+		end
+
 		--///////////////////==========================================================
 		--set egress point
 		--///////////////////==========================================================
@@ -1090,12 +1104,11 @@ function GetRoute(basePoint, target, profile, sideName, task, time, multipackn, 
 
 		-- Décalage latéral du point Attack
 		if attackTargetOffset ~= 0 then
-			local attackHeading = GetHeadingDegre(initialPoint, initialPoint)
-			attackPoint = GetOffsetPoint(attackPoint, attackHeading + 90, attackTargetOffset)
+			attackPoint = GetOffsetPoint(attackPoint, target_ip_heading + 90, attackTargetOffset)
 		end
 
 		table.insert(route, {x = initialPoint.x, y = initialPoint.y, id = "IP", alt = profile.hAttack, debug = "ip_distance: "..initialPoint.ip_distance})
-		table.insert(route, {x = attackPoint.x, y = attackPoint.y, id = "Attack", alt = profile.hAttack})
+		table.insert(route, {x = attackPoint.x, y = attackPoint.y, id = "Attack", alt = profile.hAttack, debug = attackDebug})
 
 		if standoff <= overflyLimit then										--target is overflown. For higher standoff, Target is only inserted after route lenght and threats are calculated
 			table.insert(route, {x = target.x, y = target.y, id = "Target", alt = profile.hAttack})

@@ -11,6 +11,514 @@ local SAR_HOVER_ONLY = true -- true = recuperation en stationnaire uniquement (p
 local attackCounter	= {}
 local falseCycleCount = {}												--table to count how many flights have already attacked and distribute subsequent attacks accordingly
 
+-- ====================================================================================
+-- BOMBMON BEGIN  (monitoring des attaques Custom*Attack ; bloc entierement supprimable)
+-- ------------------------------------------------------------------------------------
+-- RETRAIT   : supprimer tout ce bloc (de "BOMBMON BEGIN" a "BOMBMON END").
+--             Les lignes finissant par "--BOMBMON" dans les fonctions sont inoffensives sans ce bloc
+--             (if BombMon then ...) : on peut les supprimer ensuite pour faire propre.
+-- COUPER    : BombMon.enabled = false
+-- SORTIES   : dcs.log, filtre  DCE_BOMBMON|
+--             + un rapport par avion : PathDCE.."Debug\\BombMon_<vol>_<n>.lua" (ecrase a chaque evenement)
+-- ====================================================================================
+BombMon = {
+	enabled   = true,
+	report    = true,		-- ecrit le rapport par avion (dossier PathDCE.."Debug\\" necessaire)
+	R_IN      = 4000,		-- m : sous cette distance de la cible la plus proche = "en passe"
+	R_OUT     = 6000,		-- m : au-dela = passe terminee
+	R_NEAR    = 15000,		-- m : debut du comptage des virages
+	R_LEFT    = 40000,		-- m : au-dela (apres etre venu) = "a quitte la zone"
+	POLL_NEAR = 1,			-- s : pas d'echantillonnage pres de la cible
+	POLL_FAR  = 5,			-- s : pas d'echantillonnage loin
+	MAX_TIME  = 2400,		-- s : duree max de suivi par avion
+	flights   = {},			-- [flightName] = { recs = {[unitName]=rec}, check = ..., wp = ... }
+	units     = {},			-- [unitName]   = rec
+}
+
+do
+	local MON = BombMon
+
+	---------------------------------------------------------------- utilitaires
+	local function J(...)
+		local t = {}
+		for i = 1, select('#', ...) do t[i] = tostring((select(i, ...))) end
+		return table.concat(t, "|")
+	end
+	local function log(...) env.info("DCE_BOMBMON|" .. J(...)) end
+	local function r(v, d)
+		if type(v) ~= "number" then return v end
+		local m = 10 ^ (d or 0)
+		return math.floor(v * m + 0.5) / m
+	end
+
+	-- munitions : liste complete + total "bombes" (Weapon.Category 3) + total autres
+	local function readAmmo(unit)
+		local list, bombs, other = {}, 0, 0
+		local ammo = unit:getAmmo()
+		if ammo then
+			for i = 1, #ammo do
+				local a = ammo[i]
+				local d = a.desc or {}
+				local n = a.count or 0
+				list[#list + 1] = { name = d.typeName or d.displayName or "?", n = n, cat = d.category }
+				if d.category == 3 then bombs = bombs + n else other = other + n end
+			end
+		end
+		return list, bombs, other
+	end
+
+	-- nombre d'objets du decor (MapObject) dans un rayon autour de x,y
+	local function sceneryCount(x, y, radius)
+		local h = land.getHeight({ x = x, y = y })
+		local n, names = 0, {}
+		local vol = { id = world.VolumeType.SPHERE, params = { point = { x = x, y = h, z = y }, radius = radius } }
+		world.searchObjects(Object.Category.SCENERY, vol, function(o)
+			n = n + 1
+			if n <= 3 then
+				local ok, d = pcall(function() return o:getDesc() end)
+				names[#names + 1] = (ok and d and (d.typeName or d.displayName)) or "?"
+			end
+			return true
+		end)
+		return n, names, h
+	end
+
+	-- points cibles reellement presents dans le ComboTask pousse a l'avion
+	local function targetsFromTasks(comboTask)
+		local pts, nBomb, cmdAlt = {}, 0, nil
+		local tasks = comboTask and comboTask.params and comboTask.params.tasks
+		local nTasks = 0
+		if tasks then
+			nTasks = #tasks
+			for i = 1, #tasks do
+				local t = tasks[i]
+				if t.id == "Bombing" or t.id == "AttackUnit" or t.id == "AttackMapObject" then
+					nBomb = nBomb + 1
+					local p = t.params
+					if p then
+						local x, y = tonumber(p.x), tonumber(p.y)
+						if x and y then pts[#pts + 1] = { x = x, y = y } end
+						if cmdAlt == nil then cmdAlt = tonumber(p.altitude) end
+					end
+				end
+			end
+		end
+		return pts, nBomb, cmdAlt, nTasks
+	end
+
+	-- waypoint "Attack" du plan de vol d'origine (altitude et type d'altitude)
+	local function attackWpInfo(flightName)
+		local mg = MissGroupByName and MissGroupByName[flightName]
+		local pts = mg and mg.route and mg.route.points
+		if pts then
+			for w = 1, #pts do
+				if pts[w].name == "Attack" then
+					return { num = w, alt = pts[w].alt, alt_type = pts[w].alt_type, speed = pts[w].speed }
+				end
+			end
+		end
+		return nil
+	end
+
+	-- les cibles prevues existent-elles ? (une seule fois par vol)
+	local function checkPlanned(tag, tl)
+		local rep = { planned = 0, missing = 0, lines = {} }
+		local function add(ok, label)
+			rep.planned = rep.planned + 1
+			if not ok then rep.missing = rep.missing + 1 end
+			rep.lines[#rep.lines + 1] = (ok and "OK " or "MISSING ") .. label
+		end
+		local function scen(x, y, label)
+			x, y = tonumber(x), tonumber(y)
+			if not x or not y then
+				add(false, label .. " xy invalide")
+				return
+			end
+			local n, names, h = sceneryCount(x, y, 40)
+			add(n > 0, label .. " xy=" .. r(x) .. "," .. r(y) .. " terrainH=" .. r(h) .. " decor40m=" .. n .. " " .. table.concat(names, "/"))
+		end
+		if type(tl) == "string" then
+			local g = Group.getByName(tl)
+			add(g and g:isExist() and #g:getUnits() > 0, "groupe " .. tl)
+		elseif type(tl) == "table" then
+			for i = 1, #tl do
+				local e = tl[i]
+				if tag == "Mix" then
+					local name, class = e[1], e[2]
+					if class == "static" then
+						add(StaticObject.getByName(name) ~= nil, "static " .. tostring(name))
+					elseif class == "MapObject" or class == nil or class == "nil" then
+						scen(e[3], e[4], "mapobject " .. tostring(name))
+					else
+						add(Unit.getByName(name) ~= nil, "unit " .. tostring(name))
+					end
+				elseif tag == "Static" then
+					add(StaticObject.getByName(e) ~= nil or StaticObject.getByName(tostring(e) .. "-1") ~= nil, "static " .. tostring(e))
+				elseif tag == "MapObj" then
+					scen(e.x, e.y, "mapobject #" .. i)
+				end
+			end
+		end
+		return rep
+	end
+
+	local function nearest(pts, x, y)
+		local best, bi = nil, 0
+		for i = 1, #pts do
+			local dx, dy = pts[i].x - x, pts[i].y - y
+			local d = math.sqrt(dx * dx + dy * dy)
+			if not best or d < best then best, bi = d, i end
+		end
+		return best, bi
+	end
+
+	local function hasTask(unit, n)
+		local ok, res = pcall(function()
+			local c
+			if n == 1 then c = unit:getGroup():getController() else c = unit:getController() end
+			return c:hasTask()
+		end)
+		if ok then return res end
+		return "?"
+	end
+
+	local function bestPass(rec)
+		local b
+		for i = 1, #rec.passes do
+			if not b or rec.passes[i].dMin < b.dMin then b = rec.passes[i] end
+		end
+		if rec.cur and (not b or rec.cur.dMin < b.dMin) then b = rec.cur end
+		return b
+	end
+
+	---------------------------------------------------------------- verdict
+	local function verdict(rec)
+		local f = {}
+		local nPass = #rec.passes
+		if rec.cur then nPass = nPass + 1 end
+		local dropped = rec.bombs0 - rec.bombs
+
+		if rec.bombs0 == 0 then f[#f + 1] = "NO_BOMBS_AT_START(autres munitions=" .. rec.other0 .. ")" end
+		if rec.nBombTasks == 0 then f[#f + 1] = "NO_ATTACK_TASK(aucune cible valide dans le plan)" end
+		if rec.check and rec.check.missing > 0 then f[#f + 1] = "TARGETS_MISSING(" .. rec.check.missing .. "/" .. rec.check.planned .. ")" end
+		if rec.nBombTasks > 0 and #rec.pts == 0 then f[#f + 1] = "NO_XY_IN_TASKS(distance non mesurable)" end
+		if nPass == 0 and #rec.pts > 0 then f[#f + 1] = "NEVER_NEAR_TARGET(dMin=" .. tostring(r(rec.dMin)) .. "m)" end
+
+		local b = bestPass(rec)
+		if b then
+			if b.dMin > 1500 then f[#f + 1] = "PASS_TOO_FAR(dMin=" .. r(b.dMin) .. "m)" end
+			if rec.cmdAlt and math.abs(b.asl - rec.cmdAlt) > 200 then
+				f[#f + 1] = "ALT_MISMATCH(cmd=" .. r(rec.cmdAlt) .. " reelASL=" .. r(b.asl) .. " reelAGL=" .. r(b.agl) .. " terrain=" .. r(b.asl - b.agl) .. ")"
+			end
+			if b.agl < 150 then f[#f + 1] = "LOW_AGL(" .. r(b.agl) .. "m a dMin)" end
+		end
+
+		if dropped > 0 then
+			f[#f + 1] = "DROPPED " .. dropped .. "/" .. rec.bombs0
+		elseif rec.bombs0 > 0 and nPass >= 1 then
+			f[#f + 1] = "PASSED_NO_DROP(passes=" .. nPass .. ")"
+		end
+		if rec.shots > 0 and dropped == 0 then f[#f + 1] = "SHOT_EVENT_BUT_AMMO_UNCHANGED(" .. rec.shots .. ")" end
+		if rec.bombs > 0 then f[#f + 1] = "WARN_BOMBS_NOT_DROPPED(reste " .. rec.bombs .. "/" .. rec.bombs0 .. ")" end
+
+		if rec.death then
+			f[#f + 1] = "LOST(" .. rec.death.ev .. " AGL=" .. tostring(r(rec.death.agl)) .. " vit=" .. tostring(r(rec.death.spd)) .. " distCible=" .. tostring(r(rec.death.d)) .. " bombes=" .. rec.bombs .. ")"
+		end
+		if rec.lifeMin < 0.99 then
+			local who = {}
+			for i = 1, #rec.hits do who[#who + 1] = rec.hits[i].by .. "/" .. rec.hits[i].wpn end
+			f[#f + 1] = "DAMAGED(vie min " .. r(rec.lifeMin * 100) .. "% par " .. (#who > 0 and table.concat(who, ", ") or "inconnu: collision/sol/ou aucun HIT event") .. ")"
+		end
+		f[#f + 1] = "TURNS(demi-tours=" .. math.floor(rec.turnDeg / 180) .. " cap cumule=" .. r(rec.turnDeg) .. "deg)"
+		f[#f + 1] = "PASSES(" .. nPass .. ")"
+		return table.concat(f, " ; ")
+	end
+
+	---------------------------------------------------------------- rapport fichier
+	local function writeReport(rec)
+		if not MON.report then return end
+		if not (io and io.open and PathDCE and TableSerialization) then
+			if not MON.reportWarned then
+				MON.reportWarned = true
+				log("WARN", "writeReport", "io / PathDCE / TableSerialization indisponible")
+			end
+			return
+		end
+		local ok, err = pcall(function()
+			local dir = PathDCE .. "Debug_InGame\\"
+			if lfs and lfs.mkdir then lfs.mkdir(dir) end
+			local fname = rec.flight:gsub("[%p%c%s]", "_")
+			local path = dir .. "BombMon_" .. fname .. "_" .. rec.n .. ".lua"
+			local f, e = io.open(path, "w")
+			if f then
+				f:write("BombMon_report = " .. TableSerialization(rec, 0))
+				f:close()
+				log("REPORT", path)
+			else
+				log("ERR", "writeReport io.open", tostring(path) .. " : " .. tostring(e))
+			end
+		end)
+		if not ok then log("ERR", "writeReport", err) end
+	end
+
+	local function finish(rec, reason, t)
+		if rec.done then return end
+		rec.done = true
+		rec.endReason = reason
+		rec.tEnd = t
+		rec.verdict = verdict(rec)
+		log("VERDICT", rec.flight, "u" .. rec.n, rec.unit, "fin=" .. reason, "t+" .. r(t - rec.t0) .. "s", rec.verdict)
+		writeReport(rec)
+
+		local fl = MON.flights[rec.flight]
+		if fl then
+			local all, tot0, tot = true, 0, 0
+			for _, rr in pairs(fl.recs) do
+				if not rr.done then all = false end
+				tot0 = tot0 + rr.bombs0
+				tot = tot + rr.bombs
+			end
+			if all then
+				log("FLIGHT_SUMMARY", rec.flight, "bombes larguees " .. (tot0 - tot) .. "/" .. tot0, (tot > 0) and "WARN_BOMBS_NOT_DROPPED" or "ok")
+			end
+		end
+	end
+
+	---------------------------------------------------------------- suivi periodique
+	local function poll(rec, t)
+		if rec.done then return nil end
+		local unit = Unit.getByName(rec.unit)
+		if not unit or not unit:isExist() then
+			finish(rec, "UNIT_GONE", t)
+			return nil
+		end
+
+		local p = unit:getPoint()
+		local h = land.getHeight({ x = p.x, y = p.z })
+		local agl = p.y - h
+		local v = unit:getVelocity()
+		local spd = math.sqrt(v.x * v.x + v.y * v.y + v.z * v.z)
+		local pos = unit:getPosition()
+		local hdg = math.deg(math.atan2(pos.x.z, pos.x.x)) % 360
+
+		local d, ti = nil, 0
+		if #rec.pts > 0 then d, ti = nearest(rec.pts, p.x, p.z) end
+		if d and (not rec.dMin or d < rec.dMin) then rec.dMin = d end
+
+		-- bombes restantes / largage
+		local _, bombs = readAmmo(unit)
+		if bombs < rec.bombs then
+			local drop = { t = r(t - rec.t0, 1), n = rec.bombs - bombs, d = r(d), agl = r(agl), asl = r(p.y), spd = r(spd), x = r(p.x), y = r(p.z) }
+			rec.drops[#rec.drops + 1] = drop
+			rec.bombs = bombs
+			log("DROP", rec.flight, "u" .. rec.n, rec.unit, "n=" .. drop.n, "reste=" .. bombs, "distCible=" .. tostring(drop.d), "AGL=" .. drop.agl, "ASL=" .. drop.asl, "vit=" .. drop.spd)
+			writeReport(rec)
+		end
+
+		-- virages (cumul des variations de cap, une fois proche de la zone)
+		if d and d < MON.R_NEAR and not rec.nearSince then rec.nearSince = t end
+		if rec.nearSince and rec.lastHdg then
+			local dh = ((hdg - rec.lastHdg + 540) % 360) - 180
+			rec.turnDeg = rec.turnDeg + math.abs(dh)
+		end
+		rec.lastHdg = hdg
+
+		-- passes (hysteresis R_IN / R_OUT)
+		if d then
+			if not rec.cur and d < MON.R_IN then
+				rec.cur = { t = r(t - rec.t0, 1), bombsIn = bombs, dMin = d, agl = agl, asl = p.y, spd = spd, vs = v.y, tgt = ti, tmin = t }
+			elseif rec.cur then
+				if d < rec.cur.dMin then
+					rec.cur.dMin, rec.cur.agl, rec.cur.asl, rec.cur.spd, rec.cur.vs, rec.cur.tgt, rec.cur.tmin = d, agl, p.y, spd, v.y, ti, t
+				end
+				if d > MON.R_OUT then
+					local c = rec.cur
+					c.bombsOut = bombs
+					c.hasTask = hasTask(unit, rec.n)
+					c.dMin, c.agl, c.asl, c.spd, c.vs = r(c.dMin), r(c.agl), r(c.asl), r(c.spd), r(c.vs)
+					rec.passes[#rec.passes + 1] = c
+					rec.cur = nil
+					log("PASS", rec.flight, "u" .. rec.n, rec.unit, "passe#" .. #rec.passes, "dMin=" .. c.dMin, "AGL=" .. c.agl, "ASL=" .. c.asl, "vit=" .. c.spd, "vz=" .. c.vs,
+						"bombes " .. c.bombsIn .. "->" .. c.bombsOut, "cibleTaskRestante=" .. tostring(c.hasTask), "cmdAlt=" .. tostring(rec.cmdAlt))
+					writeReport(rec)
+				end
+			end
+		end
+
+		-- degats
+		local life, life0 = unit:getLife(), rec.life0
+		if life0 and life0 > 0 then
+			local ratio = life / life0
+			if ratio < rec.lifeMin - 0.01 then
+				rec.lifeMin = ratio
+				log("DAMAGE", rec.flight, "u" .. rec.n, rec.unit, "vie=" .. r(ratio * 100) .. "%", "AGL=" .. r(agl), "distCible=" .. tostring(r(d)))
+				writeReport(rec)
+			end
+		end
+
+		-- trace compacte pres de la cible
+		if d and d < 8000 and #rec.samples < 300 then
+			rec.samples[#rec.samples + 1] = { t = r(t - rec.t0, 1), d = r(d), agl = r(agl), spd = r(spd), hdg = r(hdg), b = bombs }
+		end
+		rec.last = { t = t, d = d, agl = agl, spd = spd }
+
+		-- a quitte la zone (RTB) : on previent une fois
+		if d and rec.nearSince and d > MON.R_LEFT and not rec.leftWarned then
+			rec.leftWarned = true
+			log("LEFT_AREA", rec.flight, "u" .. rec.n, rec.unit, "bombes " .. rec.bombs .. "/" .. rec.bombs0, (rec.bombs > 0) and "WARN_BOMBS_NOT_DROPPED" or "ok", "passes=" .. #rec.passes)
+			writeReport(rec)
+		end
+
+		-- fins
+		if not unit:inAir() and (t - rec.t0) > 60 then
+			finish(rec, "LANDED", t)
+			return nil
+		end
+		if (t - rec.t0) > MON.MAX_TIME then
+			finish(rec, "TIMEOUT", t)
+			return nil
+		end
+		if d and d < MON.R_NEAR * 0.7 then return t + MON.POLL_NEAR end
+		return t + MON.POLL_FAR
+	end
+
+	---------------------------------------------------------------- point d'entree des hooks
+	-- BombMon.Push(flightName, n, comboTask, tag, targetList)
+	local function push(flightName, n, comboTask, tag, targetList)
+		if not MON.enabled then return end
+		local grp = Group.getByName(flightName)
+		local unit = grp and grp:getUnit(n)
+		if not unit then
+			log("PUSH", flightName, "u" .. tostring(n), "ERR unite introuvable")
+			return
+		end
+		local now = timer.getTime()
+		local uname = unit:getName()
+
+		local old = MON.units[uname]
+		if old and not old.done then finish(old, "REPUSH", now) end
+
+		local pts, nBomb, cmdAlt, nTasks = targetsFromTasks(comboTask)
+
+		local fl = MON.flights[flightName]
+		if not fl then
+			fl = { recs = {}, tag = tag, t0 = now, wp = attackWpInfo(flightName), check = checkPlanned(tag, targetList) }
+			MON.flights[flightName] = fl
+			log("PLAN", flightName, "tag=" .. tag, "cibles prevues=" .. fl.check.planned, "absentes=" .. fl.check.missing)
+			for i = 1, #fl.check.lines do log("PLAN", flightName, fl.check.lines[i]) end
+			if fl.wp then
+				log("PLAN", flightName, "wp Attack #" .. fl.wp.num, "alt=" .. tostring(fl.wp.alt), "alt_type=" .. tostring(fl.wp.alt_type), "vit=" .. tostring(fl.wp.speed))
+			else
+				log("PLAN", flightName, "wp Attack introuvable (nom different ?)")
+			end
+		end
+
+		local ammoList, bombs, other = readAmmo(unit)
+		local hMin, hMax
+		for i = 1, #pts do
+			local hh = land.getHeight({ x = pts[i].x, y = pts[i].y })
+			if not hMin or hh < hMin then hMin = hh end
+			if not hMax or hh > hMax then hMax = hh end
+		end
+		local pl = nil
+		if unit.getPlayerName then pl = unit:getPlayerName() end
+
+		local rec = {
+			flight = flightName, n = n, unit = uname, utype = unit:getTypeName(), tag = tag, player = pl,
+			t0 = now, nTasks = nTasks, nBombTasks = nBomb, nPlanned = fl.check.planned,
+			pts = pts, cmdAlt = cmdAlt, tgtHmin = hMin, tgtHmax = hMax, wp = fl.wp, check = fl.check,
+			ammo0 = ammoList, bombs0 = bombs, other0 = other, bombs = bombs,
+			life0 = unit:getLife0(), lifeMin = 1,
+			passes = {}, drops = {}, hits = {}, samples = {}, shots = 0,
+			turnDeg = 0,
+		}
+		MON.units[uname] = rec
+		fl.recs[uname] = rec
+
+		local am = {}
+		for i = 1, #ammoList do am[#am + 1] = ammoList[i].n .. "x" .. ammoList[i].name .. "(cat" .. tostring(ammoList[i].cat) .. ")" end
+		log("PUSH", flightName, "u" .. n, uname, rec.utype, "tag=" .. tag, "tasks=" .. nTasks, "tachesAttaque=" .. nBomb .. "/" .. fl.check.planned,
+			"cmdAlt=" .. tostring(cmdAlt), "terrainCible=" .. tostring(r(hMin)) .. ".." .. tostring(r(hMax)), "bombes=" .. bombs, "autres=" .. other)
+		log("AMMO", flightName, "u" .. n, table.concat(am, " ; "))
+		if nBomb == 0 then log("WARN", flightName, "u" .. n, "AUCUNE TACHE D'ATTAQUE dans le ComboTask (cibles absentes ?)") end
+		if bombs == 0 then log("WARN", flightName, "u" .. n, "AUCUNE BOMBE (cat 3) detectee dans getAmmo, voir ligne AMMO") end
+
+		timer.scheduleFunction(poll, rec, now + 1)
+	end
+
+	function MON.Push(...)
+		local ok, err = pcall(push, ...)
+		if not ok then env.info("DCE_BOMBMON|ERR|Push|" .. tostring(err)) end
+	end
+
+	---------------------------------------------------------------- evenements DCS
+	local function unitName(o)
+		if not o then return nil end
+		local ok, nm = pcall(function() return o:getName() end)
+		if ok then return nm end
+		return nil
+	end
+	local function typeName(o)
+		if not o then return "?" end
+		local ok, nm = pcall(function() return o:getTypeName() end)
+		if ok and nm then return nm end
+		return "?"
+	end
+
+	local function onEvent(e)
+		if not MON.enabled or not e then return end
+		local E = world.event
+		local id = e.id
+
+		if id == E.S_EVENT_HIT then
+			local rec = MON.units[unitName(e.target) or ""]
+			if rec and not rec.done then
+				local h = { t = r(timer.getTime() - rec.t0, 1), by = (unitName(e.initiator) or "?") .. "[" .. typeName(e.initiator) .. "]", wpn = typeName(e.weapon) }
+				rec.hits[#rec.hits + 1] = h
+				log("HIT", rec.flight, "u" .. rec.n, rec.unit, "par=" .. h.by, "arme=" .. h.wpn, "t+" .. h.t)
+			end
+
+		elseif id == E.S_EVENT_SHOT then
+			local rec = MON.units[unitName(e.initiator) or ""]
+			if rec and not rec.done then
+				rec.shots = rec.shots + 1
+				log("SHOT", rec.flight, "u" .. rec.n, rec.unit, "arme=" .. typeName(e.weapon), "t+" .. r(timer.getTime() - rec.t0, 1))
+			end
+
+		elseif id == E.S_EVENT_CRASH or id == E.S_EVENT_DEAD or id == E.S_EVENT_PILOT_DEAD or id == E.S_EVENT_EJECTION then
+			local rec = MON.units[unitName(e.initiator) or ""]
+			if rec and not rec.done then
+				local evn = (id == E.S_EVENT_CRASH and "CRASH") or (id == E.S_EVENT_DEAD and "DEAD") or (id == E.S_EVENT_PILOT_DEAD and "PILOT_DEAD") or "EJECTION"
+				local l = rec.last or {}
+				rec.death = { ev = evn, t = r(timer.getTime() - rec.t0, 1), agl = l.agl, spd = l.spd, d = l.d }
+				finish(rec, evn, timer.getTime())
+			end
+
+		elseif id == E.S_EVENT_LAND then
+			local rec = MON.units[unitName(e.initiator) or ""]
+			if rec and not rec.done and (timer.getTime() - rec.t0) > 30 then
+				finish(rec, "LAND_EVENT", timer.getTime())
+			end
+		end
+	end
+
+	local handler = {}
+	function handler:onEvent(e)
+		local ok, err = pcall(onEvent, e)
+		if not ok then env.info("DCE_BOMBMON|ERR|onEvent|" .. tostring(err)) end
+	end
+	if not MON.handlerAdded then
+		MON.handlerAdded = true
+		world.addEventHandler(handler)
+	end
+
+	env.info("DCE_BOMBMON|READY|monitoring bombardement actif (BombMon.enabled=" .. tostring(MON.enabled) .. ")")
+end
+-- ====================================================================================
+-- BOMBMON END
+-- ====================================================================================
+
+
 --TODO encore utile?
 local baseFullName =
 {
@@ -22,6 +530,39 @@ local baseFullName =
 	["Mineralnye"]  = "Mineralnye Vody";
 	["Tbilisi"]  = "Tbilisi-Lochini";
 }
+
+-- AJOUT ICI (debut) : helper altitude RADIO -> ASL, a placer AVANT la fonction (ex: juste avant "----- attack group -----")
+--DCS attend une altitude barometrique (ASL) pour la tache Bombing. Si le waypoint "Attack" est en RADIO (AGL), on ajoute l'altitude du terrain a la cible
+local attackAltIsRadio = {} -- cache [flightName] = true/false
+local function AttackAltASL(flightName, x, y, attackAlt)
+	local alt = tonumber(attackAlt)
+	if not alt then return nil end
+
+	local isRadio = attackAltIsRadio[flightName]
+	if isRadio == nil then
+		isRadio = false
+		local mg = MissGroupByName[flightName]
+		local pts = mg and mg.route and mg.route.points
+		if pts then
+			for w = 1, #pts do
+				if pts[w].name == "Attack" then
+					isRadio = (pts[w].alt_type == "RADIO")
+					break
+				end
+			end
+		end
+		attackAltIsRadio[flightName] = isRadio
+	end
+
+	if isRadio then
+		local px, py = tonumber(x), tonumber(y)
+		if px and py then
+			return alt + land.getHeight({ x = px, y = py })
+		end
+	end
+	return alt
+end
+-- AJOUT ICI (fin)
 
 ----- attack group -----
 --allows each wingman of a flight to attack its own target in a vahicle/ship group simultaneously, then proceed to Egress point to join up (flight would not climb during egress if wingmen would joing leader imediately after attack)
@@ -42,18 +583,23 @@ function CustomGroupAttack(flightName, targetName, expend, weaponType, attackTyp
 		local arg2_n = arg[3]
 		local current_time = timer.getTime()
 
-		if campL.debug then
-			--export custom mission log
-			local logStr = "ComboTask = " .. TableSerialization(arg2_ComboTask, 0)
-			local flightNameClean = flightName:gsub('[%p%c%s]', '_')
-			local logFile = io.open(PathDCE.."Debug\\"..flightNameClean.."_"..arg2_n.."_".. "CustomGroupAttack".."_"..tostring(current_time)..".lua", "w")
-			if logFile then
-				logFile:write(logStr)
-				logFile:close()
-			else
-				env.info("DCE_CustomGroupAttack: Failed to open log file for writing.")
-			end
-		end
+        if campL.debug then
+            --export custom mission log
+            local logStr = "ComboTask = " .. TableSerialization(arg2_ComboTask, 0)
+            local flightNameClean = flightName:gsub('[%p%c%s]', '_')
+            local logFile = io.open(
+            PathDCE ..
+            "Debug\\" .. flightNameClean .. "_" .. arg2_n ..
+            "_" .. "CustomGroupAttack" .. "_" .. tostring(current_time) .. ".lua", "w")
+            if logFile then
+                logFile:write(logStr)
+                logFile:close()
+            else
+                env.info("DCE_CustomGroupAttack: Failed to open log file for writing.")
+            end
+        end
+		
+		if BombMon then BombMon.Push(flightName, arg2_n, arg2_ComboTask, "Mix", targetName) end -- AJOUT ICI (monitoring, inoffensif si le bloc BombMon est absent)
 
 		arg2_Cntrl:pushTask(arg2_ComboTask)									--push task to front of task list	
 
@@ -132,6 +678,11 @@ function CustomGroupAttack(flightName, targetName, expend, weaponType, attackTyp
                     num = num - #target
                 end
 
+				local targetTempPos = {
+					x = target[num]:getPoint().x,
+					y = target:getPoint().z,
+				}
+
                 -- env.info("DCE_CustomGroupAttack num? |"..tostring(num))
 
                 local task_entry = { --define attack task
@@ -140,8 +691,8 @@ function CustomGroupAttack(flightName, targetName, expend, weaponType, attackTyp
                     ["id"] = "Bombing",
                     ["number"] = #comboTask.params.tasks + 1,
                     ["params"] = {
-                        ["x"] = target[num]:getPoint().x,
-                        ["y"] = target[num]:getPoint().z,
+						["x"] = targetTempPos.x,
+						["y"] = targetTempPos.y,
                         ["expend"] = expend,
                         ["weaponType"] = tonumber(weaponType),
                         ["groupAttack"] = false,
@@ -150,7 +701,8 @@ function CustomGroupAttack(flightName, targetName, expend, weaponType, attackTyp
                         ["attackQty"] = 1,
                         -- ["altitudeEdited"] = true,
 						["altitudeEnabled"] = not isHelo,
-						["altitude"] = (not isHelo) and tonumber(attackAlt) or nil,
+						-- ["altitude"] = (not isHelo) and tonumber(attackAlt) or nil,
+						["altitude"] = (not isHelo) and AttackAltASL(flightName, targetTempPos.x, targetTempPos.y, attackAlt) or nil, -- AJOUT ICI (remplace tonumber(attackAlt) : RADIO -> ASL)
                         ["directionEnabled"] = false,
                         ["direction"] = 0,
                     },
@@ -246,6 +798,8 @@ function CustomStaticAttack(flightName, targetList, expend, weaponType, attackTy
 			end
 		end
 
+        if BombMon then BombMon.Push(flightName, n, comboTask, "Mix", targetList) end -- AJOUT ICI (monitoring, inoffensif si le bloc BombMon est absent)
+		
 		cntrl:pushTask(comboTask)									--push task to front of task list	
 
 		env.info("DCE_CustomStaticAttack | fin")
@@ -368,6 +922,11 @@ function CustomStaticAttack(flightName, targetList, expend, weaponType, attackTy
 			end
 
 			if staticTemp then							--make sure that static object still exists
+			
+				local targetTempPos = {
+					x = staticTemp:getPoint().x,
+					y = staticTemp:getPoint().z,
+				}
 
 				-- local targetID = StaticObject.getByName(TargetList[num]):getID()	--get static object ID
 				local targetID = staticTemp:getID()	--get static object ID
@@ -378,8 +937,8 @@ function CustomStaticAttack(flightName, targetList, expend, weaponType, attackTy
 					["id"] = idTypeStrike,
 					["number"] = #ComboTask.params.tasks + 1,
 					["params"] = {
-						["x"] = staticTemp:getPoint().x,
-						["y"] = staticTemp:getPoint().z,
+						["x"] = targetTempPos.x,
+						["y"] = targetTempPos.y,
 						["expend"] = expend,
 						["weaponType"] = tonumber(weaponType),
 						["groupAttack"] = false,
@@ -388,7 +947,8 @@ function CustomStaticAttack(flightName, targetList, expend, weaponType, attackTy
 						["attackQty"] = 1,
 						-- ["altitudeEdited"] = true,
 						["altitudeEnabled"] = not isHelo,
-						["altitude"] = (not isHelo) and tonumber(attackAlt) or nil,
+                        -- ["altitude"] = (not isHelo) and tonumber(attackAlt) or nil,
+						["altitude"] = (not isHelo) and AttackAltASL(flightName, targetTempPos.x, targetTempPos.y, attackAlt) or nil, -- AJOUT ICI (remplace tonumber(attackAlt) : RADIO -> ASL)
 						["directionEnabled"] = false,
 						["direction"] = 0,
 					},
@@ -436,8 +996,7 @@ end
 ----- attack multiple all class objects -----
 --allows each wingman of a flight to attack its own individual target simultaneously, then proceed to Egress point to join up (flight would not climb during egress if wingmen would joing leader imediately after attack)
 function CustomMixClassAttack(flightName, targetList, expend, weaponType, attackType, attackAlt, id_task)
-	
-    env.info("DCE_CustomMixClassAttack | start| " .. tostring(flightName))
+	env.info("DCE_CustomMixClassAttack | start| " .. tostring(flightName))
 
 
 	--{cntrl, comboTask, n}
@@ -451,7 +1010,9 @@ function CustomMixClassAttack(flightName, targetList, expend, weaponType, attack
 			--export custom mission log
 			local logStr = "ComboTask = " .. TableSerialization(comboTask, 0)
 			local flightNameClean = flightName:gsub('[%p%c%s]', '_')
-			local logFile = io.open(PathDCE.."Debug\\"..flightNameClean.."_"..n.."_".. "CustomMixClasscAttack_"..tostring(current_time)..".lua", "w")
+			local logFile = io.open(
+			PathDCE .. "Debug\\" ..
+			flightNameClean .. "_" .. n .. "_" .. "CustomMixClasscAttack_" .. tostring(current_time) .. ".lua", "w")
 			if logFile then
 				logFile:write(logStr)
 				logFile:close()
@@ -460,20 +1021,22 @@ function CustomMixClassAttack(flightName, targetList, expend, weaponType, attack
 			end
 		end
 
-		cntrl:pushTask(comboTask)									--push task to front of task list	
+		if BombMon then BombMon.Push(flightName, n, comboTask, "Mix", targetList) end -- AJOUT ICI (monitoring, inoffensif si le bloc BombMon est absent)
+
+		cntrl:pushTask(comboTask)                                               --push task to front of task list
 
 		-- env.info("DCE_CustomMixClassAttack | fin")
 	end
 
-	local idTypeStrike  = "Bombing"
-	-- if id_task == "CAS" then												--  M54_a		
-	-- 	idTypeStrike  = "AttackUnit"  --TODO a confirmer que cela fonctionne sur un static	
+	local idTypeStrike = "Bombing"
+	-- if id_task == "CAS" then										--  M54_a
+	-- 	idTypeStrike  = "AttackUnit"  --TODO a confirmer que cela fonctionne sur un static
 	-- end
 
-	if attackCounter[targetList[1]] then									--counter with number of flights that have already attacked this target
-		attackCounter[targetList[1]] = attackCounter[targetList[1]] + 1		--increase counter by one
-	else																	--no flight has attacked this target yet
-		attackCounter[targetList[1]] = 1									--set to one
+	if attackCounter[targetList[1]] then                          --counter with number of flights that have already attacked this target
+		attackCounter[targetList[1]] = attackCounter[targetList[1]] + 1 --increase counter by one
+	else                                                          --no flight has attacked this target yet
+		attackCounter[targetList[1]] = 1                          --set to one
 	end
 	local AttackN = attackCounter[targetList[1]]
 
@@ -483,21 +1046,21 @@ function CustomMixClassAttack(flightName, targetList, expend, weaponType, attack
 		attackType = nil
 	end
 
-	local flight = Group.getByName(flightName)						--get group of attacking flight
-	local wingman = flight:getUnits()								--get list of units from attacking flights
+	local flight = Group.getByName(flightName) --get group of attacking flight
+	local wingman = flight:getUnits()       --get list of units from attacking flights
 
 	local EgressWP
-	for coalition_name,coal in pairs(env.mission.coalition) do
+	for coalition_name, coal in pairs(env.mission.coalition) do
 		local stop = false
-		for country_n,country in pairs(coal.country) do
+		for country_n, country in pairs(coal.country) do
 			if country.plane then
-				for group_n,group in pairs(country.plane.group) do
+				for group_n, group in pairs(country.plane.group) do
 					-- if flightName == env.getValueDictByKey(group.name) then								--find group in env.mission
 					if flightName == group.name then
-						for w = 1, #group.route.points do												--iterate through all group waypoints
+						for w = 1, #group.route.points do --iterate through all group waypoints
 							-- if string.find(env.getValueDictByKey(group.route.points[w].name), "Egress") then		--find egress waypoint
 							if string.find(group.route.points[w].name, "Egress") then
-								EgressWP = group.route.points[w]										--store Egress waypoint
+								EgressWP = group.route.points[w] --store Egress waypoint
 								stop = true
 								break
 							end
@@ -509,13 +1072,13 @@ function CustomMixClassAttack(flightName, targetList, expend, weaponType, attack
 				end
 			end
 			if country.helicopter then
-				for group_n,group in pairs(country.helicopter.group) do
+				for group_n, group in pairs(country.helicopter.group) do
 					-- if flightName == env.getValueDictByKey(group.name) then								--find group in env.mission
 					if flightName == group.name then
-						for w = 1, #group.route.points do												--iterate through all group waypoints
+						for w = 1, #group.route.points do --iterate through all group waypoints
 							-- if string.find(env.getValueDictByKey(group.route.points[w].name), "Egress") then		--find egress waypoint
 							if string.find(group.route.points[w].name, "Egress") then
-								EgressWP = group.route.points[w]										--store Egress waypoint
+								EgressWP = group.route.points[w] --store Egress waypoint
 								stop = true
 								break
 							end
@@ -535,146 +1098,146 @@ function CustomMixClassAttack(flightName, targetList, expend, weaponType, attack
 		end
 	end
 
-    local isHelo = wingman[1] and wingman[1]:getDesc().category == Unit.Category.HELICOPTER
+	local isHelo = wingman[1] and wingman[1]:getDesc().category == Unit.Category.HELICOPTER
 
-	env.info("DCE_ATTACK_ALT|" .. tostring(flightName) .. "|helo=" .. tostring(isHelo) .. "|attackAlt=" .. tostring(attackAlt))
-	
-    for n = 1, #wingman do                                 --iterate through all aircraft in flight
-        local cntrl
-        if n == 1 then                                     --for leader
-            cntrl = flight:getController()                 --get controller of group
-        else                                               --for wingmen
-            cntrl = wingman[n]:getController()             --get controller of individual aircraft in flight
-            cntrl:setOption(AI.Option.Air.id.REACTION_ON_THREAT, 2) --set to evade fire again, as controller for individual unit does not take over options from parent group
-        end
+	env.info("DCE_ATTACK_ALT|" ..
+	tostring(flightName) .. "|helo=" .. tostring(isHelo) .. "|attackAlt=" .. tostring(attackAlt))
 
-        local comboTask = { --define combo task to hold multiple attack tasks
-            id = 'ComboTask',
-            params = {
-                tasks = {},
-            },
-        }
+	for n = 1, #wingman do                                          --iterate through all aircraft in flight
+		local cntrl
+		if n == 1 then                                              --for leader
+			cntrl = flight:getController()                          --get controller of group
+		else                                                        --for wingmen
+			cntrl = wingman[n]:getController()                      --get controller of individual aircraft in flight
+			cntrl:setOption(AI.Option.Air.id.REACTION_ON_THREAT, 2) --set to evade fire again, as controller for individual unit does not take over options from parent group
+		end
 
-        for t = 1, #targetList do --iterate thourgh targets
-            --each wingman gets one attack task for each target	
-            local num = t + math.ceil((n - 1) * (#targetList / #wingman)) --distribute target numbers across flight
-            num = num + AttackN - 1                              --increase target number to adjust for previous attacks
-            while num > #targetList do
-                num = num - #targetList
-            end
+		local comboTask = { --define combo task to hold multiple attack tasks
+			id = 'ComboTask',
+			params = {
+				tasks = {},
+			},
+		}
 
-            local targetName = targetList[num][1]
-            local targetClass = targetList[num][2]
-            local targetX = tostring(targetList[num][3])
-            local targetY = tostring(targetList[num][4])
-            local targetTemp = false
-            local targetTempPos = {}
-            local targetID
+		for t = 1, #targetList do                                         --iterate thourgh targets
+			--each wingman gets one attack task for each target
+			local num = t + math.ceil((n - 1) * (#targetList / #wingman)) --distribute target numbers across flight
+			num = num + AttackN - 1                                       --increase target number to adjust for previous attacks
+			while num > #targetList do
+				num = num - #targetList
+			end
 
-            -- env.info("DCE_CustomMixClassAttack :targetName AA |"..tostring(targetName).."|targetClass: "..tostring(targetClass))
+			local targetName = targetList[num][1]
+			local targetClass = targetList[num][2]
+			local targetX = tostring(targetList[num][3])
+			local targetY = tostring(targetList[num][4])
+			local targetTemp = false
+			local targetTempPos = {}
+			local targetID
 
-            if targetClass == "static" then
-                targetTemp = StaticObject.getByName(targetName)
-                if targetTemp then
-                    targetTempPos = {
-                        x = targetTemp:getPoint().x,
-                        y = targetTemp:getPoint().z,
-                    }
-                    -- idTypeStrike  = "AttackUnit"
-                    -- targetID = targetTemp:getID()
+			-- env.info("DCE_CustomMixClassAttack :targetName AA |"..tostring(targetName).."|targetClass: "..tostring(targetClass))
 
-                    idTypeStrike  = "Bombing"
+			if targetClass == "static" then
+				targetTemp = StaticObject.getByName(targetName)
+				if targetTemp then
+					targetTempPos = {
+						x = targetTemp:getPoint().x,
+						y = targetTemp:getPoint().z,
+					}
+					-- idTypeStrike  = "AttackUnit"
+					-- targetID = targetTemp:getID()
 
-                    -- env.info("DCE_CustomMixClassAttack static found BB1 |"..tostring(targetName).."|")
-                    -- _affiche(targetTemp, "targetName StaticObject.getByName")
-                end
-            elseif (targetClass == "MapObject" or targetClass == nil or targetClass == "nil") then
-                targetTempPos = {
-                    x = targetX,
-                    y = targetY,
-                }
-                targetTemp    = true
-                idTypeStrike  = "Bombing"
+					idTypeStrike  = "Bombing"
 
-                -- env.info("DCE_CustomMixClassAttack MapObject found BB2 |"..tostring(targetName).."|")
-            elseif targetClass == "nil" then
-                targetTempPos = {
-                    x = targetX,
-                    y = targetY,
-                }
-                targetTemp    = true
-                idTypeStrike  = "Bombing"
+					-- env.info("DCE_CustomMixClassAttack static found BB1 |"..tostring(targetName).."|")
+					-- _affiche(targetTemp, "targetName StaticObject.getByName")
+				end
+			elseif (targetClass == "MapObject" or targetClass == nil or targetClass == "nil") then
+				targetTempPos = {
+					x = targetX,
+					y = targetY,
+				}
+				targetTemp    = true
+				idTypeStrike  = "Bombing"
 
-                -- env.info("DCE_CustomMixClassAttack MapObject found BB22 |"..tostring(targetName).."|")
-            else --if targetClass == "vehicle" then
-                targetTemp = Unit.getByName(targetName)
-                if targetTemp then
-                    targetTempPos = {
-                        x = targetTemp:getPoint().x,
-                        y = targetTemp:getPoint().z,
-                    }
-                    -- idTypeStrike  = "AttackUnit"
-                    -- targetID = targetTemp:getID()
+				-- env.info("DCE_CustomMixClassAttack MapObject found BB2 |"..tostring(targetName).."|")
+			elseif targetClass == "nil" then
+				targetTempPos = {
+					x = targetX,
+					y = targetY,
+				}
+				targetTemp    = true
+				idTypeStrike  = "Bombing"
 
-                    idTypeStrike  = "Bombing"
+				-- env.info("DCE_CustomMixClassAttack MapObject found BB22 |"..tostring(targetName).."|")
+			else --if targetClass == "vehicle" then
+				targetTemp = Unit.getByName(targetName)
+				if targetTemp then
+					targetTempPos = {
+						x = targetTemp:getPoint().x,
+						y = targetTemp:getPoint().z,
+					}
+					-- idTypeStrike  = "AttackUnit"
+					-- targetID = targetTemp:getID()
 
-                    -- env.info("DCE_CustomMixClassAttack vehicle found BB3 |"..tostring(targetName).."|")
-                end
-            end
+					idTypeStrike  = "Bombing"
 
-            if targetTemp then --make sure that static object still exists
-                -- env.info("DCE_CustomMixClassAttack: DD1 ")
+					-- env.info("DCE_CustomMixClassAttack vehicle found BB3 |"..tostring(targetName).."|")
+				end
+			end
 
-                local task_entry = { --define attack task
-                    ["enabled"] = true,
-                    ["auto"] = false,
-                    ["id"] = idTypeStrike,
-                    ["number"] = #comboTask.params.tasks + 1,
-                    ["name"] = "task: " .. tostring(id_task) .. " class: " .. tostring(targetClass),
-                    ["params"] = {
-                        ["x"] = targetTempPos.x,
-                        ["y"] = targetTempPos.y,
-                        ["expend"] = expend,
-                        ["weaponType"] = tonumber(weaponType),
-                        ["groupAttack"] = false,
-                        ["attackType"] = attackType,
-                        ["attackQtyLimit"] = false,
-                        ["attackQty"] = 1,
-                        -- ["altitudeEdited"] = true,
-                        ["altitudeEnabled"] = not isHelo,
-                        ["altitude"] = (not isHelo) and tonumber(attackAlt) or nil,
-                        ["directionEnabled"] = false,
-                        ["direction"] = 0,
-                    },
-                }
+			if targetTemp then --make sure that static object still exists
+				-- env.info("DCE_CustomMixClassAttack: DD1 ")
 
-                --auto expend
-                if idTypeStrike == "AttackUnit" then
-                    task_entry["id"] = "AttackUnit"
-                    task_entry.params["unitId"] = tonumber(targetID)
-                    task_entry.params["attackQtyLimit"] = false
-                    task_entry.params["x"] = nil
-                    task_entry.params["y"] = nil
-                end
+				local task_entry = { --define attack task
+					["enabled"] = true,
+					["auto"] = false,
+					["id"] = idTypeStrike,
+					["number"] = #comboTask.params.tasks + 1,
+					["name"] = "task: " .. tostring(id_task) .. " class: " .. tostring(targetClass),
+					["params"] = {
+						["x"] = targetTempPos.x,
+						["y"] = targetTempPos.y,
+						["expend"] = expend,
+						["weaponType"] = tonumber(weaponType),
+						["groupAttack"] = false,
+						["attackType"] = attackType,
+						["attackQtyLimit"] = false,
+						["attackQty"] = 1,
+						-- ["altitudeEdited"] = true,
+						["altitudeEnabled"] = not isHelo,
+						["altitude"] = (not isHelo) and AttackAltASL(flightName, targetTempPos.x, targetTempPos.y, attackAlt) or nil,                                 -- AJOUT ICI (remplace tonumber(attackAlt) : RADIO -> ASL)
+						["directionEnabled"] = false,
+						["direction"] = 0,
+					},
+				}
 
-                -- ["stopCondition"] =
-                -- {
-                -- 	["time"] = tonumber(UntilTime),
-                -- 	-- ["duration"] = tonumber(var_duration),
-                -- }
+				--auto expend
+				if idTypeStrike == "AttackUnit" then
+					task_entry["id"] = "AttackUnit"
+					task_entry.params["unitId"] = tonumber(targetID)
+					task_entry.params["attackQtyLimit"] = false
+					task_entry.params["x"] = nil
+					task_entry.params["y"] = nil
+				end
 
-                -- env.info("DCE_CustomMixClassAttack: CustomStaticAttack DD |"..tostring(flightName).."| |"..tostring(task_entry["id"]))
+				-- ["stopCondition"] =
+				-- {
+				-- 	["time"] = tonumber(UntilTime),
+				-- 	-- ["duration"] = tonumber(var_duration),
+				-- }
 
-                table.insert(comboTask.params.tasks, task_entry)
-            end
-        end
+				-- env.info("DCE_CustomMixClassAttack: CustomStaticAttack DD |"..tostring(flightName).."| |"..tostring(task_entry["id"]))
 
-        execute({ cntrl, comboTask, n })
-		
-    end
-	
-	
+				table.insert(comboTask.params.tasks, task_entry)
+			end
+		end
+
+		execute({ cntrl, comboTask, n })
+	end
 end
+
+
 ----- attack multiple map objects -----
 --allows each wingman of a flight to attack its own individual target simultaneously, then proceed to Egress point to join up (flight would not climb during egress if wingmen would joing leader imediately after attack)
 function CustomMapObjectAttack(flightName, targetList, expend, weaponType, attackType, attackAlt, id_task)
@@ -685,13 +1248,13 @@ function CustomMapObjectAttack(flightName, targetList, expend, weaponType, attac
 
 	local function execute(arg)
 		local cntrl = arg[1]
-		local ComboTask = arg[2]
+		local comboTask = arg[2]
 		local n = arg[3]
 		local current_time = timer.getTime()
 
 		if campL.debug then
 			--export custom mission log
-			local logStr = "ComboTask = " .. TableSerialization(ComboTask, 0)
+			local logStr = "ComboTask = " .. TableSerialization(comboTask, 0)
 			local FlightNameClean = flightName:gsub('[%p%c%s]', '_')
 			local logFile = io.open(PathDCE.."Debug\\"..FlightNameClean.."_"..n.."_CustomMapObjectAttack_"..tostring(current_time)..".lua", "w")
 			if logFile then
@@ -702,7 +1265,9 @@ function CustomMapObjectAttack(flightName, targetList, expend, weaponType, attac
 			end
 		end
 
-		cntrl:pushTask(ComboTask)									--push task to front of task list	
+		if BombMon then BombMon.Push(flightName, n, comboTask, "Mix", targetList) end -- AJOUT ICI (monitoring, inoffensif si le bloc BombMon est absent)
+
+		cntrl:pushTask(comboTask)									--push task to front of task list	
 
 		env.info("DCE_CustomMapObjectAttack | fin")
 	end
@@ -803,14 +1368,19 @@ function CustomMapObjectAttack(flightName, targetList, expend, weaponType, attac
 				num = num - #targetList
 			end
 
+			local targetTempPos = {
+				x = targetList[num].x,
+				y = targetList[num].y,
+			}
+
 			local task_entry = {									--define attack task
 				["enabled"] = true,
 				["auto"] = false,
 				["id"] = idTypeStrike,
 				["number"] = #ComboTask.params.tasks + 1,
 				["params"] = {
-					["x"] = targetList[num].x,
-					["y"] = targetList[num].y,
+					["x"] = targetTempPos.x,
+					["y"] = targetTempPos.y,
 					["expend"] = expend,
 					["weaponType"] = tonumber(weaponType),
 					["groupAttack"] = false,
@@ -819,7 +1389,8 @@ function CustomMapObjectAttack(flightName, targetList, expend, weaponType, attac
 					["attackQty"] = 1,
 					["altitudeEdited"] = not isHelo,
 					["altitudeEnabled"] = not isHelo,
-					["altitude"] = (not isHelo) and tonumber(attackAlt) or nil,
+                    -- ["altitude"] = (not isHelo) and tonumber(attackAlt) or nil,
+					["altitude"] = (not isHelo) and AttackAltASL(flightName, targetTempPos.x, targetTempPos.y, attackAlt) or nil, -- AJOUT ICI (remplace tonumber(attackAlt) : RADIO -> ASL)
 					["directionEnabled"] = false,
 					["direction"] = 0,
 				},
@@ -935,7 +1506,7 @@ function CustomAirbaseAttack(flightName, targetPos, expend, weaponType, attackTy
 	end
 
 	--search for aircraft on ground and build target list
-	local TargetList = {}
+	local targetList = {}
 
 	local function Found(u)
 		if u:getCoalition() ~= wingman[1]:getCoalition() then								--unit is hostile
@@ -945,7 +1516,7 @@ function CustomAirbaseAttack(flightName, targetPos, expend, weaponType, attackTy
 					local uV = u:getVelocity()												--get aircraft speed
 					if (desc.category == 0 and uV.x == 0 and uV.y == 0 and uV.z == 0) or desc.category == 1 then	--aircraft is stationary/parked	(doesn't work for helicopters because for helos getVelocity returns IAS not absolute speed)	
 						local uPvec3 = u:getPoint()												--get aircraft point
-						table.insert(TargetList, {x = uPvec3.x, y = uPvec3.z})						--insert x-y coordinates into targetlist
+						table.insert(targetList, {x = uPvec3.x, y = uPvec3.z})						--insert x-y coordinates into targetlist
 					end
 				end
 			end
@@ -953,7 +1524,7 @@ function CustomAirbaseAttack(flightName, targetPos, expend, weaponType, attackTy
 		return true																			--continue search
 	end
 
-	local SearchArea = {
+	local searchArea = {
 		id = world.VolumeType.SPHERE,
 		params = {
 			point = {
@@ -964,9 +1535,9 @@ function CustomAirbaseAttack(flightName, targetPos, expend, weaponType, attackTy
 			radius = 4500
 		}
 	}
-	world.searchObjects(Object.Category.UNIT, SearchArea, Found)
+	world.searchObjects(Object.Category.UNIT, searchArea, Found)
 
-	if #TargetList > 0 then												--if there is a target
+	if #targetList > 0 then												--if there is a target
 		for n = 1, #wingman do											--iterate through all aircraft in flight
 			local cntrl
 			if n == 1 then												--for leader
@@ -976,27 +1547,32 @@ function CustomAirbaseAttack(flightName, targetPos, expend, weaponType, attackTy
 				cntrl:setOption(AI.Option.Air.id.REACTION_ON_THREAT, 2) 	--set to evade fire again, as controller for individual unit does not take over options from parent group
 			end
 
-			local ComboTask = {											--define combo task to hold multiple attack tasks
+			local comboTask = {											--define combo task to hold multiple attack tasks
 				id = 'ComboTask',
 				params = {
 					tasks = {},
 				},
 			}
 
-			local num = 1 + math.ceil((n - 1) * (#TargetList / #wingman))	--distribute target numbers across flight
+			local num = 1 + math.ceil((n - 1) * (#targetList / #wingman))	--distribute target numbers across flight
 			num = num + AttackN - 1											--increase target number to adjust for previous attacks
-			while num > #TargetList do
-				num = num - #TargetList
+			while num > #targetList do
+				num = num - #targetList
 			end
+
+			local targetTempPos = {
+				x = targetList[num].x,
+				y = targetList[num].y,
+			}
 
 			local task_entry = {									--define attack task
 				["enabled"] = true,
 				["auto"] = false,
 				["id"] = "Bombing",
-				["number"] = #ComboTask.params.tasks + 1,
+				["number"] = #comboTask.params.tasks + 1,
 				["params"] = {
-					["x"] = TargetList[num].x,
-					["y"] = TargetList[num].y,
+					["x"] = targetTempPos.x,
+					["y"] = targetTempPos.y,
 					["expend"] = expend,
 					["weaponType"] = weaponType,
 					["groupAttack"] = false,
@@ -1005,13 +1581,14 @@ function CustomAirbaseAttack(flightName, targetPos, expend, weaponType, attackTy
 					["attackQty"] = 1,
 					["altitudeEdited"] = not isHelo,
 					["altitudeEnabled"] = not isHelo,
-					["altitude"] = (not isHelo) and attackAlt or nil,
+                    -- ["altitude"] = (not isHelo) and attackAlt or nil,
+					["altitude"] = (not isHelo) and AttackAltASL(flightName, targetTempPos.x, targetTempPos.y, attackAlt) or nil, -- AJOUT ICI (remplace tonumber(attackAlt) : RADIO -> ASL)
 					["directionEnabled"] = false,
 					["direction"] = 0,
 				},
 			}
 
-			table.insert(ComboTask.params.tasks, task_entry)
+			table.insert(comboTask.params.tasks, task_entry)
 
 			if n > 1 then												--for all wingmen
 				local MissionTask = {									--mission task to store go-to Egress waypoint task for wingmen (wingmen need to fly to Egress individually, otherwise out-of-formation flight will not climb during egress)
@@ -1026,11 +1603,11 @@ function CustomAirbaseAttack(flightName, targetPos, expend, weaponType, attackTy
 				MissionTask.params.route.points[1].x = MissionTask.params.route.points[1].x + math.random(-500, 500)	--add some randomness to egress waypoint location to prevent all aircraft in flight converging on same point
 				MissionTask.params.route.points[1].y = MissionTask.params.route.points[1].y + math.random(-500, 500)
 				MissionTask.params.route.points[1].alt = MissionTask.params.route.points[1].alt + math.random(-100, 100)
-				table.insert(ComboTask.params.tasks, MissionTask)		--add mission task fly to Egress waypoint individually, where the task will end and the wingmen will join their leader
+				table.insert(comboTask.params.tasks, MissionTask)		--add mission task fly to Egress waypoint individually, where the task will end and the wingmen will join their leader
 			end
 
 			if campL.debug then
-				local logStr = "ComboTask = " .. TableSerialization(ComboTask, 0)
+				local logStr = "ComboTask = " .. TableSerialization(comboTask, 0)
 				local FlightNameClean = flightName:gsub('[%p%c%s]', '_')
 				local logFile = io.open(PathDCE.."Debug\\"..FlightNameClean.."_"..n.."_".. "CustomAirbaseAttack.lua", "w")
 				if logFile then
@@ -1041,7 +1618,9 @@ function CustomAirbaseAttack(flightName, targetPos, expend, weaponType, attackTy
 				end
 			end
 
-			cntrl:pushTask(ComboTask)									--push task to front of task list
+            if BombMon then BombMon.Push(flightName, n, comboTask, "Mix", targetList) end -- AJOUT ICI (monitoring, inoffensif si le bloc BombMon est absent)
+			
+			cntrl:pushTask(comboTask)									--push task to front of task list
 		end
 	end
 end
@@ -1170,7 +1749,7 @@ function CustomFlareAttack(flightName, tgt_x, tgt_y, grp_name, expend, weaponTyp
 			cntrl:setOption(AI.Option.Air.id.REACTION_ON_THREAT, 2) 	--set to evade fire again, as controller for individual unit does not take over options from parent group
 		end
 
-		local ComboTask = {											--define combo task to hold multiple attack tasks
+		local comboTask = {											--define combo task to hold multiple attack tasks
 			id = 'ComboTask',
 			params = {
 				tasks = {
@@ -1213,10 +1792,12 @@ function CustomFlareAttack(flightName, tgt_x, tgt_y, grp_name, expend, weaponTyp
 			MissionTask.params.route.points[1].x = MissionTask.params.route.points[1].x + math.random(-500, 500)	--add some randomness to egress waypoint location to prevent all aircraft in flight converging on same point
 			MissionTask.params.route.points[1].y = MissionTask.params.route.points[1].y + math.random(-500, 500)
 			MissionTask.params.route.points[1].alt = MissionTask.params.route.points[1].alt + math.random(-100, 100)
-			table.insert(ComboTask.params.tasks, MissionTask)		--add mission task fly to Egress waypoint individually, where the task will end and the wingmen will join their leader
+			table.insert(comboTask.params.tasks, MissionTask)		--add mission task fly to Egress waypoint individually, where the task will end and the wingmen will join their leader
 		end
 
-		cntrl:pushTask(ComboTask)									--push task to front of task list
+		if BombMon then BombMon.Push(flightName, n, comboTask, "Mix", grp_name) end -- AJOUT ICI (monitoring, inoffensif si le bloc BombMon est absent)
+		
+		cntrl:pushTask(comboTask)									--push task to front of task list
 	end
 end
 

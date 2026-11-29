@@ -1031,3 +1031,108 @@ function ShowBugsWindows()
 		end
 	end
 end
+
+--=========================================================================
+-- A AJOUTER A LA FIN DE FUNC_File.lua
+--
+-- Classement du dossier Debriefing\ en un sous-dossier par mission :
+--     Debriefing\Mission_01\DebriefEvents 1.lua
+--     Debriefing\Mission_03\NAM-Blue 22.7_ongoing__03.miz  ...
+-- Les noms de fichiers restent inchanges.
+--
+-- DEBRIEF_SUBFOLDERS = false  -> retour a l'ancien rangement a plat.
+--
+-- L'ancien rangement a plat est migre automatiquement, une seule fois par
+-- session, au premier appel de DebriefFilePath(). Rien n'est jamais ecrase
+-- ni supprime : un fichier dont la destination existe deja reste en place.
+-- Compte rendu dans Debug/Debriefing_Migration.txt (seulement s'il y a eu
+-- quelque chose a deplacer ou une erreur).
+--=========================================================================
+
+DEBRIEF_SUBFOLDERS = true
+
+local debriefFolderDone = {}
+local debriefMigrationDone = false
+
+local function DebriefFolder(n)
+	return "Debriefing/Mission_" .. string.format("%02d", n)
+end
+
+local function DebriefMkdir(folder)
+	if debriefFolderDone[folder] then return end
+	debriefFolderDone[folder] = true
+	local winFolder = string.gsub(folder, "/", "\\")
+	pcall(os.execute, 'mkdir "' .. winFolder .. '" >nul 2>&1')
+end
+
+-- Range les anciens fichiers a plat dans leur sous-dossier Mission_NN.
+local function DebriefMigrateOldLayout()
+	if debriefMigrationDone then return end
+	debriefMigrationDone = true
+
+	local ok, pipe = pcall(io.popen, 'dir /b /a-d "Debriefing" 2>nul')
+	if not ok or not pipe then return end
+
+	local files = {}
+	for rawLine in pipe:lines() do
+		local line = string.gsub(rawLine, "[\r\n]+$", "")
+		if line ~= "" then files[#files + 1] = line end
+	end
+	pipe:close()
+
+	local patterns = {
+		"^DebriefEvents (%d+)%.lua$",
+		"^Debriefing (%d+)%.txt$",
+		"^DebriefTracks (%d+)%.txt$",
+		"^.+_first__(%d+)%.miz$",
+		"^.+_ongoing__(%d+)%.miz$",
+	}
+
+	local log = {}
+	for _, name in ipairs(files) do
+		local n
+		for _, pat in ipairs(patterns) do
+			n = string.match(name, pat)
+			if n then break end
+		end
+		if n then
+			local folder = DebriefFolder(tonumber(n))
+			DebriefMkdir(folder)
+			local src = "Debriefing/" .. name
+			local dst = folder .. "/" .. name
+			if FileExists(dst) then
+				log[#log + 1] = "IGNORE (destination existe deja) : " .. src
+			else
+				local moved, err = os.rename(src, dst)
+				if moved then
+					log[#log + 1] = "OK : " .. src .. " -> " .. dst
+				else
+					log[#log + 1] = "ECHEC : " .. src .. " -> " .. dst .. " (" .. tostring(err) .. ")"
+				end
+			end
+		end
+	end
+
+	if #log > 0 then
+		local f = io.open("Debug/Debriefing_Migration.txt", "a")
+		if f then
+			f:write("---- " .. os.date("%Y-%m-%d %H:%M:%S") .. " ----\n")
+			f:write(table.concat(log, "\n") .. "\n")
+			f:close()
+		end
+	end
+end
+
+-- Renvoie le chemin (relatif au dossier de campagne) d'un fichier de debriefing.
+--   n        : numero de mission (nil -> reste a plat dans Debriefing/)
+--   fileName : nom du fichier, inchange par rapport a l'ancien systeme
+function DebriefFilePath(n, fileName)
+	if not DEBRIEF_SUBFOLDERS or not n then
+		return "Debriefing/" .. fileName
+	end
+	DebriefMigrateOldLayout()
+	local folder = DebriefFolder(n)
+	DebriefMkdir(folder)
+	return folder .. "/" .. fileName
+end
+

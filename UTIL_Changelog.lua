@@ -25,6 +25,8 @@ known issues:
 - [pedro]    lands on another ship instead of CV or LHA
 - [target]   a squadron is assigned to a target while another squadron (identical type&task) is based closer to it
 - [heli]     SA342 may still crash into mountainsides
+
+
 -- ##  Version xx.xxx.xxx
     ###  Fixed
         RadioF10: crashes in ReFueling/RequestCAP (no tanker/CAP found), bingo distance cache, "Get out" menu targeting wrong player
@@ -39,16 +41,16 @@ known issues:
         compatible with DCE_Manager
 		
 
-### Fixed
-- Generator: no more flights created beyond available aircraft; support flights no longer duplicated; 1-2 aircraft rules respected
-- Duplicate group/unit IDs and names after template import (base_mission kept, imported element renumbered)
-- Red helicopters (Mi-24P...) not flying: up to 3 packages per target when squadrons outnumber targets
-- humainOnly: AI flights of a human-only squadron no longer fly when the player picks another squadron
-### Added
-- humainProhibit_IAOnly squadron flag (squadron never offered to a human)
-- Wargame airlift: AI and player helicopter supply flights, deliveries counted in the debrief
-- Wargame: a captured airbase is destroyed for good (squads and aircraft unusable)
-- Helicopter spawn/orbit altitude adapted to terrain relief (Caucasus, Kola)
+	### Fixed
+	- Generator: no more flights created beyond available aircraft; support flights no longer duplicated; 1-2 aircraft rules respected
+	- Duplicate group/unit IDs and names after template import (base_mission kept, imported element renumbered)
+	- Red helicopters (Mi-24P...) not flying: up to 3 packages per target when squadrons outnumber targets
+	- humainOnly: AI flights of a human-only squadron no longer fly when the player picks another squadron
+	### Added
+	- humainProhibit_IAOnly squadron flag (squadron never offered to a human)
+	- Wargame airlift: AI and player helicopter supply flights, deliveries counted in the debrief
+	- Wargame: a captured airbase is destroyed for good (squads and aircraft unusable)
+	- Helicopter spawn/orbit altitude adapted to terrain relief (Caucasus, Kola)
 
 
 

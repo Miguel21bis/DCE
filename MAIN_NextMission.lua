@@ -1039,6 +1039,8 @@ end
 
 -- dofile("../../../ScriptsMod." .. VersionPackageICM .. "/ATO_FlightPlan.lua")
 
+   CheckHumanLoadoutsOrStop()	--bloque proprement si le joueur / un client a un avion sans loadout dans cette campagne (voir FUNC_Loadout.lua)
+
    Include("ATO_RouteGenerator.lua")
    Include("ATO_Generator.lua")	--point d'entree : charge les fichiers du dossier ATO_Generator\
 
@@ -1775,41 +1777,36 @@ if PlayerFlight then
 
 	----- create new mission file and add content files -----
 
-	local NbMission  = tostring(camp.mission)
-
+	-- numero de la mission archivee (nil en mode "__Old" : un seul fichier, a plat)
+	local nbNum = nil
+	local NbMission
 	if mission_ini.backupAllMissionFiles and mission_ini.backupAllMissionFiles == true then
+		nbNum = camp.mission
 		if not Firstmission_flag then
-			NbMission = tostring(camp.mission - 1)
-			--en skipMission, la mission n'a pas été jouée, donc c'est la suivante
-			if Skipmission_flag then
-				NbMission = NbMission + 1
-			end
+			nbNum = camp.mission - 1
+			if Skipmission_flag then nbNum = nbNum + 1 end
 		end
-
-		if string.len(NbMission) > 1 then
-			NbMission = "__"..NbMission
-		else
-			NbMission = "__0"..NbMission
-		end
+		NbMission = string.format("__%02d", nbNum)
 	else
 		NbMission = "__Old"
 	end
 
-
-
 	local miz
-
-	if Firstmission_flag then											--is true if script is launched from GenerateFirstMission.lua
+	if Firstmission_flag then
+		local archName = camp.title .. "_first" .. NbMission .. ".miz"
+		local archPath = "../" .. camp.title .. "/" .. DebriefFilePath(nbNum, archName)
 		if not (mission_ini.backupAllMissionFiles and mission_ini.backupAllMissionFiles == true) then
-			os.remove("../"..camp.title.."/Debriefing/"..camp.title.."_first"..NbMission..".miz")
+			os.remove(archPath)
 		end
-		os.rename("../"..camp.title.."_first.miz", "../"..camp.title.."/Debriefing/"..camp.title.."_first"..NbMission..".miz")
-		miz = minizip.zipCreate("../" .. camp.title .. "_first.miz")					--create the first campaign mission
-	else																--is false if script is launched from Debrief_Master.lua
+		os.rename("../" .. camp.title .. "_first.miz", archPath)
+		miz = minizip.zipCreate("../" .. camp.title .. "_first.miz")
+	else
+		local archName = camp.title .. "_ongoing" .. NbMission .. ".miz"
+		local archPath = "../" .. camp.title .. "/" .. DebriefFilePath(nbNum, archName)
 		if Skipmission_flag then
-			os.remove( "../"..camp.title.."/Debriefing/"..camp.title.."_ongoing"..NbMission..".miz")
+			os.remove(archPath)
 		end
-		local res = os.rename("../"..camp.title.."_ongoing.miz", "../"..camp.title.."/Debriefing/"..camp.title.."_ongoing"..NbMission..".miz")
+		local res = os.rename("../" .. camp.title .. "_ongoing.miz", archPath)
 		miz = minizip.zipCreate("../" .. camp.title .. "_ongoing.miz")
 	end
 
