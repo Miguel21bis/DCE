@@ -31,6 +31,8 @@ BombMon = {
 	POLL_NEAR = 1,			-- s : pas d'echantillonnage pres de la cible
 	POLL_FAR  = 5,			-- s : pas d'echantillonnage loin
 	MAX_TIME  = 2400,		-- s : duree max de suivi par avion
+	EARLY_TIME = 90,		-- s : duree de la trace precoce apres la pose de la tache (AJOUT ICI)
+	EARLY_STEP = 5,			-- s : pas de la trace precoce (AJOUT ICI)
 	flights   = {},			-- [flightName] = { recs = {[unitName]=rec}, check = ..., wp = ... }
 	units     = {},			-- [unitName]   = rec
 }
@@ -172,6 +174,13 @@ do
 		return best, bi
 	end
 
+	-- distance horizontale a un point {x,y} (nil si pas de point) -- AJOUT ICI
+	local function dist(pt, x, y)
+		if not pt then return nil end
+		local dx, dy = pt.x - x, pt.y - y
+		return math.sqrt(dx * dx + dy * dy)
+	end
+
 	local function hasTask(unit, n)
 		local ok, res = pcall(function()
 			local c
@@ -222,7 +231,8 @@ do
 		if rec.bombs > 0 then f[#f + 1] = "WARN_BOMBS_NOT_DROPPED(reste " .. rec.bombs .. "/" .. rec.bombs0 .. ")" end
 
 		if rec.death then
-			f[#f + 1] = "LOST(" .. rec.death.ev .. " AGL=" .. tostring(r(rec.death.agl)) .. " vit=" .. tostring(r(rec.death.spd)) .. " distCible=" .. tostring(r(rec.death.d)) .. " bombes=" .. rec.bombs .. ")"
+			f[#f + 1] = "LOST(" .. rec.death.ev .. " AGL=" .. tostring(r(rec.death.agl)) .. " vit=" .. tostring(r(rec.death.spd)) .. " distCible=" .. tostring(r(rec.death.d)) .. " distCible1=" .. tostring(r(rec.death.d1)) .. " bombes=" .. rec.bombs .. ")" -- AJOUT ICI : distCible1
+			if rec.death.t and rec.death.t <= MON.EARLY_TIME then f[#f + 1] = "EARLY_LOSS(t+" .. rec.death.t .. "s, voir early[] du rapport)" end -- AJOUT ICI
 		end
 		if rec.lifeMin < 0.99 then
 			local who = {}
@@ -304,6 +314,7 @@ do
 		local d, ti = nil, 0
 		if #rec.pts > 0 then d, ti = nearest(rec.pts, p.x, p.z) end
 		if d and (not rec.dMin or d < rec.dMin) then rec.dMin = d end
+		local d1 = dist(rec.pts[1], p.x, p.z) -- AJOUT ICI : distance a la 1re cible de l'avion
 
 		-- bombes restantes / largage
 		local _, bombs = readAmmo(unit)
@@ -360,7 +371,14 @@ do
 		if d and d < 8000 and #rec.samples < 300 then
 			rec.samples[#rec.samples + 1] = { t = r(t - rec.t0, 1), d = r(d), agl = r(agl), spd = r(spd), hdg = r(hdg), b = bombs }
 		end
-		rec.last = { t = t, d = d, agl = agl, spd = spd }
+		-- AJOUT ICI (debut) : trace precoce, sans condition de distance
+		local te = t - rec.t0
+		if te <= MON.EARLY_TIME and t >= (rec.nextEarly or 0) then
+			rec.nextEarly = t + MON.EARLY_STEP - 0.5
+			rec.early[#rec.early + 1] = { t = r(te, 1), d1 = r(d1), d = r(d), agl = r(agl), asl = r(p.y), spd = r(spd), hdg = r(hdg), vz = r(v.y), b = bombs }
+		end
+		-- AJOUT ICI (fin)
+		rec.last = { t = t, d = d, d1 = d1, agl = agl, spd = spd } -- AJOUT ICI : d1
 
 		-- a quitte la zone (RTB) : on previent une fois
 		if d and rec.nearSince and d > MON.R_LEFT and not rec.leftWarned then
@@ -423,6 +441,23 @@ do
 		local pl = nil
 		if unit.getPlayerName then pl = unit:getPlayerName() end
 
+		-- AJOUT ICI (debut) : etat de l'avion a la pose de la tache
+		local sp = unit:getPoint()
+		local sv = unit:getVelocity()
+		local spos = unit:getPosition()
+		local start = {
+			x = r(sp.x), y = r(sp.z), asl = r(sp.y),
+			agl = r(sp.y - land.getHeight({ x = sp.x, y = sp.z })),
+			spd = r(math.sqrt(sv.x * sv.x + sv.y * sv.y + sv.z * sv.z)),
+			hdg = r(math.deg(math.atan2(spos.x.z, spos.x.x)) % 360),
+		}
+		if pts[1] then
+			local dx, dy = pts[1].x - sp.x, pts[1].y - sp.z
+			start.d1 = r(math.sqrt(dx * dx + dy * dy))
+			start.brg1 = r(math.deg(math.atan2(dy, dx)) % 360)
+		end
+		-- AJOUT ICI (fin)
+
 		local rec = {
 			flight = flightName, n = n, unit = uname, utype = unit:getTypeName(), tag = tag, player = pl,
 			t0 = now, nTasks = nTasks, nBombTasks = nBomb, nPlanned = fl.check.planned,
@@ -430,6 +465,7 @@ do
 			ammo0 = ammoList, bombs0 = bombs, other0 = other, bombs = bombs,
 			life0 = unit:getLife0(), lifeMin = 1,
 			passes = {}, drops = {}, hits = {}, samples = {}, shots = 0,
+			start = start, early = {}, -- AJOUT ICI
 			turnDeg = 0,
 		}
 		MON.units[uname] = rec
@@ -440,6 +476,8 @@ do
 		log("PUSH", flightName, "u" .. n, uname, rec.utype, "tag=" .. tag, "tasks=" .. nTasks, "tachesAttaque=" .. nBomb .. "/" .. fl.check.planned,
 			"cmdAlt=" .. tostring(cmdAlt), "terrainCible=" .. tostring(r(hMin)) .. ".." .. tostring(r(hMax)), "bombes=" .. bombs, "autres=" .. other)
 		log("AMMO", flightName, "u" .. n, table.concat(am, " ; "))
+		log("START", flightName, "u" .. n, uname, "pos=" .. start.x .. "," .. start.y, "AGL=" .. start.agl, "ASL=" .. start.asl, "vit=" .. start.spd, "cap=" .. start.hdg,
+			"cible1 dist=" .. tostring(start.d1), "gisement=" .. tostring(start.brg1)) -- AJOUT ICI
 		if nBomb == 0 then log("WARN", flightName, "u" .. n, "AUCUNE TACHE D'ATTAQUE dans le ComboTask (cibles absentes ?)") end
 		if bombs == 0 then log("WARN", flightName, "u" .. n, "AUCUNE BOMBE (cat 3) detectee dans getAmmo, voir ligne AMMO") end
 
@@ -490,7 +528,7 @@ do
 			if rec and not rec.done then
 				local evn = (id == E.S_EVENT_CRASH and "CRASH") or (id == E.S_EVENT_DEAD and "DEAD") or (id == E.S_EVENT_PILOT_DEAD and "PILOT_DEAD") or "EJECTION"
 				local l = rec.last or {}
-				rec.death = { ev = evn, t = r(timer.getTime() - rec.t0, 1), agl = l.agl, spd = l.spd, d = l.d }
+				rec.death = { ev = evn, t = r(timer.getTime() - rec.t0, 1), agl = l.agl, spd = l.spd, d = l.d, d1 = l.d1 } -- AJOUT ICI : d1
 				finish(rec, evn, timer.getTime())
 			end
 
@@ -692,7 +730,7 @@ function CustomGroupAttack(flightName, targetName, expend, weaponType, attackTyp
                     ["number"] = #comboTask.params.tasks + 1,
                     ["params"] = {
 						["x"] = targetTempPos.x,
-						["y"] = targetTempPos.y,
+						["y"] = targetTempPos.z,
                         ["expend"] = expend,
                         ["weaponType"] = tonumber(weaponType),
                         ["groupAttack"] = false,
@@ -993,6 +1031,94 @@ function CustomStaticAttack(flightName, targetList, expend, weaponType, attackTy
 	end
 end
 
+-- AJOUT ICI (debut) : reglages CustomMixClassAttack (selection des cibles, nombre de taches)
+local MIX_SELECT = {
+	enabled  = true,	-- false = ancien comportement (toutes les cibles de la liste)
+	radius   = 3000,	-- m : rayon du groupe de cibles autour de l'ancre
+	minKeep  = 6,		-- nombre mini de cibles gardees
+	perPlane = 2,		-- cibles gardees par avion (garde = max(minKeep, perPlane x nb avions))
+}
+local MAX_TASKS_ALL = 2	-- expend "All" : nb max de taches Bombing par avion (0 = pas de limite)
+
+-- position {x,y} d'une entree {nom, classe, x, y} si la cible est encore la, sinon nil
+local function mixTargetPos(e)
+	local name, class = e[1], e[2]
+	if class == "static" then
+		local o = StaticObject.getByName(name)
+		if o and o:isExist() and o:getLife() > 0 then
+			local p = o:getPoint()
+			return p.x, p.z
+		end
+	elseif class == "MapObject" or class == nil or class == "nil" then
+		local x, y = tonumber(e[3]), tonumber(e[4])
+		if x and y then return x, y end		-- objet du decor : etat non verifiable, on le garde
+	else
+		local o = Unit.getByName(name)
+		if o and o:isExist() and o:getLife() > 0 then
+			local p = o:getPoint()
+			return p.x, p.z
+		end
+	end
+	return nil
+end
+
+-- garde un groupe de cibles intactes autour de la cible la plus proche du leader, tirees au hasard
+local function mixSelectTargets(flightName, targetList, leader, nPlanes)
+	if not MIX_SELECT.enabled or not leader then return targetList end
+
+	local lp = leader:getPoint()
+	local valid = {}
+	for i = 1, #targetList do
+		local x, y = mixTargetPos(targetList[i])
+		if x then
+			local dx, dy = x - lp.x, y - lp.z
+			valid[#valid + 1] = { e = targetList[i], x = x, y = y, dLead2 = dx * dx + dy * dy }
+		end
+	end
+	if #valid == 0 then
+		env.info("DCE_BOMBMON|SELECT|" .. tostring(flightName) .. "|aucune cible intacte sur " .. #targetList)
+		return {}	-- liste vide : aucune tache, comme avant
+	end
+
+	-- ancre = cible intacte la plus proche du leader
+	local anchor = valid[1]
+	for i = 2, #valid do
+		if valid[i].dLead2 < anchor.dLead2 then anchor = valid[i] end
+	end
+	for i = 1, #valid do
+		local dx, dy = valid[i].x - anchor.x, valid[i].y - anchor.y
+		valid[i].dAnc = math.sqrt(dx * dx + dy * dy)
+	end
+	table.sort(valid, function(a, b) return a.dAnc < b.dAnc end)
+
+	-- nombre de cibles dans le rayon (la liste est triee, l'ancre est la 1re)
+	local inR = 0
+	for i = 1, #valid do
+		if valid[i].dAnc <= MIX_SELECT.radius then inR = i else break end
+	end
+
+	-- tirage au hasard parmi les cibles du rayon (melange des inR premieres)
+	for i = inR, 2, -1 do
+		local j = math.random(1, i)
+		valid[i], valid[j] = valid[j], valid[i]
+	end
+	-- si le groupe est trop petit, les cibles suivantes (les plus proches de l'ancre) completent
+
+	local nKeep = math.max(MIX_SELECT.minKeep, MIX_SELECT.perPlane * nPlanes)
+	local sel, dMax = {}, 0
+	for i = 1, math.min(nKeep, #valid) do
+		sel[i] = valid[i].e
+		if valid[i].dAnc > dMax then dMax = valid[i].dAnc end
+	end
+
+	env.info("DCE_BOMBMON|SELECT|" .. tostring(flightName) .. "|gardees=" .. #sel .. "/" .. #targetList
+		.. "|intactes=" .. #valid .. "|dansRayon=" .. inR .. "|rayon=" .. MIX_SELECT.radius
+		.. "|ancre=" .. tostring(anchor.e[1]) .. "|distLeaderAncre=" .. math.floor(math.sqrt(anchor.dLead2) + 0.5)
+		.. "|ecartMax=" .. math.floor(dMax + 0.5))
+	return sel
+end
+-- AJOUT ICI (fin)
+
 ----- attack multiple all class objects -----
 --allows each wingman of a flight to attack its own individual target simultaneously, then proceed to Egress point to join up (flight would not climb during egress if wingmen would joing leader imediately after attack)
 function CustomMixClassAttack(flightName, targetList, expend, weaponType, attackType, attackAlt, id_task)
@@ -1048,6 +1174,8 @@ function CustomMixClassAttack(flightName, targetList, expend, weaponType, attack
 
 	local flight = Group.getByName(flightName) --get group of attacking flight
 	local wingman = flight:getUnits()       --get list of units from attacking flights
+
+	targetList = mixSelectTargets(flightName, targetList, wingman[1], #wingman) -- AJOUT ICI (garde quelques cibles intactes proches du leader)
 
 	local EgressWP
 	for coalition_name, coal in pairs(env.mission.coalition) do
@@ -1120,6 +1248,7 @@ function CustomMixClassAttack(flightName, targetList, expend, weaponType, attack
 		}
 
 		for t = 1, #targetList do                                         --iterate thourgh targets
+			if expend == "All" and MAX_TASKS_ALL > 0 and #comboTask.params.tasks >= MAX_TASKS_ALL then break end -- AJOUT ICI (limite des taches en "All")
 			--each wingman gets one attack task for each target
 			local num = t + math.ceil((n - 1) * (#targetList / #wingman)) --distribute target numbers across flight
 			num = num + AttackN - 1                                       --increase target number to adjust for previous attacks
