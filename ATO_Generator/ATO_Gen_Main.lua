@@ -2490,7 +2490,15 @@ for sideName, draftT in pairs(draftSorties) do
 
 			
 													-- 3) Condition finale
-													if weather_eligible and passIsClientCondition then												--continue of this loadout is eligible for weather
+													--un hélico n'escorte jamais un avion, même sur demande multijoueur
+													local heliSurAvion = IsHelicopter[unitSupport.type] and not IsHelicopter[draft.type]
+														and (sptTask == "Escort" or sptTask == "SEAD" or sptTask == "Escort Jammer")
+
+													if heliSurAvion and not escortRejectReasons[unitSupport.name] then
+														AddEscortRejectReason(unitSupport.name, "un hélicoptère n'escorte pas un avion")
+													end
+
+													if weather_eligible and passIsClientCondition and not heliSurAvion then
 
 														TrackPlayability(unitSupport.player, "escort_weather")												--track playabilty criterium has been met								
 														--get airbase position

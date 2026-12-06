@@ -2717,7 +2717,7 @@ local function CheckRtbAirbase()
 							if groupAero then
 								for n=1  , #group.units do
 									local unitAero = groupAero:getUnit(n)
-									if unitAero and unitAero ~= nil and unitAero:isActive() and unitAero:inAir() then
+									if unitAero and unitAero ~= nil and unitAero:isActive() and unitAero:inAir() and not unitAero:getPlayerName() then
 										local unitAeroPointVec3 = unitAero:getPoint()
 										local unitAeroFuel = unitAero:getFuel()
 										local alti = unitAeroPointVec3.y - base.elevation
@@ -2755,186 +2755,131 @@ end
 
 
 
-
 -------------------------------------------------
 -- DESPAWN DES IA POSEES (porte-avions, FARP, et tout aerodrome sur Kola : evite les collisions au sol)
--- Les avions sont mis en file par S_EVENT_LAND (plus haut dans ce fichier) et detruits ici toutes les 30 s.
--- [DESPAWN-2] apres la destruction d'un avion pose sur un AERODROME, son groupe est verifie 2 s plus tard :
---   s'il ne reste QUE des avions vivants EN VOL (les abattus ne comptent pas, ils ne sont plus dans le groupe),
---   ils recoivent un plan simple : position actuelle -> Land sur ce meme aerodrome.
---   Raison : sur aerodrome l'ailier IA suit son leader jusqu'au toucher ; si le leader est supprime pendant
---   l'approche de l'ailier, celui-ci garde son cap et part tout droit.
---   S'il reste un avion du groupe au sol (despawn a venir), on ne touche a rien : sa propre destruction refera la verification.
---   Porte-avions et FARP : rien ne change (pas de re-tache).
--- LOGS : chercher "DCE_DESPAWN" dans dcs.log ; pour les couper : DESPAWN_LOG = false
---   D1 = avion detruit | D2 = verification du groupe prevue | D3 = re-tache posee | D4 = pas de re-tache (et pourquoi)
+-- Les avions sont mis en file par S_EVENT_LAND (plus haut dans ce fichier) et traites ici toutes les 30 s.
+-- Porte-avions et FARP : l'avion pose est detruit tout de suite (au passage suivant).
+-- [DESPAWN-3] Aerodrome : on attend que TOUS les avions vivants du groupe soient au sol, puis on les detruit ensemble.
+--   Raison : un ailier IA dont le leader est detruit pendant son approche ne reagit plus (il part tout droit).
+--   Aucun ordre n'est envoye aux avions : DCS les laisse se poser normalement.
+--   Securite : apres DESPAWN_MAX_WAIT secondes d'attente, l'avion pose est detruit quand meme.
+--   Un avion occupe par un joueur n'est jamais detruit. Groupe avec un joueur : les IA ne l'attendent pas.
+-- LOGS : "DCE_DESPAWN" dans dcs.log, seulement si la mission est en debug (campL.debug) ET DESPAWN_LOG = true.
+--   D1 = avion detruit | D2 = mise en attente du groupe | D3 = attente trop longue, detruit quand meme
 --   Les erreurs ("DCE_DESPAWN ERREUR") restent toujours visibles.
--- Pour couper la re-tache (retour a l'ancien comportement) : DESPAWN_RETASK = false
 -------------------------------------------------
 local DESPAWN_LOG = true
-local DESPAWN_RETASK = true
-local DESPAWN_AIRDROME_DIST = 5000 --distance max (m) entre l'avion detruit et l'aerodrome retenu
+local DESPAWN_MAX_WAIT = 900   -- s : attente maximale d'un avion pose (15 min)
+local DESPAWN_BASE_DIST = 5000 -- m : distance maximale entre l'avion pose et sa base
+
+local despawnWaiting = {}      -- [nom d'unite] = { t = heure du 1er passage, airdrome = true/false }
 
 local function dlog(code, txt)
-	if DESPAWN_LOG then env.info("DCE_DESPAWN " .. code .. " " .. txt) end
+	if DESPAWN_LOG and campL and campL.debug then env.info("DCE_DESPAWN " .. code .. " " .. txt) end
 end
 
---aerodrome (pas navire, pas FARP) le plus proche du point vec3, a moins de DESPAWN_AIRDROME_DIST ; nil sinon
-local function despawnNearestAirdrome(p)
+-- vrai si la base la plus proche du point est un aerodrome (faux : porte-avions, FARP, ou aucune base proche)
+local function despawnOnAirdrome(p)
 	local best = nil
-	local bestD2 = DESPAWN_AIRDROME_DIST * DESPAWN_AIRDROME_DIST
+	local bestD2 = DESPAWN_BASE_DIST * DESPAWN_BASE_DIST
 	local list = world.getAirbases()
 	for i = 1, #list do
 		local ab = list[i]
 		if ab and ab:isExist() then
-			local d = ab:getDesc()
-			if d and d.category == Airbase.Category.AIRDROME then
-				local q = ab:getPoint()
-				local dx = q.x - p.x
-				local dz = q.z - p.z
-				local d2 = dx * dx + dz * dz
-				if d2 < bestD2 then
-					best = ab
-					bestD2 = d2
+			local q = ab:getPoint()
+			local dx = q.x - p.x
+			local dz = q.z - p.z
+			local d2 = dx * dx + dz * dz
+			if d2 < bestD2 then
+				best = ab
+				bestD2 = d2
+			end
+		end
+	end
+	if not best then return false end
+	local desc = best:getDesc()
+	return desc ~= nil and desc.category == Airbase.Category.AIRDROME
+end
+
+-- nombre d'avions du groupe encore en vol, et presence d'un joueur
+local function despawnGroupState(grp)
+	local state = { nAir = 0, hasPlayer = false }
+	local units = grp:getUnits()
+	for i = 1, #units do
+		local u = units[i]
+		if u and u:isExist() then
+			if u:getPlayerName() then state.hasPlayer = true end
+			if u:inAir() then state.nAir = state.nAir + 1 end
+		end
+	end
+	return state
+end
+
+-- traite un avion de la file ; retourne true s'il faut le garder pour le passage suivant
+local function despawnOneBody(u, now, states, stillWaiting)
+	if not (u and u.isExist and u:isExist()) then return false end
+	if u:getPlayerName() then return false end -- jamais de destroy sur un joueur
+
+	local uName = u:getName()
+	if stillWaiting[uName] then return false end -- deja dans la file (2 evenements d'atterrissage)
+
+	local info = despawnWaiting[uName]
+	if not info then
+		info = { t = now, airdrome = despawnOnAirdrome(u:getPoint()) }
+	end
+
+	if info.airdrome then
+		local grp = u:getGroup()
+		local gName = grp and grp:getName()
+		if gName then
+			local state = states[gName]
+			if not state then
+				state = despawnGroupState(grp)
+				states[gName] = state
+			end
+			if not state.hasPlayer then
+				if u:inAir() then -- a redecolle : jamais detruit en vol
+					stillWaiting[uName] = info
+					return true
+				end
+				if state.nAir > 0 then
+					if now - info.t < DESPAWN_MAX_WAIT then
+						if not info.logged then
+							info.logged = true
+							dlog("D2", uName .. " attend son groupe (" .. state.nAir .. " avion(s) en vol)")
+						end
+						stillWaiting[uName] = info
+						return true
+					end
+					dlog("D3", uName .. " : attente trop longue, " .. state.nAir .. " avion(s) toujours en vol")
 				end
 			end
 		end
 	end
-	return best
-end
 
---verifie le groupe et re-tache les avions encore en vol (arg = { nom du groupe, nom de l'aerodrome })
-local function retaskSurvivorsBody(arg)
-	local gName = arg[1]
-	local abName = arg[2]
-	local grp = Group.getByName(gName)
-	if not (grp and grp:isExist()) then
-		dlog("D4", gName .. " : groupe disparu (tous poses ou detruits), rien a faire")
-		return
-	end
-
-	local units = grp:getUnits()
-	local nAir, nGround, lead = 0, 0, nil
-	for i = 1, #units do
-		local u = units[i]
-		if u and u:isExist() then
-			if u:getPlayerName() then
-				dlog("D4", gName .. " : groupe avec joueur, pas de re-tache")
-				return
-			end
-			if u:inAir() then
-				nAir = nAir + 1
-				lead = lead or u
-			else
-				nGround = nGround + 1
-			end
-		end
-	end
-	if nAir == 0 then
-		dlog("D4", gName .. " : plus aucun avion en vol")
-		return
-	end
-	if nGround > 0 then
-		dlog("D4", gName .. " : " .. nGround .. " avion(s) encore au sol (despawn a venir), re-tache reportee")
-		return
-	end
-
-	local ab = Airbase.getByName(abName)
-	if not (ab and ab:isExist()) then
-		dlog("D4", gName .. " : aerodrome " .. tostring(abName) .. " introuvable")
-		return
-	end
-
-	local p = lead:getPoint()
-	local v = lead:getVelocity()
-	local spd = math.sqrt(v.x * v.x + v.z * v.z)
-	if spd < 120 then spd = 120 end
-	local q = ab:getPoint()
-	local dist = math.floor(math.sqrt((q.x - p.x) ^ 2 + (q.z - p.z) ^ 2))
-
-	local mission = {
-		id = 'Mission',
-		params = {
-			route = {
-				points = {
-					[1] = {
-						type = "Turning Point",
-						action = "Turning Point",
-						x = p.x,
-						y = p.z,
-						alt = p.y,
-						alt_type = "BARO",
-						speed = spd,
-						speed_locked = true,
-						ETA_locked = false,
-						task = { id = "ComboTask", params = { tasks = {} } },
-					},
-					[2] = {
-						type = "Land",
-						action = "Landing",
-						airdromeId = ab:getID(),
-						x = q.x,
-						y = q.z,
-						alt = q.y,
-						alt_type = "BARO",
-						speed = spd,
-						speed_locked = true,
-						ETA_locked = false,
-						task = { id = "ComboTask", params = { tasks = {} } },
-					},
-				},
-			},
-		},
-	}
-	grp:getController():setTask(mission)
-	dlog("D3", gName .. " : " .. nAir .. " avion(s) en vol re-tache(s) -> Land sur " .. abName .. " (" .. dist .. " m)")
-end
-
-local function retaskSurvivors(arg)
-	local ok, err = pcall(retaskSurvivorsBody, arg)
-	if not ok then env.info("DCE_DESPAWN ERREUR re-tache " .. tostring(arg and arg[1]) .. " : " .. tostring(err)) end
-end
-
---detruit un avion pose ; retourne nom du groupe et nom de l'aerodrome si une verification du groupe est utile
-local function despawnOneBody(u)
-	if not (u and u.isExist and u:isExist()) then
-		dlog("D1", "unite deja disparue, rien a detruire")
-		return nil
-	end
-	local uName = u:getName()
-	local grp = u:getGroup()
-	local gName = grp and grp:getName()
-	local ab = nil
-	if DESPAWN_RETASK and gName then
-		ab = despawnNearestAirdrome(u:getPoint())
-	end
 	u:destroy()
-	if ab then
-		dlog("D1", tostring(uName) .. " detruit (aerodrome " .. ab:getName() .. ")")
-		return gName, ab:getName()
-	end
-	dlog("D1", tostring(uName) .. " detruit (porte-avions / FARP / pas d'aerodrome proche)")
-	return nil
+	dlog("D1", uName .. " detruit")
+	return false
 end
 
 local function despawnIA()
 	local list = despawn
-	despawn = {}    --vide avant le traitement : un S_EVENT_LAND pendant le traitement n'est pas perdu
-	local toCheck = {} --un seul controle par groupe
+	despawn = {}   --vide avant le traitement : un S_EVENT_LAND pendant le traitement n'est pas perdu
+	local now = timer.getTime()
+	local states = {} -- etat de chaque groupe, calcule une seule fois par passage (avant tout destroy)
+	local stillWaiting = {}
 	for n = 1, #list do
-		local ok, gName, abName = pcall(despawnOneBody, list[n])
+		local ok, keep = pcall(despawnOneBody, list[n], now, states, stillWaiting)
 		if not ok then
-			env.info("DCE_DESPAWN ERREUR " .. tostring(gName))
-		elseif gName then
-			toCheck[gName] = abName
+			env.info("DCE_DESPAWN ERREUR " .. tostring(keep))
+		elseif keep then
+			despawn[#despawn + 1] = list[n]
 		end
 	end
-	for gName, abName in pairs(toCheck) do
-		dlog("D2", gName .. " : verification des survivants dans 2 s")
-		timer.scheduleFunction(retaskSurvivors, { gName, abName }, timer.getTime() + 2)
-	end
-	return timer.getTime() + 30
+	despawnWaiting = stillWaiting
+	return now + 30
 end
+
 
 timer.scheduleFunction(CheckRtbAirbase, nil, timer.getTime() + 5)
 

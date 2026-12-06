@@ -1,17 +1,14 @@
 --To define Time on target for all packages and ETA for all aircraft waypoints
 --Initiated by Main_NextMission.lua
-------------------------------------------------------------------------------------------------------- 
-if not versionDCE then versionDCE = {} end
-versionDCE["ATO_Timing.lua"] = "1.7.72"
-------------------------------------------------------------------------------------------------------- 
+-------------------------------------------------------------------------------------------------------
 -- Chaque waypoint contient sa propre alt, alt_type, speed, et speed_locked.
 -- Quand l’IA se déplace d’un waypoint N vers un waypoint N+1 :
 -- Elle utilise la vitesse définie dans le waypoint N+1 comme consigne pour ce segment de vol.
 -- Idem pour l’altitude : l’IA cherchera à être à l’altitude du waypoint N+1 lorsqu’elle l’atteint.
-------------------------------------------------------------------------------------------------------- 
+-------------------------------------------------------------------------------------------------------
 
 if Debug.debug then
-	print("START ATO_Timing.lua "..versionDCE["ATO_Timing.lua"].." =-=-=-=-=-=-=-=-=-=-=-=-=-=-=")
+	print("START ATO_Timing.lua =-=-=-=-=-=-=-=-=-=-=-=-=-=-=")
 end
 
 -- local Correction_startup_time_player = 0
@@ -28,7 +25,7 @@ local TOTtable = {
 	red = {},
 	blue = {},
 	neutral = {},
-}		
+}
 
 local tasksInterdit = {
 	CAP = true,
@@ -38,6 +35,31 @@ local tasksInterdit = {
 	SAR = true,
 	Transport = true,
 }
+
+-- ============================================================================
+-- HELICOPTERES IA : temps au sol avant le decollage (mise en route + taxi)
+-- ============================================================================
+--Pourquoi: avant, un helico recevait le meme temps de taxi qu'un avion (600 s ou db_airbases[base].startup, ex: 900 s a Vuojarvi).
+--Un helico ne roule pas : il decollait presque tout de suite, puis tournait sur Assemble pendant tout ce temps (constate : CSAR ~15 min en rond).
+--Regle (base d'assignation de l'escadrille, pas le nombre d'helicos) :
+--  - FARP, base avec parkAlertSAR, porte-avions / LHA : pas de taxi, seulement HELI_STARTUP_NOTAXI de mise en route ; flight.noTaxi = true
+--    (HeliAssembleFix, dans ATO_FP_60_Loop.lua, ne pose alors pas d'orbite sur Assemble)
+--  - autre base : la moitie du temps de taxi prevu pour la base, orbite Assemble comme les avions
+--Joueurs / clients : non concernes (leur temps reste startup_time_player).
+HELI_STARTUP_NOTAXI = HELI_STARTUP_NOTAXI or 120		--s : mise en route d'un helico IA sans taxi
+
+--true si un helico de cette base decolle sans rouler (FARP, emplacements parkAlertSAR, porte-avions / LHA)
+function HeliBaseNoTaxi(baseName)
+	local base = db_airbases[baseName]
+	if not base then return false end
+	if type(baseName) == "string" and string.find(baseName, "FARP", 1, true) then return true end
+	if base.type == "FARP" then return true end
+	if base.helipadId then return true end
+	if type(base.parkAlertSAR) == "table" and #base.parkAlertSAR >= 1 then return true end
+	if base.unitname then return true end
+	if type(baseName) == "string" and (string.find(baseName, "CV", 1, true) or string.find(baseName, "LHA", 1, true)) then return true end
+	return false
+end
 
 --- Recalcule les ETA d'une portion de route après suppression d'un ou plusieurs waypoints.
 --- Repart d'un point d'ancrage (anchorIndex) dont l'ETA reste fiable, et propage vers l'avant
@@ -154,7 +176,7 @@ for sideName, packs in pairs(ATO) do
 					table.insert(pack_n, tabPackPrioritaire+1, n)
 					tabPackPrioritaire = tabPackPrioritaire+1																			--insert at the end of table
 					tabPackStudied[n] = true
-				elseif  not tabPackStudied[n] then																								--if p is not th eplayer package number
+				elseif  not tabPackStudied[n] then																										--if p is not th eplayer package number
 					table.insert(pack_n, n)																				--insert at the end of table
 					tabPackStudied[n] = true
 				end
@@ -174,7 +196,7 @@ for sideName, packs in pairs(ATO) do
 		local player_start_shift = 0																			--waypoint time shift to start player at mission start
 
 		local mainFlight = packs[p].main[1]
-		local tot = 0 																								--set time on target in seconds after mission start
+		local tot = 0 																							--set time on target in seconds after mission start
 
 		if packs[p].main and mainFlight and mainFlight.tot then
 			-- _affiche(pack[p].main, "AtoT pack[p].main")
@@ -194,11 +216,11 @@ for sideName, packs in pairs(ATO) do
 		if mainFlight.tot then
 			tot = mainFlight.tot																			--set package tot
 			TOTtable[sideName][mainFlight.target_name] = tot															--store TOT for target
-		
+
 			if Debug.debug then
 				print("TOT REUSE", sideName, mainFlight.target_name, "stored="..tostring(TOTtable[sideName][mainFlight.target_name]))
 			end
-		
+
 		elseif TOTtable[sideName][mainFlight.target_name] then														--target already has a TOT assigned from another package
 			if mainFlight.standoff == nil or mainFlight.standoff <= 15000 then		--if package overflies the target, add 15 seconds tot interval between multi-packages
 				TOTtable[sideName][mainFlight.target_name] = TOTtable[sideName][mainFlight.target_name] + 15
@@ -206,21 +228,21 @@ for sideName, packs in pairs(ATO) do
 			tot = TOTtable[sideName][mainFlight.target_name]															--give this package the same TOT
 
 			local earliest = mainFlight.tot_from + mission_ini.startup_time_player   --600														--earliest TOT is 10 minutes after tot_from to make sure it is at least 10 minutes after mission start
-			
-			
-			if mainFlight.standoff and mainFlight.standoff > 0 then															--for strikes 
+
+
+			if mainFlight.standoff and mainFlight.standoff > 0 then															--for strikes
 				if mainFlight.vAttack and mainFlight.vAttack > 0 then
 					earliest = earliest + mainFlight.standoff / mainFlight.vAttack
 				else
 					print("AtoT Critical: invalid vAttack for "..tostring(mainFlight.type))
 				end		--earliest TOT to make sure that aircraft always spawn 10 minutes ahead of IP at mission start
-			
-			else
-			
-			end
-			local latest = mainFlight.tot_to																--latest TOT
 
-			if tot < earliest then																				--if this tot is too early for this package
+			else
+
+			end
+			local latest = mainFlight.tot_to												--latest TOT
+
+			if tot < earliest then																		--if this tot is too early for this package
 				-- tot = earliest
 				local randtot = 0
 				if earliest < latest/2 then
@@ -239,16 +261,16 @@ for sideName, packs in pairs(ATO) do
 				tot = randtot
 				if Debug.debug then print("AtoT Ab tot < earliest tot: "..tostring(tot).." |randtot: "..tostring(randtot) ) end
 
-			elseif tot > latest	then																			--if this tot is too late for this package
+			elseif tot > latest	then																	--if this tot is too late for this package
 				tot = latest																			--give package the latest possible tot
 				if Debug.debug then print("AtoT Ac  tot > latest  "..tostring(tot) ) end
 			end
-			if earliest > latest then																			--if there is no valid TOT
+			if earliest > latest then																	--if there is no valid TOT
 				tot = earliest
 				if Debug.debug then print("AtoT Ad earliest  "..tostring(earliest) .." >latest ".. tostring(latest)) end
 			end
 		else
-			-- local earliest = pack[p].main[1].tot_from + 2400 + mission_ini.startup_time_player		--600	
+			-- local earliest = pack[p].main[1].tot_from + 2400 + mission_ini.startup_time_player		--600
 			local earliest = mainFlight.tot_from + mission_ini.startup_time_player		--600												--earliest TOT is 10 minutes after tot_from to make sure it is at least 10 minutes after mission start
 
 			if mainFlight.task == "AWACS" or mainFlight.task == "Refueling" then
@@ -257,7 +279,7 @@ for sideName, packs in pairs(ATO) do
 				earliest = earliest
 			end
 
-			if (mainFlight.standoff and mainFlight.standoff > 0 ) and mainFlight.task ~= "CAP" then															--for strikes 
+			if (mainFlight.standoff and mainFlight.standoff > 0 ) and mainFlight.task ~= "CAP" then															--for strikes
 				if not mainFlight.vAttack then
 					print("AtoT Bug: no vAttack p "..p.." for this "..mainFlight.type.." |loadout_name:| "..mainFlight.loadout_name)
 					print("task: "..mainFlight.task)
@@ -281,8 +303,8 @@ for sideName, packs in pairs(ATO) do
 					earliest = earliest + routeLen / (vRef * 0.9)			--0.9 = meme vitesse mini que le calcul des ETA en amont
 				end
 			end
-			
-			-- local latest = pack[p].main[1].tot_to 
+
+			-- local latest = pack[p].main[1].tot_to
 			local latest = mainFlight.tot_to + mission_ini.startup_time_player 															--latest TOT
 			-- local latest = pack[p].main[1].tot_to + mission_ini.mission_duration
 
@@ -290,7 +312,7 @@ for sideName, packs in pairs(ATO) do
 				latest = math.random(mission_ini.mission_duration - (mission_ini.mission_duration/3), mission_ini.mission_duration )
 			end
 
-			if earliest > latest then																			--if there is no valid TOT
+			if earliest > latest then																	--if there is no valid TOT
 				tot = earliest
 			else
 
@@ -350,26 +372,26 @@ for sideName, packs in pairs(ATO) do
 		local main_vCruise = mainFlight.vCruise															--set package cruise speed
 		local main_vAttack = mainFlight.vAttack															--set package attack speed
 
-		local target_wp = 1																						--local variable to store the target waypoint number
+		local targetWpByFlight = {}														--numéro du WP cible de CHAQUE vol (relu dans la 2e boucle)
 		local partial_station = 0																				--local variable to hold time that an orbiting flight is already on station at mission start
 
 		for role, flight in pairs(packs[p]) do																	--iterate through roles in package (main, SEAD, escort)
 			--flight route offset within package (lateral and ETA)
-			for f = 1, #flight do																				--iterate through flights in roles	
+			for f = 1, #flight do																				--iterate through flights in roles
 				-- local target_wp = 1
 
 				if flight[f].loadout.vCruise then main_vCruise = flight[f].loadout.vCruise end
 				if flight[f].loadout.vAttack then main_vAttack = flight[f].loadout.vAttack end
 
-				flight[f].eta_offset = 0																		--ETA delay in seconds for longitudinal flight separation
+				flight[f].eta_offset = 0																	--ETA delay in seconds for longitudinal flight separation
 				--not any of these tasks, as these do not operate with simultaneous flights on the same route
 				-- définir une table de lookup une fois, en haut du fichier / avant la boucle
 				-- local tasksInterdit = {"CAP", "AWACS", "Refueling", "Intercept", "SAR", "Transport"}
 
 				if not tasksInterdit[flight[f].task] then
-					local tSeparation = 8																		--basic separation between flights in seconds at cruise speed
+					local tSeparation = 8																	--basic separation between flights in seconds at cruise speed
 					local separation = tSeparation * main_vCruise													--basic separation between flights in meters
-					local offset = separation																				--lateral offset of flight route in meters from route of lead flight
+					local offset = separation																		--lateral offset of flight route in meters from route of lead flight
 
 					if role == "main" or  role == "Strike" or  role == "Anti-ship Strike" then
 						if math.floor((f - 1) / 3) == (f - 1) / 3 then											--flight 1, 4, 7...
@@ -419,7 +441,7 @@ for sideName, packs in pairs(ATO) do
 
 					--TODO, inutile ou bizarre, les transport sont interdit plus haut
 					if mainFlight.task == "Transport" or mainFlight.task == "Nothing" then
-                        for w = 3, #flight[f].route - 1 do                              --iterate through all waypoints that require lateral offset (taxi, departure and landing WP exluded)			
+                        for w = 3, #flight[f].route - 1 do                              --iterate through all waypoints that require lateral offset (taxi, departure and landing WP exluded)
                             if flight[f].route[w].id ~= "Target" then                   --Target WP does not need lateral offset
                                 local inbound_heading = GetHeadingDegre(flight[f].route[w - 1], flight[f].route[w]) --inbound heading to WP of lead flight
                                 local outbound_heading = GetHeadingDegre(flight[f].route[w], flight[f].route[w + 1]) --outbound heading from WP of lead flight
@@ -445,7 +467,7 @@ for sideName, packs in pairs(ATO) do
 					else	-- tous les autres tasks
 
 						if #flight[f].route >= 4 then
-							for w = 3, #flight[f].route - 1 do															--iterate through all waypoints that require lateral offset (taxi, departure and landing WP exluded)			
+							for w = 3, #flight[f].route - 1 do															--iterate through all waypoints that require lateral offset (taxi, departure and landing WP exluded)
 								if flight[f].route[w].id ~= "Target" and flight[f].route[w].id ~= "WPT Before Landing" then --Target WP does not need lateral offset
 
 									local inbound_heading, outbound_heading, delta_heading
@@ -497,6 +519,8 @@ for sideName, packs in pairs(ATO) do
 			for f = 1, #flight do
 				local startUp_time = 600				--buffer pour décollage au sol (mise en route + taxi), affiné par db_airbases[base].startup
 				local airSpawn_buffer = 300			--buffer pour spawn en vol (assemblage/radio), indépendant du taxi au sol
+				local target_wp = 1					--WP cible de CE vol
+				tempTxt = ""
 				-- local target_wp
 				if flight[f].player or flight[f].client then --for player flight
                     if mission_ini.startup_time_player then --if player value defined in camp -- modification M17.b Option F-14B, changement du temps avant start, possible � chaque mission plutot qu'au demarrage de la campagne
@@ -511,8 +535,21 @@ for sideName, packs in pairs(ATO) do
 						startUp_time = db_airbases[flight[f].base].startup
 					end
 
+					--HELICOPTERES IA : pas de taxi sur FARP / parkAlertSAR / porte-avions, moitie du taxi ailleurs (voir HeliBaseNoTaxi en tete de fichier)
+					if IsHelicopter and IsHelicopter[flight[f].type] then
+						if HeliBaseNoTaxi(flight[f].base) then
+							startUp_time = HELI_STARTUP_NOTAXI
+							flight[f].noTaxi = true
+						else
+							startUp_time = startUp_time / 2
+							flight[f].noTaxi = nil
+						end
+						tempTxt = "AtoT HELI "..tostring(flight[f].name).." "..tostring(flight[f].type).." base "..tostring(flight[f].base).." task "..tostring(flight[f].task)
+							.." startUp_time "..tostring(startUp_time).." noTaxi "..tostring(flight[f].noTaxi)
+					end
+
                 end
-				
+
 				table.insert(debugTxt_AtoT, tempTxt)
 
 				if flight[f].loadout.vCruise then main_vCruise = flight[f].loadout.vCruise end
@@ -534,14 +571,14 @@ for sideName, packs in pairs(ATO) do
 						if f == 1 then																				--for first flight in package
 							partial_station = math.random(0, flight[f].loadout.tStation)													--set time that first flight was already on station at mission start
 							if camp.time + flight[f].tot_from - partial_station < mission_ini.dawn and flight[f].loadout.night == false then		--if before dawn and not night capable
-								partial_station = camp.time - mission_ini.dawn																		--make partial_station to match dawn
+								partial_station = camp.time - mission_ini.dawn																--make partial_station to match dawn
 							elseif camp.time + flight[f].tot_from - partial_station < mission_ini.dusk and flight[f].loadout.day == false then		--if before dusk and not day capable
-								partial_station = camp.time - mission_ini.dusk																		--make partial_station to match dusk
+								partial_station = camp.time - mission_ini.dusk																--make partial_station to match dusk
 							end
 						end
 
 						tot = flight[f].tot_from + (f - 1) * flight[f].loadout.tStation + 1							--flight TOT (+1 second so that first flight spanwns at mission start a little ahead of station)
-						tot = tot - partial_station																	--remove time that the first flight was already on station at mission start
+						tot = tot - partial_station																--remove time that the first flight was already on station at mission start
 					else																							--station cannot be covered continously
 						if f == 1 then																				--for first flight in package
 							local from = flight[f].tot_from - flight[f].loadout.tStation							--first possible station start
@@ -618,7 +655,7 @@ for sideName, packs in pairs(ATO) do
 					target_wp = #flight[f].route
 					flight[f].route[target_wp].eta = eta					--set ETA for target WP (destination WP)
 					flight[f].route[target_wp].speed = flight[f].loadout.vCruise or main_vCruise						--set NEWSPEED
-			
+
 					if flight[f].player then									--if this is the player flight
 						camp.player.tgt_wp = target_wp - 1					--store the target wp for the player
 					elseif flight[f].client then								--if this is the player flight
@@ -633,6 +670,12 @@ for sideName, packs in pairs(ATO) do
 
 
 
+				targetWpByFlight[flight[f]] = target_wp
+				if target_wp == 1 and #flight[f].route > 3 then		--aucun WP Target/Station/Sweep : anormal, on trace
+					table.insert(debugTxt_AtoT, "AtoT ATTENTION pas de WP Target/Station/Sweep : task "..tostring(flight[f].task)..
+						" type "..tostring(flight[f].type).." target "..tostring(flight[f].target_name).." nbWP "..#flight[f].route)
+				end
+
 				--***********************************////////////////////////////////////////////////////////////////////////////
 				--set WP ETAs going forward from target to landing
 				--set WP ETAs going forward from target to landing
@@ -641,7 +684,7 @@ for sideName, packs in pairs(ATO) do
 				local speed
 				local safeWpt = false
 				for w = target_wp + 1, #flight[f].route  do						--iterate through flight waypoints from target foward
-					speed = main_vCruise												-- ATO_T_Debug01 vCruise by default 
+					speed = main_vCruise												-- ATO_T_Debug01 vCruise by default
 					-- local speed = main_vCruise
 
 					if flight[f].route[w].id == "Station" then					--if WP is the end point of an orbit station
@@ -707,9 +750,9 @@ for sideName, packs in pairs(ATO) do
 					if target_wp >= 2 and target_wp + 1 >= #flight[f].route then
 						local wptLandind = #flight[f].route
 						speed = main_vCruise										--everything else is at cruise speed
-						
+
 						local leg = GetDistance(flight[f].route[#flight[f].route - 1], flight[f].route[wptLandind])	--measure lenght of the next route leg
-						
+
 						if speed and speed > 0 then
 							eta = eta + leg / speed
 						else
@@ -727,7 +770,7 @@ for sideName, packs in pairs(ATO) do
 
 				--***********************************////////////////////////////////////////////////////////////////////////////
 				-- iterate through flight waypoints from target backwards
-				-- Itérer les waypoints du vol en partant de target vers l’arrière 
+				-- Itérer les waypoints du vol en partant de target vers l’arrière
 				--***********************************////////////////////////////////////////////////////////////////////////////
 				eta = tot + flight[f].eta_offset								--reset target WP ETA
 				local etaSpawn = tot + flight[f].eta_offset
@@ -771,24 +814,25 @@ for sideName, packs in pairs(ATO) do
 						else
 							print("AtoT Critical C: invalid speed")
 						end
-						
+
 
 						flight[f].route[w-1]["debug"] = (flight[f].route[w-1]["debug"] or "")..
 							debug_TgtToLand.."\nAtoT_TgtTakeOff eta J "..eta.." leg "..leg
 
 						-- Cas du premier WP
 						if w - 1 == 1 then
-							-- Spawn au sol, on ajoute le temps de startup/taxi (dépend de la base / distance de taxi)
+							-- Spawn au sol, on ajoute le temps de startup/taxi (dépend de la base / distance de taxi ; helicos : voir HeliBaseNoTaxi)
 							eta = eta - startUp_time
 							flight[f].route[w - 1].eta = eta
-							flight[f].route[w - 1].baseStartup = db_airbases[flight[f].base].startup or startUp_time
+							--temps au sol reellement retenu pour ce vol (lu par le detecteur |+T13| de ATO_FP_60_Loop.lua)
+							flight[f].route[w - 1].baseStartup = startUp_time
 
 							-- Spawn en vol : marge fixe par défaut, indépendante du taxi/startup au sol
 							etaSpawn = etaSpawn - airSpawn_buffer
 							flight[f].route[w - 1].etaSpawn = etaSpawn
 
 						elseif w - 1 == 2 then
-							flight[f].route[w - 1].baseStartup = db_airbases[flight[f].base].startup or startUp_time
+							flight[f].route[w - 1].baseStartup = startUp_time
 						-- 	-- WP 2, form-up/taxi
 						-- 	eta = eta - startUp_time
 						-- 	flight[f].route[w - 1].eta = eta
@@ -810,7 +854,7 @@ for sideName, packs in pairs(ATO) do
 					end
 				end
 
-	
+
 			end
 		end
 
@@ -825,6 +869,8 @@ for sideName, packs in pairs(ATO) do
 		for _, flight in pairs(packs[p]) do
 			for f = 1, #flight do
 
+				local target_wp = targetWpByFlight[flight[f]] or 1		--WP cible propre à ce vol, pas celui du dernier vol de la 1re boucle
+
 				if flight[f].loadout.vCruise then main_vCruise = flight[f].loadout.vCruise end
 				if flight[f].loadout.vAttack then main_vAttack = flight[f].loadout.vAttack end
 
@@ -834,7 +880,7 @@ for sideName, packs in pairs(ATO) do
 					end
 
 					if flight[f].route[w].id == "Station" and flight[f].route[w].eta + player_start_shift < 0 then		--Start or end of a station would be shifted before mission start
-						flight[f].route[w].eta = 1																		--adjust WP eta to mission start
+						flight[f].route[w].eta = 1																	--adjust WP eta to mission start
 					else
 						flight[f].route[w].eta = flight[f].route[w].eta + player_start_shift							--adjust WP eta by time difference for player to start at mission start
 						if flight[f].route[w].etaSpawn then
@@ -851,12 +897,12 @@ for sideName, packs in pairs(ATO) do
 
 				local airstart = 0							--if TOT causes a take off before mission start, flight becomes air start and this variable gets the number of the spawn WP
 				local deltaETA = 0
-				
+
 				for w = target_wp - 1, 1, -1 do							--iterate through waypoints backwards
 
 					--ETA before mission start
 					if ( flight[f].route[w].eta < 0 ) and not (flight[f].client or flight[f].player) then
-						
+
 						deltaETA = flight[f].route[1].eta
 
 						--find flight position at mission start and make it a WP
@@ -866,7 +912,7 @@ for sideName, packs in pairs(ATO) do
 
 						--TODO, revoir cette partie, y'a souvent erreur d'ETA ici
 						local dist = flight[f].route[w + 1].eta * flight[f].route[w + 1].speed							--distance covered from mission start to first positive ETA
-						
+
 						if dist > GetDistance(flight[f].route[w], flight[f].route[w + 1]) then	--if distance is ahead of WP (caused by extra minutes at take off WP), keep spawn point over take off point but adjust id and alt for air spawn
 
 							flight[f].route[w].name = "Create Spawn Wp in AtoTiming "..flight[f].route[w].id.." "..tostring(debug.getinfo(1).currentline)
@@ -874,9 +920,9 @@ for sideName, packs in pairs(ATO) do
 							--v1.7.73 : le Spawn prend l'altitude du WP suivant (avant : alt = alt, donc l'altitude du WP au sol, ex. 7 m)
 							flight[f].route[w].alt = flight[f].route[w + 1].alt
 							flight[f].route[w].eta = 0											--ETA of WP is at mission start
-						
+
 						else							--else move the spawn point to new location
-							
+
 							local offset_WP = GetOffsetPoint(flight[f].route[w + 1], heading, dist)
 
 							flight[f].route[w] = {
@@ -904,11 +950,11 @@ for sideName, packs in pairs(ATO) do
 					flight[f].route[1].alt = flight[f].loadout.hCruise or 2000
 					flight[f].route[1].speed = flight[f].loadout.vCruise or 200
 				end
-						
+
 
 				--remove WPs ahead of spawn WP
 				local flight_tgt_wp = target_wp													--local copy of the target waypoint number for this flight only
-				if airstart ~= 0 then																--if the flight is an air start
+				if airstart ~= 0 then														--if the flight is an air start
 
 					for w = airstart - 1, 1, -1 do												--iterate through all the WPs from airstart WP to first WP
 						table.remove(flight[f].route, w)										--remove all WPs ahead of spwan WP
@@ -919,7 +965,7 @@ for sideName, packs in pairs(ATO) do
 				end
 
 				if flight[f].route[1].id == "Spawn" then
-					
+
 					-- Waypoints à supprimer (dans l'ordre décroissant)
 					for idx = #flight[f].route, 1, -1 do
 						local wp = flight[f].route[idx]
@@ -946,7 +992,7 @@ for sideName, packs in pairs(ATO) do
 					end
 				end
 
-				if flight[f].task == "Escort" and ( mainFlight.task ~= "Transport" and mainFlight.task ~= "Nothing") then
+				if flight[f].task == "Escort" and ( mainFlight.task ~= "Transport" and mainFlight.task ~= "Nothing") and flight_tgt_wp > 1 then
 					local removedAttack = false
 
 					table.remove(flight[f].route, flight_tgt_wp)
@@ -993,30 +1039,6 @@ for side, pack in pairs(ATO) do
                     ----------------------------------------------------------------
                     -- CALCULS : ici tous les champs sont garantis non-nil
                     ----------------------------------------------------------------
-
-                    -- local operating_hours = 86400   -- en secondes
-
-                    -- -- temps avant disponibilité, en secondes
-                    -- local time_to_next_mission_s = operating_hours / fl.loadout.sortie_rate
-
-                    -- -- conversion secondes → heures
-                    -- local time_to_next_mission_h = time_to_next_mission_s / 3600
-					-- print("AtoT type: "..tostring(fl.type).." name: "..tostring(fl.name).." sortie_rate: "..tostring(fl.loadout.sortie_rate).." time_to_next_mission_h: "..tostring(time_to_next_mission_h))
-
-                    -- -- heures absolues : CampTotalTimeS est en secondes
-                    -- local flightStartTime_hour = (CampTotalTimeS / 3600) + (fl.route[1].eta / 3600)
-                    -- local flightEndTime_hour   = (CampTotalTimeS / 3600) + (fl.route[#fl.route].eta / 3600)
-
-                    -- -- contrainte sortie_rate
-                    -- local nextRate = flightStartTime_hour + time_to_next_mission_h
-
-                    -- ------------------------------------------------------------
-                    -- -- Calcul downtime (remise en œuvre)
-                    -- ------------------------------------------------------------
-                    -- local downtime_hour = flightEndTime_hour
-                    -- if downtime_hour < nextRate then
-                    --     downtime_hour = nextRate
-                    -- end
 
 					local downtime_hour
 

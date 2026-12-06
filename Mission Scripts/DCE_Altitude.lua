@@ -42,9 +42,15 @@
 --         campL.debug vrai  -> journal complet (ROUTE_IN, NEW_WPT, TLM, BILAN...) ; sinon mode production comme avant.
 --         Le journal dedie s'ecrit dans PathDCE\Debug_InGame\DCE_ALTI_<date>_<heure>.log (dossier cree si besoin ; repli Logs\ si
 --         l'ouverture echoue). Reglage : DCE_ALTI.DEBUG_DIR. DCE_ALTI.PROD = true ou false force le mode quel que soit campL.debug.
+-- 1.5.5 : (a) point de depart : le 1er waypoint restant n'est plus ECRASE par la position de l'helico quand il est loin (> DCE_ALTI.DEPART_DIST)
+--         et devant lui : la position est AJOUTEE en tete (point DCE_ALTI_DEPART, sans tache ni lien de base). Le waypoint est donc garde
+--         (ex. retour CSAR : le point Split n'est plus perdu, plus de retour en ligne droite vers la base). Si le point est proche ou deja
+--         derriere l'helico, ou sans numero de tag, il est remplace comme avant. Ligne ROUTE_IN : champ depart=insere/remplace.
+--         (b) DCE_ALTI_Prepare : la route lue dans MissGroupByName est maintenant COPIEE (Deepcopy). Avant, elle etait modifiee sur place
+--         (points retires) : au 2e appel du meme groupe, les numeros de tag tombaient sur la mauvaise route (Join saute, log du 03/12).
 -------------------------------------------------------------------------------------------------------
 if not versionDCE then versionDCE = {} end
-versionDCE["Mission Scripts/DCE_Altitude.lua"] = "1.5.4"
+versionDCE["Mission Scripts/DCE_Altitude.lua"] = "1.5.5"
 -------------------------------------------------------------------------------------------------------
 
 env.info("DCE START LOADING DCE_Altitude.lua " .. tostring(versionDCE["Mission Scripts/DCE_Altitude.lua"]))
@@ -128,7 +134,7 @@ AltiMaxHeli = {}
 -- Journal dedie (mode debug : campL.debug vrai) : <PathDCE>\Debug_InGame\DCE_ALTI_<date>_<heure>.log
 --   (repli : Saved Games\<serveur>\Logs\ si le dossier ne peut pas etre ecrit). Envoyer ce fichier pour analyse.
 --   PERF      cout de l'appel (ms)
---   ROUTE_IN  route recue (avant modification)
+--   ROUTE_IN  route recue (avant modification) ; depart=insere (position ajoutee en tete) ou remplace (1er point ecrase)
 --   NEW_LEG   une ligne par jambe longue : A*, cellules explorees, ms, ECHEC ou APPROCHE (objectif inatteignable)
 --   NEW_HORS  objectif hors plafond : waypoint, sol, plafond, point de demi-tour
 --   NEW_PLAN  resume du plan (waypoints, altitude max, AGL moyen, demi-tours, morceaux)
@@ -184,6 +190,7 @@ dflt("RELIEF_TEST_N", 30)   -- nombre de cellules de la grille verifiees contre 
 dflt("BILAN_PERIOD", 300)   -- secondes entre deux lignes BILAN (0 = aucune)
 dflt("ALERT_AGL", 20)       -- hauteur sol (m) sous laquelle une ALERTE_SOL est journalisee
 dflt("PERF_DIAG", false)     -- v1.5.2-diag : lignes DIAG (mesures de temps) dans dcs.log ; false = aucune mesure
+dflt("DEPART_DIST", 1000)   -- v1.5.5 : 1er waypoint restant a plus de cette distance (m) et devant l'helico : position ajoutee en tete
 
 -- v1.5.3 : mode production / debug.
 -- DCE_ALTI.PROD non renseigne : automatique, PROD = (not campL.debug), decide une seule fois quand campL existe.
@@ -899,6 +906,9 @@ end
 
 -------------------------------------------------------------------------------------------------------
 -- crochet 1 : route recue (apres retrait des points deja passes), memorisee pour le calcul et le journal
+-- v1.5.5 : point de depart. Si le 1er point restant est loin (> DCE_ALTI.DEPART_DIST) et devant l'helico, la position
+-- est AJOUTEE en tete (le point est garde) ; sinon (proche, deja derriere, ou appel sans numero de tag) il est remplace comme avant.
+-- "Derriere" : l'helico est deja plus pres du 2e point que ne l'est le 1er.
 -------------------------------------------------------------------------------------------------------
 function DCE_ALTI_Hook1(grpName, wptTag, nNext, route, pos, typeName)
 	if not DCE_ALTI.LOG and DCE_ALTI.MODE ~= "NEW" then return end
@@ -924,13 +934,35 @@ function DCE_ALTI_Hook1(grpName, wptTag, nNext, route, pos, typeName)
 				last.pts[#last.pts + 1] = { x = p.x, y = p.y, speed = p.speed, ETA = p.ETA, orig = i, name = p.name }
 			end
 		end
+
+		-- v1.5.5 : point de depart (inserer ou remplacer)
+		local departMode = "-"
 		if pos and last.pts[1] then
-			last.pts[1].x, last.pts[1].y = pos.x, pos.y
+			local function dist(a, b)
+				local ax, ay, bx, by = tonumber(a and a.x), tonumber(a and a.y), tonumber(b and b.x), tonumber(b and b.y)
+				if not (ax and ay and bx and by) then return nil end
+				return math.sqrt((ax - bx) ^ 2 + (ay - by) ^ 2)
+			end
+			local p1, p2 = last.pts[1], last.pts[2]
+			local d1 = dist(pos, p1)
+			local derriere = false
+			if p2 then
+				local dPos2, d12 = dist(pos, p2), dist(p1, p2)
+				if dPos2 and d12 and dPos2 < d12 then derriere = true end
+			end
+			if (tonumber(wptTag) or 0) > 0 and d1 and d1 > DCE_ALTI.DEPART_DIST and not derriere then
+				table.insert(last.pts, 1, { x = pos.x, y = pos.y, speed = p1.speed, orig = p1.orig, name = "DCE_ALTI_DEPART", depart = true })
+				departMode = string.format("insere(%.1fkm)", d1 / 1000)
+			else
+				p1.x, p1.y = pos.x, pos.y
+				departMode = derriere and "remplace(derriere)" or "remplace"
+			end
 		end
+
 		DCE_ALTI_LAST[grpName] = last
 		if DCE_ALTI.LOG then
-			dlog("ROUTE_IN", string.format("%s|tag=%s|next=%s|type=%s|n=%d|pos=%.0f;%.0f|t=%.0f", grpName, tostring(wptTag),
-				tostring(nNext), tostring(typeName), #route, pos and pos.x or 0, pos and pos.y or 0, timer.getTime()))
+			dlog("ROUTE_IN", string.format("%s|tag=%s|next=%s|type=%s|n=%d|pos=%.0f;%.0f|t=%.0f|depart=%s", grpName, tostring(wptTag),
+				tostring(nNext), tostring(typeName), #route, pos and pos.x or 0, pos and pos.y or 0, timer.getTime(), departMode))
 			dlogList("ROUTE_IN", grpName .. "|i;x;z;alt;altType;speed;type;action;script;name", items, 10)
 		end
 	end)
@@ -1213,6 +1245,13 @@ local function planNew(grpName, info, d)
 		pt.alt_type = "BARO"
 		pt.ETA = eta
 		pt.ETA_locked = false
+		if pts[k].depart then
+			-- v1.5.5 : point de depart ajoute (position de l'helico) : aucune tache, aucun lien de base / helipad
+			pt.task = { id = "ComboTask", params = { tasks = {} } }
+			pt.type, pt.action = "Turning Point", "Turning Point"
+			pt.name = "DCE_ALTI_DEPART"
+			pt.linkUnit, pt.helipadId, pt.airdromeId = nil, nil, nil
+		end
 		compactTasks(pt)
 		return pt
 	end
@@ -1595,6 +1634,7 @@ timer.scheduleFunction(DCE_ALTI_Start, nil, timer.getTime() + 3)
 -- Lit la route du groupe, retire les points deja passes (<= wptTag), puis donne la route au nouvel algo.
 -- Si le nouvel algo ne peut pas prendre la main (MODE OFF, type non actif, grille absente, calcul en erreur),
 -- la route en cours n'est PAS modifiee (raison dans le journal : NEW_SKIP / NEW_REPLI / ERREUR).
+-- v1.5.5 : la route lue dans MissGroupByName est COPIEE (avant : modifiee sur place, les tags suivants tombaient faux).
 ------------------------------------------------------------------------------------------------------
 function DCE_ALTI_Prepare(grpName, wptAlti, wptTag)
 
@@ -1662,7 +1702,7 @@ function DCE_ALTI_Prepare(grpName, wptAlti, wptTag)
 					dlog("ERREUR", "route introuvable (MissGroupByName) pour " .. tostring(grpName) .. " : Custom_Altitude abandonne")
 					return
 				end
-				copyRoute = mg["route"]["points"]
+				copyRoute = Deepcopy(mg["route"]["points"])     -- v1.5.5 : copie, le plan d'origine n'est plus modifie
 			end
 
 			--enleve le script Custom_Altitude pour eviter de le reinjecter et d avoir une boucle

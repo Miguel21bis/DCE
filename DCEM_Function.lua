@@ -32,6 +32,20 @@ dofile(pathCampaign.."/Init/oob_air_init.lua")
 
 local debugTab = {}
 
+-- Applique l'heritage (inheritedFrom) AVANT de lire Data_divers : sinon un type qui n'est jouable que par
+-- heritage (SA342M ...) est absent de Playable_m et de TabSquad. Les anomalies vont dans Debug/DCEM_debugTab.lua.
+-- pcall : un souci d'heritage ne doit jamais empecher DCE_Manager de demarrer.
+do
+	local okInh, inhResult = pcall(InheritedFromProcessing)
+	if okInh then
+		if type(inhResult) == "table" and #inhResult > 0 then
+			debugTab["inheritance"] = inhResult
+		end
+	else
+		debugTab["inheritanceError"] = tostring(inhResult)
+	end
+end
+
 
 --function to turn a table into a string
 local function TableSerialization(t, i)

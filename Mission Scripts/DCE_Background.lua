@@ -289,6 +289,7 @@ local function getGroupReferencePoint(gp)
 end
 
 
+
 -- interdit aux CAP et Intercepteur d'entrer dans une zone SAM connu
 local function avoidArea()
 	
@@ -760,408 +761,6 @@ local function avoidArea()
 
 
 	return timer.getTime() + 5
-end
-
---[[ ===================================================================================
-ANCIENNE VERSION (avant extension AWACS→Tankers/Transports, deux camps, GCI, 27/09/2026)
-conservée ici pour référence / retour en arrière si besoin, ne pas supprimer.
-
--- modification M32	E-2C automatic retreat
-local function airRetreat()
-
-	local current_time = timer.getTime()
-
-	local groups = coalition.getGroups(coalition.side.BLUE, Group.Category.AIRPLANE)
-
-	for i, gp in pairs(groups) do
-
-		local gpName = Group.getName(gp)
-
-		if string.find(gpName,"AWACS") then
-			local units = gp:getUnits()
-			local unit = units[1]
-
-            if unit and unit:isActive() and unit:inAir() then
-                local isAwacsCarrier = nil
-				if unit:getTypeName() == "E-2C" then
-					isAwacsCarrier = true
-				end
-				local awacsVec3 = unit:getPoint()
-				local gpGid = Group.getID(gp)
-				if not RetreatTimeGp then RetreatTimeGp = {} end
-				if not RetreatTimeGp[gpGid] then RetreatTimeGp[gpGid] = {} end
-				if not RetreatTimeGp[gpGid].rTime then RetreatTimeGp[gpGid].rTime = 0  end
-
-				if unit and current_time > RetreatTimeGp[gpGid].rTime then
-					local ctr = unit:getGroup():getController()
-					local ctrGroup = gp:getController()
-					local targets = ctr:getDetectedTargets()
-					for t = 1, #targets do
-						if targets[t].object and current_time > RetreatTimeGp[gpGid].rTime then
-							local objCat = Object.getCategory(targets[t].object)
-							if objCat == Object.Category.UNIT then
-								local desc = targets[t].object:getDesc()
-								local descAwacs = unit:getDesc()
-
-								if desc.category == Unit.Category.AIRPLANE and (desc.attributes["Battle airplanes"] or desc.attributes.Fighters)  then
-									local targetVec3 = targets[t].object:getPoint()
-									local distance = math.sqrt(math.pow(awacsVec3.x - targetVec3.x, 2) + math.pow(awacsVec3.z - targetVec3.z, 2))
-
-									if distance < 100000 then
-										local callsign = unit:getCallsign()
-										trigger.action.outText(callsign.." Retreat to the aircraft carrier",10)
-										RetreatTimeGp[gpGid].rTime = current_time + 300
-										-- (... logique porte-avions / repli / re-injection tâches AWACS+EPLRS ...)
-									end
-								end
-							end
-						end
-					end
-				end
-            end
-		end
-	end
-	
-	return timer.getTime() + 31
-end
-=================================================================================== ]]
-
--- modification M32	E-2C automatic retreat -- étendu 27/09/2026 : AWACS/Tankers/Transports non armés,
--- deux camps, détection via Target_tracks (GCI) plutôt que le capteur propre de l'unité,
--- repli CV > zone SAM amie > direction base, annonce joueurs + reprise du poste d'origine pour les tankers
-
-if not RetreatTimeGp then RetreatTimeGp = {} end
-RetreatSavedPoint = RetreatSavedPoint or
-{}                                          -- NOUVEAU : sauvegarde position+task du point de patrouille écrasé, pour restauration après repli
--- ré-injecte la position/task d'origine du point de patrouille, une fois le repli terminé
--- pourquoi : sans ça, l'appareil continue vers le waypoint suivant de sa route (souvent le retour base)
--- au lieu de reprendre son poste (orbite, TACAN, rôle Tanker/AWACS)
-local function restoreRetreatPatrolPoint(arg)
-	local gpGid, gpName = arg[1], arg[2]
-
-	local savedPt = RetreatSavedPoint[gpGid]
-	if not savedPt then return end
-
-	local gp = Group.getByName(gpName)
-	if not gp or not gp:isExist() then
-		RetreatSavedPoint[gpGid] = nil
-		return
-	end
-
-	local units = gp:getUnits()
-	local unit = units[1]
-	if not unit or not unit:isExist() then
-		RetreatSavedPoint[gpGid] = nil
-		return
-	end
-
-	local curVec3 = unit:getPoint()
-
-	local resumeRoute = {
-		{
-			x = curVec3.x,
-			y = curVec3.z,
-			alt = curVec3.y,
-			type = "Turning Point",
-			action = "Turning Point",
-			alt_type = "BARO",
-			speed_locked = true,
-			ETA_locked = true,
-			speed = savedPt.speed or 200,
-			formation_template = "",
-		},
-		{
-			x = savedPt.x,
-			y = savedPt.y,
-			alt = savedPt.alt,
-			alt_type = savedPt.alt_type or "BARO",
-			type = "Turning Point",
-			action = "Turning Point",
-			speed_locked = true,
-			ETA_locked = false,
-			speed = savedPt.speed or 200,
-			formation_template = "",
-			task = savedPt.task,
-		},
-	}
-
-	local ctr = gp:getController()
-	Controller.setTask(ctr, { id = "Mission", params = { route = { points = resumeRoute } } })
-
-	RetreatSavedPoint[gpGid] = nil
-	env.info("ACRF10 DCE airRetreat: " .. gpName .. " reprise de son poste d'origine")
-end
-
--- effectue réellement l'injection de la route de repli (appelée immédiatement ou après le délai joueur)
-local function executeAirRetreat(arg)
-	local gpGid, gpName, retreat_x, retreat_y, acVec3, isAwacsRole, rTime = arg[1], arg[2], arg[3], arg[4], arg[5],
-		arg[6], arg[7]
-
-	local gp = Group.getByName(gpName)
-	if not gp or not gp:isExist() then return end
-	local ctrGroup = gp:getController()
-
-	local descAc = getCachedDesc(gp:getUnits()[1])
-
-	if not MissGroupByName[gpName] or not MissGroupByName[gpName].route then return end
-	local retreatRoute = MissGroupByName[gpName].route
-	.points                                                -- même mécanisme qu'avant : on garde la suite de la route intacte
-
-	-- sauvegarde du point de patrouille d'origine (position + task) avant de l'écraser, pour restauration plus tard
-	if not RetreatSavedPoint[gpGid] and retreatRoute[1] then
-		RetreatSavedPoint[gpGid] = Deepcopy({
-			x = retreatRoute[1].x,
-			y = retreatRoute[1].y,
-			alt = retreatRoute[1].alt,
-			alt_type = retreatRoute[1].alt_type,
-			speed = retreatRoute[1].speed,
-			task = retreatRoute[1].task,
-		})
-	end
-
-	local firstWPT = {
-		['alt'] = acVec3.y,
-		['type'] = 'Turning Point',
-		['action'] = 'Turning Point',
-		['alt_type'] = 'BARO',
-		['speed_locked'] = true,
-		['y'] = acVec3.z,
-		['x'] = acVec3.x,
-		['formation_template'] = '',
-		['speed'] = descAc.speedMax,
-		['ETA_locked'] = true,
-		['task'] = { ['id'] = 'ComboTask', ['params'] = { ['tasks'] = {} } },
-		['ETA'] = 0,
-	}
-
-	table.insert(retreatRoute, 1, firstWPT)
-
-	retreatRoute[2].x = retreat_x
-	retreatRoute[2].y = retreat_y
-	retreatRoute[2].alt = acVec3.y
-	retreatRoute[2].speed_locked = true
-	retreatRoute[2].ETA_locked = false
-	retreatRoute[2].speed = descAc.speedMax
-	retreatRoute[2].ETA = rTime
-
-	local idTasks = #retreatRoute[2].task.params.tasks
-	local orbitRetreat = {
-		['enabled'] = true,
-		['auto'] = false,
-		['id'] = 'ControlledTask',
-		['number'] = idTasks + 2,
-		['params'] = {
-			['task'] = {
-				['id'] = 'Orbit',
-				['params'] = { ['altitude'] = 7315.2, ['pattern'] = 'Circle', ['speed'] = 138.889 },
-			},
-			['stopCondition'] = { ['time'] = rTime },
-		},
-	}
-	retreatRoute[2].task.params.tasks[idTasks + 1] = orbitRetreat
-
-	-- ne garde une task de rôle active pendant la fuite QUE pour l'AWACS (le radar continue de tourner
-	-- pendant le repli) ; un Tanker ne ravitaille pas en fuite, donc pas de réinsertion de sa task ici
-	if isAwacsRole then
-		local TaskAwacs = {
-			['enabled'] = true,
-			['auto'] = false,
-			['id'] = 'ControlledTask',
-			['number'] = 1,
-			['params'] = { ['task'] = { ['id'] = 'AWACS', ['params'] = {} } },
-		}
-		table.insert(retreatRoute[2].task.params.tasks, 1, TaskAwacs)
-
-		local TaskEPLRS = {
-			['enabled'] = true,
-			['auto'] = true,
-			['id'] = 'WrappedAction',
-			['number'] = 2,
-			['params'] = { ['action'] = { ['id'] = 'EPLRS', ['params'] = { ['value'] = true, ['groupId'] = 1 } } },
-		}
-		table.insert(retreatRoute[2].task.params.tasks, 2, TaskEPLRS)
-	end
-
-	for j = 1, #retreatRoute[1].task.params.tasks do
-		retreatRoute[1].task.params.tasks[j].number = j
-	end
-
-	local mission = { id = 'Mission', params = { route = { points = retreatRoute } } }
-	Controller.setTask(ctrGroup, mission)
-
-	-- programme la reprise du poste d'origine une fois l'orbite de repli terminée
-	timer.scheduleFunction(restoreRetreatPatrolPoint, { gpGid, gpName }, rTime)
-end
-
-local function airRetreat()
-
-	local current_time = timer.getTime()
-
-	-- garde-fou fiabilité : sans GCI/Target_tracks, pas de détection fiable pour un appareil sans radar propre
-	if not GCI or not GCI.EWR or not Target_tracks then
-		if not AnnonceOneOunce["airRetreat"] then
-			env.info("ACRF10_airRetreat DCE_ERROR RETURN no GCI/Target_tracks available")
-			AnnonceOneOunce["airRetreat"] = true
-		end
-		return timer.getTime() + 31
-	end
-
-	for _, sideNum in ipairs({ coalition.side.BLUE, coalition.side.RED }) do
-		local sideName = CoalitionIdToName[sideNum]
-		local eniSideName = DCS_ENI_Side[sideName]
-
-		local groups = coalition.getGroups(sideNum, Group.Category.AIRPLANE)
-
-		for i, gp in pairs(groups) do
-			local units = gp:getUnits()
-			local unit = units[1]
-
-			if unit and unit:isActive() and unit:inAir() then
-				-- sélection structurelle (liste blanche) : AWACS / Tankers / Transports, quel que soit le nom du groupe
-				local desc = getCachedDesc(unit)
-				local isUnarmedRole = desc and desc.attributes and
-					(desc.attributes["AWACS"] or desc.attributes["Tankers"] or desc.attributes["Transports"])
-
-				if isUnarmedRole then
-					local gpName = Group.getName(gp)
-					local gpGid = Group.getID(gp)
-					local isAwacsRole = desc.attributes["AWACS"] or false
-					local isTanker = desc.attributes["Tankers"] or false
-					local isAwacsCarrier = (unit:getTypeName() == "E-2C")
-					local acVec3 = unit:getPoint()
-
-					if not RetreatTimeGp[gpGid] then RetreatTimeGp[gpGid] = {} end
-					if not RetreatTimeGp[gpGid].rTime then RetreatTimeGp[gpGid].rTime = 0 end
-
-					if current_time > RetreatTimeGp[gpGid].rTime then
-						-- détection de la menace via Target_tracks (table GCI partagée), pas le capteur de l'unité :
-						-- fiable même pour un appareil sans radar exploitable
-						local threatFound, threatDist = nil, nil
-
-						for target_name, target in pairs(Target_tracks[eniSideName]) do
-							if target.number and target.number > 0 and target.time and target.time > current_time - 30 and target.pointVec3 then
-								local dx = acVec3.x - target.pointVec3.x
-								local dz = acVec3.z - target.pointVec3.z
-								local dist = math.sqrt(dx * dx + dz * dz)
-								if dist < 100000 and (not threatDist or dist < threatDist) then
-									threatFound = target
-									threatDist = dist
-								end
-							end
-						end
-
-						if threatFound then
-							local callsign = unit:getCallsign()
-							env.info("ACRF10 DCE airRetreat: " ..
-								callsign .. " menace a " .. tostring(math.floor(threatDist or 0)) .. "m, repli")
-							trigger.action.outText(callsign .. " Retreat", 10)
-
-							RetreatTimeGp[gpGid].rTime = current_time + 300
-
-							-- ===== calcul du point de repli : porte-avions ami > zone SAM amie > direction base =====
-							local retreat_x, retreat_y = 0, 0
-							local carrierDistance = 99999999
-
-							if isAwacsCarrier and campL.Aircraft_Carriers then
-								for sideCarrier, carriers in ipairs(campL.Aircraft_Carriers) do
-									for group_n, carrier in ipairs(carriers) do
-										local carrierGroup = Group.getByName(carrier.name)
-										if carrierGroup then
-											local carrierVec3 = carrier:getPoint()
-											local carrierTestDist = math.sqrt(math.pow(carrierVec3.x - acVec3.x, 2) +
-											math.pow(carrierVec3.z - acVec3.z, 2))
-											if carrierTestDist < carrierDistance then
-												retreat_x, retreat_y, carrierDistance = carrierVec3.x, carrierVec3.z,
-													carrierTestDist
-											end
-										end
-									end
-								end
-							elseif isAwacsCarrier then
-								-- fallback scan direct, corrigé pour utiliser le camp réel de l'avion (plus "blue" en dur)
-								for coalition_name, coal in pairs(env.mission.coalition) do
-									if coalition_name == sideName then
-										for country_n, ctry in ipairs(coal.country) do
-											if ctry.ship then
-												for group_n, group in ipairs(ctry.ship.group) do
-													local groupCarrier = Group.getByName(group.name)
-													if groupCarrier then
-														local carrier = groupCarrier:getUnit(1)
-														local Desc = carrier:getDesc()
-														if Desc.attributes.AircraftCarrier or Desc.attributes["Aircraft Carriers"] then
-															local carrierVec3 = carrier:getPoint()
-															local carrierTestDist = math.sqrt(math.pow(
-															carrierVec3.x - acVec3.x, 2) +
-															math.pow(carrierVec3.z - acVec3.z, 2))
-															if carrierTestDist < carrierDistance then
-																retreat_x, retreat_y, carrierDistance = carrierVec3.x,
-																	carrierVec3.z, carrierTestDist
-															end
-														end
-													end
-												end
-											end
-										end
-									end
-								end
-							end
-
-							if retreat_x == 0 then
-								local hotspot = chooseBestHotspot({ x = acVec3.x, y = acVec3.z }, sideName)
-								if hotspot then
-									retreat_x, retreat_y = hotspot.x, hotspot.y
-								end
-							end
-
-							if retreat_x == 0 and MissGroupByName[gpName] then
-								local ownRoute = MissGroupByName[gpName].route.points
-								local lastWpt = ownRoute[#ownRoute]
-								local heading = GetHeading({ x = acVec3.x, z = acVec3.z },
-									{ x = lastWpt.x, z = lastWpt.y })
-								local offsetPt = GetOffsetPoint({ x = acVec3.x, y = acVec3.z }, heading, 70000)
-								retreat_x, retreat_y = offsetPt.x, offsetPt.y
-							end
-
-							if retreat_x ~= 0 then
-								-- ===== annonce joueurs (tankers uniquement) et délai avant la manœuvre =====
-								local nearbyPlayer = false
-								if isTanker then
-									for _, coal in ipairs({ coalition.side.BLUE, coalition.side.RED }) do
-										local players = coalition.getPlayers(coal)
-										for _, pUnit in ipairs(players) do
-											if pUnit and pUnit:isExist() then
-												local pVec3 = pUnit:getPoint()
-												local dx = pVec3.x - acVec3.x
-												local dz = pVec3.z - acVec3.z
-												local pDist = math.sqrt(dx * dx + dz * dz)
-												if pDist <= 100 then
-													trigger.action.outTextForUnit(pUnit:getID(),
-														"Ravitailleur menace : deconnectez-vous immediatement", 15)
-													nearbyPlayer = true
-												elseif pDist <= 5000 then
-													trigger.action.outTextForUnit(pUnit:getID(),
-														"Ravitailleur menace, repli imminent", 15)
-													nearbyPlayer = true
-												end
-											end
-										end
-									end
-								end
-
-								local delay = nearbyPlayer and 10 or 0
-								timer.scheduleFunction(executeAirRetreat,
-									{ gpGid, gpName, retreat_x, retreat_y, acVec3, isAwacsRole, RetreatTimeGp[gpGid]
-										.rTime },
-									timer.getTime() + delay)
-							end
-						end
-					end
-				end
-			end
-		end
-	end
-
-	return timer.getTime() + 31
 end
 
 
@@ -2351,6 +1950,1630 @@ function MonitorPlayerAircraftActivity(arg)
 	end
 
 end
+
+
+--/************************************************************************************************************
+
+--////////////////////////////////////////////////////////////////////////////////////////////
+-- AIR RETREAT - repli automatique des ravitailleurs (Tankers) et des AWACS
+-- Réécrit le 04/12/2026 après audit. Remplace la version du 27/09/2026, qui :
+--   - lisait les pistes radar du camp ADVERSE (Target_tracks[eniSideName]) : le tanker se détectait
+--     lui-même dès qu'un radar ennemi le voyait => retraites annoncées sans aucun avion ennemi
+--   - construisait la route de repli en modifiant le modèle de mission (MissGroupByName) à partir du WP1
+--     (point de décollage ou de spawn) => le tanker coupait le ravitaillement mais ne tournait pas
+-- L'ancien code est disponible sur GitHub (les deux anciennes versions ont été retirées du fichier).
+--
+-- QUI : uniquement les avions ayant l'attribut DCS "Tankers" ou "AWACS", dans les deux camps.
+--
+-- QUAND (menace avérée, toutes les conditions) :
+--   - chasseur ennemi (attribut "Fighters", "Multirole fighters" ou "Interceptors"), en vol
+--   - vu par les radars de NOTRE camp : Target_tracks[notre camp], rempli par DCE_GCIscript.lua
+--   - à moins de retreatThreatDist du tanker/AWACS
+--   - HOT : son vecteur vitesse pointe vers le tanker/AWACS à moins de retreatHotAngle
+--   - pendant retreatHotPasses passages de suite (un passage toutes les retreatCycle s)
+--
+-- FONCTION AWACS / RAVITAILLEUR (essentielle, garantie à chaque route injectée) :
+--   Un nouveau plan de vol (setTask Mission) efface les tâches en cours de l'IA. Avant chaque injection, on relit
+--   donc TOUTE la route d'origine (tous les WP, pas seulement le poste) pour en extraire :
+--     - la tâche de rôle : Tanker ou AWACS (posée directement ou dans un ControlledTask) ;
+--       absente de la route d'origine => elle est AJOUTEE quand même (le type DCS est Tanker/AWACS)
+--     - les commandes : balise TACAN/ICLS/Link4/ACLS, EPLRS, fréquence radio, indicatif, options
+--       (balises recalées sur l'unité leader actuelle, EPLRS sur le groupe actuel)
+--       AWACS sans EPLRS dans la route d'origine => EPLRS AJOUTE
+--   puis on les remet dans la route injectée (ligne ROLE du log) :
+--     repli  WP0 : commandes + AWACS (l'AWACS garde son radar pendant toute la fuite) ; Tanker coupé pendant la fuite
+--     repli  WP2 : Tanker remis en service au refuge (orbite au-dessus de la zone amie)
+--     retour WP0 : commandes + tâche de rôle, dès le début du retour, puis la route d'origine à partir du poste
+--
+-- PLAN DE VOL DE REPLI (construit à neuf, le modèle de mission n'est jamais modifié) :
+--   WP0 : position actuelle
+--   WP1 : à l'opposé de la menace, à vitesse max, pendant retreatLeg1Time secondes
+--   WP2 : refuge ami le plus proche du WP1 parmi zone SAM/AAA, grosse base (piste >= retreatMinRunway),
+--         porte-avions ; un refuge situé du côté de la menace (à moins de 90° de son relèvement) est exclu ;
+--         sans refuge : l'axe opposé à la menace est prolongé de retreatNoRefugeDist
+--   orbite en cercle sur le WP2, sans limite de temps
+--   => il y a TOUJOURS un plan de repli : au minimum, s'éloigner de l'ennemi
+--
+-- RETOUR AU POSTE : quand il n'y a plus de chasseur ennemi à moins de retreatThreatDist de l'avion
+--   ET de son poste, ou qu'ils sont tous COLD (|angle| >= retreatColdAngle), pendant retreatClearPasses
+--   passages de suite, et pas avant la fin du WP1.
+--   Poste, dans la route d'origine, par priorité : 1) le premier de deux WP consécutifs nommés "Station"
+--   (hippodrome du poste) ; 2) sinon le premier WP portant une tâche Tanker ou AWACS ; 3) sinon une tâche Orbit ;
+--   4) sinon le WP le plus proche de l'endroit où le repli a commencé (hors décollage / atterrissage).
+--   La route d'origine est recopiée à partir de ce WP (atterrissage conservé).
+--
+-- CONVENTION DE NOMMAGE : variables/fonctions globales => Majuscule au début ; locales => minuscule au début.
+--
+-- ATTENTION : la commande radio joueur "Urgent_Refueling" (ReFueling, DCE_RadioF10.lua) pose elle aussi un plan
+--   de vol sur le tanker ; un repli écrase ce plan, et un appel joueur pendant un repli écrase le repli.
+--
+-- ANNONCE : à tout le camp du tanker/AWACS, seulement quand la manoeuvre est vraiment lancée.
+--   (prévu plus tard : uniquement aux joueurs proches du ravitailleur concerné, voir retAnnounce)
+--
+-- INTERRUPTEUR DCE_AIR_RETREAT (modifiable en cours de mission par un "do script") :
+--   "OFF" : ne fait rien
+--   "LOG" : tout est calculé et tracé (y compris la route de repli), mais AUCUNE annonce ni manoeuvre
+--   "ON"  : actif
+--
+-- LOGS : chercher "DCE_RETREAT" dans dcs.log
+--   toujours : CONFIG, MODE, CAND (nouveau tanker/AWACS suivi, avec sa fonction lue dans la route d'origine),
+--              TYPE (type classé chasseur ou non), HOT, TRIGGER, POINT, ROUTE (résumé de chaque WP injecté, tâches
+--              imbriquées détaillées, ex. ControlledTask>Orbit, WrappedAction>ActivateBeacon), ROLE (fonction
+--              AWACS/Tanker et commandes remises, et sur quel WP), POSTE, SIMUL, ANNONCE, CHECK (position, cap,
+--              et hasTask : l'IA a-t-elle une tâche), RESTORE, END, ERROR, REFUGES
+--   si DCE_AIR_RETREAT_DEBUG = true : PASS (résumé de chaque passage), TRK (piste ignorée ou retenue,
+--              avec la raison, loggué au changement), CLEAR (attente avant retour au poste),
+--              DUMP : plans de vol COMPLETS écrits dans <campagne>\Debug\ :
+--                DCE_RETREAT_<groupe>_<temps>_origin.lua  (route d'origine du modèle de mission)
+--                DCE_RETREAT_<groupe>_<temps>_retreat.lua (plan de repli injecté)
+--                DCE_RETREAT_<groupe>_<temps>_return.lua  (plan de retour au poste injecté)
+--              (en mode LOG, les plans sont construits et écrits aussi, sans être injectés)
+--////////////////////////////////////////////////////////////////////////////////////////////
+
+-- ===================== REGLAGES (à modifier ici) =====================
+DCE_AIR_RETREAT = "ON"            -- "OFF" / "LOG" / "ON"   (TEST : "ON" pour observer une vraie retraite)
+DCE_AIR_RETREAT_DEBUG = false      -- true : logs détaillés (PASS, TRK, CLEAR) + écriture des plans de vol complets (DUMP)
+
+local retreatCycle = 10           -- secondes entre deux passages
+local retreatThreatDist = 60000  -- m : distance max d'une menace  (TEST : 150 km, valeur normale 60000)
+local retreatHotAngle = 30        -- degrés : la menace est HOT en dessous
+local retreatColdAngle = 135      -- degrés : la menace est COLD au dessus
+local retreatHotPasses = 3        -- passages HOT de suite avant de déclencher
+local retreatClearPasses = 3      -- passages sans menace (ou menaces COLD) de suite avant le retour au poste
+local retreatTrackAge = 30        -- s : âge max d'une piste radar
+local retreatLeg1Time = 180       -- s : durée de la fuite à l'opposé de la menace
+local retreatNoRefugeDist = 50000 -- m : prolongement de l'axe de fuite si aucun refuge
+local retreatMinRunway = 2400     -- m : longueur de piste mini pour une "grosse base"
+local retreatPlayerDist = 5000    -- m : joueur proche du tanker => prévenu, manoeuvre retardée
+local retreatPlayerDelay = 10     -- s : retard de la manoeuvre si un joueur est proche
+local retreatOrbitSpeed = 160     -- m/s : vitesse de l'orbite au refuge (bornée par la vitesse max du type)
+local retreatFighterAttr = { "Fighters", "Multirole fighters", "Interceptors" }
+local retreatTestMenu = true      -- TEST : menu F10 "DCE test retreat" (repli simulé pour tous les tankers/AWACS du camp)
+local retreatTestDuration = 600   -- s : durée d'un repli simulé (10 min)
+local retreatReliefMargin = 300   -- s : fin de service passée ou à moins de 5 min => l'avion rentre à sa base
+-- ======================================================================
+
+local retTag = "DCE_RETREAT "
+local retPass = 0
+local retLastMode = nil
+local retState = {}         -- [gid] = état du repli en cours (nil = pas de repli)
+local retHot = {}           -- [gid] = { [nom unité menace] = nombre de passages HOT de suite }
+local retKnown = {}         -- [gid] = true : candidat déjà annoncé dans le log
+local retTrkState = {}      -- [camp|piste] = dernière raison logguée (log au changement)
+local retFighterByType = {} -- [typeName] = true/false
+local retRoleByType = {}    -- [typeName] = "TANKER" / "AWACS" / false
+local retRefugeLogged = {}  -- [camp] = true : liste des refuges déjà logguée une fois
+
+local function retLog(txt)
+	env.info(retTag .. txt)
+end
+
+local function retDbg(txt)
+	if DCE_AIR_RETREAT_DEBUG then
+		env.info(retTag .. txt)
+	end
+end
+
+-- nombre -> texte arrondi, sans planter sur nil ni NaN
+local function retFmt(n)
+	if type(n) ~= "number" then return tostring(n) end
+	if n ~= n then return "NaN" end
+	return string.format("%.0f", n)
+end
+
+local function retErrorHandler(err)
+	if debug and debug.traceback then
+		return debug.traceback(tostring(err), 2)
+	end
+	return tostring(err)
+end
+
+-- copie complète d'une table (le modèle de mission ne doit jamais être modifié)
+local function retCopy(t)
+	if type(t) ~= "table" then return t end
+	local c = {}
+	for k, v in pairs(t) do c[k] = retCopy(v) end
+	return c
+end
+
+local function retDist(ax, ay, bx, by)
+	local dx = ax - bx
+	local dy = ay - by
+	return math.sqrt(dx * dx + dy * dy)
+end
+
+-- angle en degrés (0 à 180) entre deux vecteurs 2D ; nil si l'un des deux est nul
+local function retAngle(ax, ay, bx, by)
+	local ma = math.sqrt(ax * ax + ay * ay)
+	local mb = math.sqrt(bx * bx + by * by)
+	if ma < 0.0001 or mb < 1 then return nil end
+	local c = (ax * bx + ay * by) / (ma * mb)
+	if c > 1 then c = 1 elseif c < -1 then c = -1 end
+	return math.deg(math.acos(c))
+end
+
+-- cap (degrés, 0 = nord, sens horaire) d'un vecteur 2D (x = nord, y = est)
+local function retCap(vx, vy)
+	local h = math.deg(math.atan2(vy, vx))
+	if h < 0 then h = h + 360 end
+	return h
+end
+
+-- aspect de la menace vis-à-vis d'un point : 0° = elle pointe droit dessus, 180° = elle lui tourne le dos
+-- on prend son vecteur vitesse ; s'il est trop faible, l'orientation de son nez
+local function retAspect(th, px, py)
+	local hx, hy = th.vx, th.vy
+	if math.sqrt(hx * hx + hy * hy) < 30 then
+		hx, hy = th.nx, th.ny
+	end
+	return retAngle(hx, hy, px - th.x, py - th.y)
+end
+
+-- rôle de l'avion : "TANKER", "AWACS" ou nil (décidé une fois par type)
+local function retRole(unit)
+	local typeName = unit:getTypeName()
+	if retRoleByType[typeName] == nil then
+		local role = false
+		local desc = getCachedDesc(unit)
+		local attr = desc and desc.attributes
+		if attr then
+			if attr["AWACS"] then
+				role = "AWACS"
+			elseif attr["Tankers"] then
+				role = "TANKER"
+			end
+		end
+		retRoleByType[typeName] = role
+	end
+	return retRoleByType[typeName] or nil
+end
+
+-- l'unité est-elle un chasseur ? (décidé une fois par type, loggué)
+local function retIsFighter(unit)
+	local typeName = unit:getTypeName()
+	if retFighterByType[typeName] == nil then
+		local ok, why = false, "aucun attribut chasseur"
+		local desc = getCachedDesc(unit)
+		local attr = desc and desc.attributes
+		if not desc or desc.category ~= Unit.Category.AIRPLANE then
+			why = "pas un avion"
+		elseif attr then
+			for _, a in ipairs(retreatFighterAttr) do
+				if attr[a] then
+					ok, why = true, "attribut " .. a
+					break
+				end
+			end
+		end
+		retFighterByType[typeName] = ok
+		retLog("TYPE '" .. tostring(typeName) .. "' chasseur : " .. (ok and "OUI" or "non") .. " (" .. why .. ")")
+	end
+	return retFighterByType[typeName]
+end
+
+-- un joueur est-il dans ce groupe ? (on ne réécrit jamais le plan de vol d'un joueur)
+local function retHasPlayer(gp)
+	for _, u in ipairs(gp:getUnits() or {}) do
+		if u and u:isExist() and u.getPlayerName and u:getPlayerName() then return true end
+	end
+	return false
+end
+
+-- premier avion vivant du groupe
+local function retLeader(gp)
+	local units = gp:getUnits() or {}
+	for _, u in ipairs(units) do
+		if u and u:isExist() then return u end
+	end
+	return nil
+end
+
+-- nom lisible d'une tâche, imbrication comprise : ControlledTask>Orbit, WrappedAction>ActivateBeacon, ...
+local function retTaskTxt(t)
+	if type(t) ~= "table" then return "?" end
+	local txt = tostring(t.id)
+	local prm = t.params
+	if t.id == "ControlledTask" and prm and prm.task then
+		txt = txt .. ">" .. tostring(prm.task.id)
+	elseif t.id == "WrappedAction" and prm and prm.action then
+		txt = txt .. ">" .. tostring(prm.action.id)
+		if prm.action.id == "Option" and prm.action.params then
+			txt = txt .. "(" .. tostring(prm.action.params.name) .. "=" .. tostring(prm.action.params.value) .. ")"
+		end
+	end
+	if t.enabled == false then txt = txt .. "(DESACTIVEE)" end
+	return txt
+end
+
+-- résumé d'une route pour le log : n°, nom, type, x, y, alt, vitesse, tâches
+local function retRouteTxt(points)
+	local txt = ""
+	for i, p in ipairs(points) do
+		local ids = ""
+		local tasks = p.task and p.task.params and p.task.params.tasks
+		for _, t in ipairs(tasks or {}) do
+			ids = ids .. retTaskTxt(t) .. " "
+		end
+		txt = txt .. " | WP" .. (i - 1) .. " '" .. tostring(p.name) .. "' " .. tostring(p.type) ..
+			" x=" .. retFmt(p.x) .. " y=" .. retFmt(p.y) .. " alt=" .. retFmt(p.alt) ..
+			" v=" .. retFmt(p.speed) .. " taches[" .. ids .. "]"
+	end
+	return txt
+end
+
+-- waypoint "Turning Point" simple
+local function retWpt(x, y, alt, speed, tasks, name)
+	return {
+		x = x,
+		y = y,
+		alt = alt,
+		alt_type = "BARO",
+		type = "Turning Point",
+		action = "Turning Point",
+		speed = speed,
+		speed_locked = true,
+		ETA_locked = false,
+		formation_template = "",
+		name = name,
+		task = { id = "ComboTask", params = { tasks = tasks or {} } },
+	}
+end
+
+
+local retDebugDirDone = false -- dossier Debug créé (ou tenté) une fois
+
+-- écrit un plan de vol COMPLET dans <campagne>\Debug\ (DEBUG uniquement) ; une erreur ici ne bloque jamais le repli
+local function retDump(gpName, kind, tbl)
+	if not DCE_AIR_RETREAT_DEBUG then return end
+	if not (io and PathDCE and TableSerialization) then
+		retLog("DUMP impossible (io, PathDCE ou TableSerialization absent)")
+		return
+	end
+	local ok, err = pcall(function()
+		if not retDebugDirDone then
+			retDebugDirDone = true
+			if lfs and lfs.mkdir then
+				pcall(lfs.mkdir, PathDCE .. "Debug")
+			end
+		end
+		local clean = (string.gsub(tostring(gpName), "[%p%c%s]", "_"))
+		local fileName = PathDCE ..
+		"Debug\\DCE_RETREAT_" .. clean .. "_" .. retFmt(timer.getTime()) .. "_" .. kind .. ".lua"
+		local f = io.open(fileName, "w")
+		if not f then
+			retLog("ERROR DUMP : ouverture impossible " .. fileName)
+			return
+		end
+		f:write(kind .. " = " .. TableSerialization(tbl, 0))
+		f:close()
+		retLog("DUMP '" .. tostring(gpName) .. "' " .. kind .. " -> " .. fileName)
+	end)
+	if not ok then retLog("ERROR DUMP : " .. tostring(err)) end
+end
+
+
+--==================== FONCTION AWACS / RAVITAILLEUR ====================
+
+-- commandes à remettre après chaque nouveau plan de vol (WrappedAction > action.id)
+local retCmdActions = {
+	ActivateBeacon = true,
+	ActivateICLS = true,
+	ActivateLink4 = true,
+	ActivateACLS = true,
+	EPLRS = true,
+	SetFrequency = true,
+	SetFrequencyForUnit = true,
+	SetCallsign = true,
+	SetInvisible = true,
+	SetImmortal = true,
+	Option = true,
+}
+local retBeaconActions = { ActivateBeacon = true, ActivateICLS = true, ActivateLink4 = true, ActivateACLS = true }
+
+-- relit TOUTE la route d'origine et en extrait la fonction de l'avion
+-- retourne { roleId = "Tanker"/"AWACS", roleTask, roleFrom, cmds = {[clé] = tâche}, cmdFrom = {[clé] = WP}, cmdOrder }
+local function retCollectFunction(gp, unit, role)
+	local gpName = gp:getName()
+	local fn = {
+		roleId = (role == "AWACS") and "AWACS" or "Tanker",
+		roleTask = nil,
+		roleFrom = nil,
+		cmds = {},
+		cmdFrom = {},
+		cmdOrder = {},
+	}
+
+	local tpl = MissGroupByName and MissGroupByName[gpName]
+	local pts = tpl and tpl.route and tpl.route.points
+	if type(pts) ~= "table" then pts = {} end
+
+	for wpN, p in ipairs(pts) do
+		local tasks = p.task and p.task.params and p.task.params.tasks
+		if type(tasks) == "table" then
+			for _, t in ipairs(tasks) do
+				if type(t) == "table" and t.enabled ~= false then
+					local prm = t.params
+					local inner = (t.id == "ControlledTask" and prm and prm.task) or nil
+					if t.id == fn.roleId or (inner and inner.id == fn.roleId) then
+						-- tâche de rôle : reprise SANS condition d'arrêt (une heure de fin déjà passée l'annulerait)
+						if not fn.roleTask then
+							local src = inner or t
+							fn.roleTask = { enabled = true, auto = false, id = fn.roleId, params = retCopy(src.params or
+							{}) }
+							fn.roleFrom = "WP" .. wpN
+						end
+					elseif t.id == "WrappedAction" and prm and prm.action and retCmdActions[prm.action.id] then
+						local a = prm.action
+						local key = a.id
+						if a.id == "Option" and a.params then key = "Option_" .. tostring(a.params.name) end
+						if not fn.cmds[key] then table.insert(fn.cmdOrder, key) end
+						fn.cmds[key] = retCopy(t) -- la dernière valeur rencontrée sur la route l'emporte
+						fn.cmdFrom[key] = "WP" .. wpN
+					end
+				end
+			end
+		end
+	end
+
+	-- garanties : la fonction du type est toujours présente, même si la route d'origine ne la porte pas
+	if not fn.roleTask then
+		fn.roleTask = { enabled = true, auto = false, id = fn.roleId, params = {} }
+		fn.roleFrom = "AJOUTEE (absente de la route d'origine)"
+	end
+	if fn.roleId == "AWACS" and not fn.cmds["EPLRS"] then
+		fn.cmds["EPLRS"] = {
+			enabled = true,
+			auto = false,
+			id = "WrappedAction",
+			params = { action = { id = "EPLRS", params = { value = true, groupId = gp:getID() } } },
+		}
+		fn.cmdFrom["EPLRS"] = "AJOUTEE"
+		table.insert(fn.cmdOrder, "EPLRS")
+	end
+
+	-- balises recalées sur le leader actuel (le n°1 d'origine a pu être abattu), EPLRS sur le groupe actuel
+	for _, key in ipairs(fn.cmdOrder) do
+		local a = fn.cmds[key].params.action
+		if retBeaconActions[a.id] and type(a.params) == "table" and a.params.unitId then
+			a.params.unitId = tonumber(unit:getID()) or unit:getID() -- DCS attend un nombre (getID peut rendre un texte)
+		elseif a.id == "EPLRS" and type(a.params) == "table" then
+			a.params.groupId = gp:getID()
+		end
+	end
+
+	return fn
+end
+
+-- texte de la fonction lue, pour les logs
+local function retFunctionTxt(fn)
+	local txt = fn.roleId .. " (" .. tostring(fn.roleFrom) .. ") | commandes :"
+	if #fn.cmdOrder == 0 then txt = txt .. " aucune" end
+	for _, key in ipairs(fn.cmdOrder) do
+		txt = txt .. " " .. retTaskTxt(fn.cmds[key]) .. "(" .. tostring(fn.cmdFrom[key]) .. ")"
+	end
+	return txt
+end
+
+-- liste de tâches d'un WP : commandes (si withCmds), tâche de rôle (si withRole), puis tâches en plus
+-- beaconOff = true : aucune balise remise, et une commande DeactivateBeacon ajoutée (avion qui rentre à sa base)
+local function retMakeTasks(fn, withCmds, withRole, extra, beaconOff)
+	local list = {}
+	if withCmds then
+		for _, key in ipairs(fn.cmdOrder) do
+			local a = fn.cmds[key].params.action
+			if not (beaconOff and retBeaconActions[a.id]) then
+				list[#list + 1] = retCopy(fn.cmds[key])
+			end
+		end
+	end
+	if beaconOff then
+		list[#list + 1] = {
+			enabled = true,
+			auto = false,
+			id = "WrappedAction",
+			params = { action = { id = "DeactivateBeacon", params = {} } }
+		}
+	end
+	if withRole then
+		list[#list + 1] = retCopy(fn.roleTask)
+	end
+	for _, t in ipairs(extra or {}) do
+		list[#list + 1] = t
+	end
+	for i, t in ipairs(list) do
+		t.number = i
+		t.enabled = true
+	end
+	return list
+end
+
+
+--==================== DETECTION ====================
+
+-- chasseurs ennemis en vol, vus par les radars du camp sideName
+-- retourne la liste des menaces (une entrée par avion) et le nombre de pistes fraîches
+local function retBuildThreats(sideName, sideNum, now)
+	local threats = {}
+	local nFresh = 0
+	local tracks = Target_tracks and Target_tracks[sideName]
+	if type(tracks) ~= "table" then return threats, nFresh end
+
+	for trackName, trk in pairs(tracks) do
+		local reason
+		if type(trk) ~= "table" or type(trk.time) ~= "number" then
+			reason = "piste invalide"
+		elseif trk.time < now - retreatTrackAge then
+			reason = "piste trop vieille (plus de " .. retreatTrackAge .. " s sans detection)"
+		else
+			nFresh = nFresh + 1
+			local grp = Group.getByName(trackName)
+			if not grp or not grp:isExist() then
+				reason = "groupe introuvable"
+			else
+				local grpSide = grp:getCoalition()
+				if grpSide == sideNum then
+					reason = "AMI (meme camp) : ignore"
+				elseif grpSide == coalition.side.NEUTRAL then
+					reason = "neutre : ignore"
+				else
+					local nF, nGround, nOther = 0, 0, 0
+					for _, u in ipairs(grp:getUnits() or {}) do
+						if u and u:isExist() and u:isActive() then
+							if not retIsFighter(u) then
+								nOther = nOther + 1
+							elseif not u:inAir() then
+								nGround = nGround + 1
+							else
+								local p = u:getPoint()
+								local v = u:getVelocity()
+								local pos = u:getPosition()
+								threats[#threats + 1] = {
+									name = u:getName(),
+									typeName = u:getTypeName(),
+									group = trackName,
+									x = p.x,
+									y = p.z,
+									vx = v.x,
+									vy = v.z,
+									nx = pos.x.x,
+									ny = pos.x.z,
+								}
+								nF = nF + 1
+							end
+						end
+					end
+					if nF > 0 then
+						reason = "MENACE : " .. nF .. " chasseur(s) en vol"
+					elseif nGround > 0 then
+						reason = "chasseurs AU SOL : ignore"
+					elseif nOther > 0 then
+						reason = "pas un chasseur (" .. nOther .. " avion(s)) : ignore"
+					else
+						reason = "groupe vide (avions abattus ou inactifs) : ignore"
+					end
+				end
+			end
+		end
+
+		local key = sideName .. "|" .. tostring(trackName)
+		if retTrkState[key] ~= reason then
+			retDbg("TRK " .. sideName .. " '" .. tostring(trackName) .. "' : " .. reason)
+			retTrkState[key] = reason
+		end
+	end
+
+	return threats, nFresh
+end
+
+
+--==================== POSTE ET REFUGES ====================
+
+local retRoleTasks = { Tanker = true, AWACS = true }
+local retOrbitTasks = { Orbit = true }
+
+-- cherche (récursivement) dans une tâche de waypoint une tâche dont l'id est dans la liste ids
+local function retFindTask(t, ids, depth)
+	if type(t) ~= "table" or depth > 8 then return nil end
+	if type(t.id) == "string" and ids[t.id] then return t.id end
+	for _, v in pairs(t) do
+		if type(v) == "table" then
+			local id = retFindTask(v, ids, depth + 1)
+			if id then return id end
+		end
+	end
+	return nil
+end
+
+-- poste d'origine dans la route du modèle de mission, par ordre de priorité :
+--   1) deux WP consécutifs nommés "Station" (début et fin de l'hippodrome du poste) : poste = le premier
+--   2) sinon le premier WP qui porte une tâche Tanker ou AWACS
+--   3) sinon le premier WP qui porte une tâche Orbit
+-- retourne index, raison, x, y (ou nil si introuvable)
+local function retFindPost(gpName)
+	local tpl = MissGroupByName and MissGroupByName[gpName]
+	local pts = tpl and tpl.route and tpl.route.points
+	if type(pts) ~= "table" then return nil end
+	for i = 1, #pts - 1 do
+		if pts[i].name == "Station" and pts[i + 1].name == "Station" then
+			return i, "Station", pts[i].x, pts[i].y
+		end
+	end
+	for i, p in ipairs(pts) do
+		local id = retFindTask(p.task, retRoleTasks, 0)
+		if id then return i, "tache " .. id .. ", pas de paire Station", p.x, p.y end
+	end
+	for i, p in ipairs(pts) do
+		local id = retFindTask(p.task, retOrbitTasks, 0)
+		if id then return i, "tache " .. id .. ", pas de paire Station", p.x, p.y end
+	end
+	return nil
+end
+
+-- grosse base amie (aérodrome de notre coalition, piste assez longue), sinon nil
+local function retBaseInfo(ab, sideNum)
+	if not ab or not ab:isExist() or ab:getCoalition() ~= sideNum then return nil end
+	local desc = ab:getDesc()
+	if not desc or desc.category ~= Airbase.Category.AIRDROME then return nil end
+	local maxLen = 0
+	local rws = ab.getRunways and ab:getRunways()
+	for _, rw in ipairs(rws or {}) do
+		if type(rw.length) == "number" and rw.length > maxLen then maxLen = rw.length end
+	end
+	if maxLen < retreatMinRunway then return nil end
+	local p = ab:getPoint()
+	return { x = p.x, y = p.z, kind = "base '" .. tostring(ab:getName()) .. "' (piste " .. retFmt(maxLen) .. " m)" }
+end
+
+-- tous les refuges amis possibles : zones SAM/AAA, grosses bases, porte-avions
+local function retFindRefuges(sideName, sideNum)
+	local list = {}
+	local nZone, nBase, nCV = 0, 0, 0
+
+	-- zones SAM / AAA amies
+	local gt = campL and campL.groundthreats and campL.groundthreats[sideName]
+	if type(gt) == "table" then
+		for _, c in pairs(gt) do
+			if type(c) == "table" and type(c.x) == "number" and type(c.y) == "number" and type(c.class) == "string" then
+				local cl = string.upper(c.class)
+				if string.find(cl, "SAM", 1, true) or string.find(cl, "AAA", 1, true) then
+					list[#list + 1] = { x = c.x, y = c.y, kind = "zone " .. c.class }
+					nZone = nZone + 1
+				end
+			end
+		end
+	end
+
+	-- grosses bases amies
+	for _, ab in ipairs(world.getAirbases() or {}) do
+		local ok, info = pcall(retBaseInfo, ab, sideNum)
+		if ok and info then
+			list[#list + 1] = info
+			nBase = nBase + 1
+		elseif not ok then
+			retLog("ERROR lecture d'une base : " .. tostring(info))
+		end
+	end
+
+	-- porte-avions amis (liste DCE_carriers construite au chargement par DCE_RadioF10.lua)
+	for _, cv in ipairs(DCE_carriers or {}) do
+		local u = cv.name and Unit.getByName(cv.name)
+		if u and u:isExist() and u:getCoalition() == sideNum then
+			local p = u:getPoint()
+			list[#list + 1] = { x = p.x, y = p.z, kind = "porte-avions '" .. tostring(cv.name) .. "'" }
+			nCV = nCV + 1
+		end
+	end
+
+	if not retRefugeLogged[sideName] then
+		retRefugeLogged[sideName] = true
+		retLog("REFUGES " .. sideName .. " : zones SAM/AAA " .. nZone .. ", grosses bases " .. nBase ..
+			", porte-avions " .. nCV)
+	end
+
+	return list
+end
+
+
+--==================== RELEVE DES TANKERS / AWACS ====================
+-- Deux avions peuvent se relever sur le même poste (même TACAN, même fréquence radio) : le descendant coupe tout et
+-- rentre, le montant prend sa place. Après une menace, on ne remet en service QUE le bon :
+--   - fin de service passée (ou dans moins de retreatReliefMargin s) => il rentre à sa base
+--   - partenaire en vol sur le même TACAN et/ou la même fréquence radio (jamais sur la position : les patterns
+--     étagés en altitude sont presque tous au même endroit) => le poste revient à celui dont la fin de service est
+--     la plus tardive (le montant) ; horaires inconnus ou égaux => à celui qui a le plus de carburant ; l'autre rentre
+--   - sinon => il reprend son poste
+-- Rentrer à la base = la FIN de la route d'origine (après le poste) telle que DCE l'a construite : rien n'est
+-- inventé, donc les bases virtuelles (cercle bas, atterrissage constaté au carburant restant) restent gérées par DCE.
+-- Logs : lignes "DCE_RETREAT RELEVE ..."
+
+-- horaire de service prévu : début = ETA du WP de poste ; fin = heure de fin (stopCondition.time) de la tâche
+-- Tanker/AWACS/Orbit de ce WP, sinon ETA du 2e WP "Station" ; nil si introuvable
+local function retServiceWindow(gpName)
+	local tpl = MissGroupByName and MissGroupByName[gpName]
+	local pts = tpl and tpl.route and tpl.route.points
+	if type(pts) ~= "table" then return nil, nil end
+	local idx, why = retFindPost(gpName)
+	if not idx or not pts[idx] then return nil, nil end
+	local p = pts[idx]
+	local startT = tonumber(p.ETA)
+	local endT
+	local tasks = p.task and p.task.params and p.task.params.tasks
+	for _, t in pairs(tasks or {}) do
+		local inner = type(t) == "table" and t.id == "ControlledTask" and t.params and t.params.task
+		local stop = inner and t.params.stopCondition and tonumber(t.params.stopCondition.time)
+		if stop and (inner.id == "Tanker" or inner.id == "AWACS" or inner.id == "Orbit") then
+			if not endT or stop > endT then endT = stop end
+		end
+	end
+	if not endT and why == "Station" and pts[idx + 1] then
+		endT = tonumber(pts[idx + 1].ETA)
+	end
+	return startT, endT
+end
+
+-- clés de relève : canal TACAN (ex. "9Y", lu dans la balise de la route) et fréquence radio du groupe
+local function retReliefKeys(gpName, fn)
+	local tacan, radio
+	local b = fn.cmds["ActivateBeacon"]
+	local a = b and b.params and b.params.action and b.params.action.params
+	if type(a) == "table" and a.channel then
+		tacan = tostring(a.channel) .. tostring(a.modeChannel or "")
+	end
+	local tpl = MissGroupByName and MissGroupByName[gpName]
+	if tpl and tonumber(tpl.frequency) then
+		radio = string.format("%.3f", tonumber(tpl.frequency)) .. "/" .. tostring(tpl.modulation or 0)
+	end
+	return tacan, radio
+end
+
+-- l'avion doit-il tenir le poste (true) ou rentrer à sa base (false) ? retourne la décision et le texte du log
+local function retDecideStation(gp, unit, fn, now)
+	local gpName = gp:getName()
+	local startT, endT = retServiceWindow(gpName)
+	local tacan, radio = retReliefKeys(gpName, fn)
+	local myFuel = unit:getFuel() or 0
+	local txt = "horaire debut=" .. retFmt(startT) .. " fin=" .. retFmt(endT) .. " t=" .. retFmt(now) ..
+		" | tacan=" .. tostring(tacan) .. " radio=" .. tostring(radio) .. " carburant=" .. retFmt(myFuel * 100) .. "%"
+
+	if endT and now >= endT - retreatReliefMargin then
+		return false,
+			txt .. " | fin de service passee ou dans moins de " .. retreatReliefMargin .. " s : RENTRE A SA BASE"
+	end
+	if not tacan and not radio then
+		return true, txt .. " | ni TACAN ni frequence connus : pas de releve possible, reprend son poste"
+	end
+
+	local active, why = true, "aucun partenaire en vol sur ce TACAN / cette frequence : reprend son poste"
+	local partners = ""
+	for _, og in pairs(coalition.getGroups(unit:getCoalition(), Group.Category.AIRPLANE) or {}) do
+		if og and og:isExist() and og:getID() ~= gp:getID() then
+			local ou = retLeader(og)
+			local orole = ou and retRole(ou)
+			if orole and ou:isActive() and ou:inAir() then
+				local ofn = retCollectFunction(og, ou, orole)
+				local otacan, oradio = retReliefKeys(og:getName(), ofn)
+				if (tacan and otacan == tacan) or (radio and oradio == radio) then
+					local _, oEnd = retServiceWindow(og:getName())
+					local oFuel = ou:getFuel() or 0
+					partners = partners .. " | partenaire '" .. og:getName() .. "' fin=" .. retFmt(oEnd) ..
+						" carburant=" .. retFmt(oFuel * 100) .. "%"
+					if oEnd and now >= oEnd - retreatReliefMargin then
+						partners = partners .. " (en fin de service, ne compte pas)"
+					elseif endT and oEnd and oEnd ~= endT then
+						if oEnd > endT then
+							active, why = false, "le partenaire finit plus tard (c'est le montant) : RENTRE A SA BASE"
+						elseif active then
+							why = "finit plus tard que son partenaire (c'est le montant) : reprend son poste"
+						end
+					else
+						if oFuel > myFuel then
+							active, why = false,
+								"horaires inconnus ou egaux, le partenaire a plus de carburant : RENTRE A SA BASE"
+						elseif active then
+							why =
+							"horaires inconnus ou egaux, a plus de carburant que son partenaire : reprend son poste"
+						end
+					end
+				end
+			end
+		end
+	end
+	return active, txt .. partners .. " | " .. why
+end
+
+-- fin de la route d'origine après le poste (après la paire "Station"), recopiée telle quelle ; retourne points, 1er WP
+local function retBaseTail(gpName)
+	local tpl = MissGroupByName and MissGroupByName[gpName]
+	local pts = tpl and tpl.route and tpl.route.points
+	if type(pts) ~= "table" or #pts == 0 then return nil, nil end
+	local idx, why = retFindPost(gpName)
+	local from
+	if idx and why == "Station" then
+		from = idx + 2
+	elseif idx then
+		from = idx + 1
+	end
+	if not from or from > #pts then from = #pts end
+	-- le WP "Nav" qui suit le poste est à côté du poste (donc vers la menace) : on part directement du "Split"
+	-- s'il existe (la coupure de balise du "Nav" est déjà faite par notre WP0)
+	for i = from, #pts do
+		if pts[i].name == "Split" then
+			from = i
+			break
+		end
+	end
+	local out = {}
+	for i = from, #pts do
+		local c = retCopy(pts[i])
+		c.ETA_locked = false
+		if type(c.type) == "string" and string.find(c.type, "TakeOff", 1, true) then
+			c.type = "Turning Point"
+			c.action = "Turning Point"
+			c.airdromeId = nil
+			c.linkUnit = nil
+			c.helipadId = nil
+		end
+		out[#out + 1] = c
+	end
+	return out, from
+end
+
+
+--==================== CONSTRUCTION DES ROUTES ====================
+
+-- route de repli ; retourne la mission et les infos pour les logs
+local function retBuildRetreat(gp, unit, role, th, fn, toBase)
+	local p = unit:getPoint()
+	local ax, ay, alt = p.x, p.z, p.y
+	local desc = getCachedDesc(unit)
+	local vmax = desc and desc.speedMax
+	if type(vmax) ~= "number" or vmax < 80 then vmax = 220 end
+	local sideNum = unit:getCoalition()
+	local sideName = CoalitionIdToName[sideNum]
+
+	-- axe de fuite : de la menace vers nous
+	local fx, fy = ax - th.x, ay - th.y
+	local m = math.sqrt(fx * fx + fy * fy)
+	if m < 1 then
+		-- menace sur nous : on fuit dans le sens de sa vitesse (on la laisse passer devant), sinon vers le nord
+		fx, fy = th.vx, th.vy
+		m = math.sqrt(fx * fx + fy * fy)
+		if m < 1 then fx, fy, m = 1, 0, 1 end
+	end
+	fx, fy = fx / m, fy / m
+
+	local leg1 = vmax * retreatLeg1Time
+	local wp1x, wp1y = ax + fx * leg1, ay + fy * leg1
+
+	-- refuge le plus proche du WP1, hors du côté de la menace (vu depuis l'avion)
+	local best, bestD = nil, nil
+	local nRef, nExcl = 0, 0
+	for _, r in ipairs(retFindRefuges(sideName, sideNum)) do
+		nRef = nRef + 1
+		local ang = retAngle(r.x - ax, r.y - ay, th.x - ax, th.y - ay)
+		if ang == nil or ang >= 90 then
+			local d = retDist(r.x, r.y, wp1x, wp1y)
+			if not bestD or d < bestD then
+				best, bestD = r, d
+			end
+		else
+			nExcl = nExcl + 1
+		end
+	end
+
+	local wp2x, wp2y, refugeTxt
+	if best then
+		wp2x, wp2y = best.x, best.y
+		refugeTxt = best.kind .. " a " .. retFmt(bestD / 1000) .. " km du WP1"
+	else
+		wp2x, wp2y = wp1x + fx * retreatNoRefugeDist, wp1y + fy * retreatNoRefugeDist
+		refugeTxt = "AUCUN REFUGE (" .. nRef .. " connus, " .. nExcl .. " du cote de la menace) : axe de fuite prolonge"
+	end
+
+	-- WP0 : commandes (balise, radio, EPLRS...) toujours ; AWACS : sa tâche aussi, le radar tourne pendant toute la fuite
+	--       Tanker : pas de ravitaillement pendant la fuite à vitesse max
+	local isAwacs = (fn.roleId == "AWACS")
+	local tasks0 = retMakeTasks(fn, true, isAwacs, nil)
+
+	-- avion qui doit RENTRER (fin de service, ou relevé par un montant) : fuite, puis directement la fin de sa route
+	-- d'origine vers sa base ; pas de balise, pas de tâche de rôle
+	if toBase then
+		local tail, from = retBaseTail(gp:getName())
+		if tail and #tail > 0 then
+			local points = {
+				retWpt(ax, ay, alt, vmax, retMakeTasks(fn, true, false, nil, true), "Retreat WP0"),
+				retWpt(wp1x, wp1y, alt, vmax, nil, "Retreat WP1"),
+			}
+			for _, c in ipairs(tail) do points[#points + 1] = c end
+			local info = {
+				wp1x = wp1x,
+				wp1y = wp1y,
+				leg1 = leg1,
+				capFuite = retCap(fx, fy),
+				refugeTxt = "RENTRE A SA BASE : fin de la route d'origine a partir du WP" .. tostring(from),
+				points = points,
+			}
+			return { id = "Mission", params = { route = { points = points } } }, info
+		end
+		-- pas de fin de route exploitable : repli normal (refuge), mais sans balise ni tâche de rôle
+		tasks0 = retMakeTasks(fn, true, false, nil, true)
+	end
+
+	-- WP2 : orbite au refuge ; Tanker : remis en service au refuge (au-dessus de la zone amie)
+	local orbitSpeed = math.min(retreatOrbitSpeed, vmax * 0.8)
+	local orbit = {
+		enabled = true,
+		auto = false,
+		id = "Orbit",
+		params = { altitude = alt, pattern = "Circle", speed = orbitSpeed }
+	}
+	local tasks2 = retMakeTasks(fn, false, (not isAwacs) and not toBase, { orbit })
+
+	local points = {
+		retWpt(ax, ay, alt, vmax, tasks0, "Retreat WP0"),
+		retWpt(wp1x, wp1y, alt, vmax, nil, "Retreat WP1"),
+		retWpt(wp2x, wp2y, alt, vmax, tasks2, "Retreat WP2"),
+	}
+
+	local info = {
+		wp1x = wp1x,
+		wp1y = wp1y,
+		leg1 = leg1,
+		capFuite = retCap(fx, fy),
+		refugeTxt = refugeTxt,
+		points = points,
+	}
+	return { id = "Mission", params = { route = { points = points } } }, info
+end
+
+-- route de retour au poste : position actuelle, puis la route d'origine recopiée à partir du poste
+local function retBuildReturn(gpName, unit, st, fn)
+	local tpl = MissGroupByName and MissGroupByName[gpName]
+	local pts = tpl and tpl.route and tpl.route.points
+	if type(pts) ~= "table" or #pts == 0 then return nil, "modele de mission introuvable" end
+
+	local from = st.postIdx
+	local why = "poste = WP" .. tostring(from) .. " (" .. tostring(st.postId) .. ")"
+	if not from or from > #pts then
+		from = #pts
+		why = "poste introuvable : retour au dernier WP de la route (atterrissage)"
+	end
+
+	local p = unit:getPoint()
+	local speed = (type(pts[from].speed) == "number" and pts[from].speed > 0) and pts[from].speed or 200
+	-- WP0 : commandes + tâche de rôle remises DES LE DEBUT du retour (sans attendre d'atteindre le poste)
+	local points = { retWpt(p.x, p.z, p.y, speed, retMakeTasks(fn, true, true, nil), "Retreat return") }
+
+	for i = from, #pts do
+		local c = retCopy(pts[i])
+		c.ETA_locked = false
+		-- un WP de décollage (le WP1 peut être un point de spawn ou de décollage) devient un simple point tournant
+		if c.type == "TakeOffParking" or c.type == "TakeOffParkingHot" or c.type == "TakeOff" or c.type == "TakeOffGround"
+			or c.type == "TakeOffGroundHot" then
+			c.type = "Turning Point"
+			c.action = "Turning Point"
+			c.airdromeId = nil
+			c.linkUnit = nil
+			c.helipadId = nil
+		end
+		points[#points + 1] = c
+	end
+
+	return { id = "Mission", params = { route = { points = points } } }, why
+end
+
+
+--==================== ACTIONS (mode ON) ====================
+
+-- annonce du repli ; POUR L'INSTANT à tout le camp
+-- (plus tard : uniquement aux joueurs proches du ravitailleur concerné, c'est ici qu'il faudra changer)
+local function retAnnounce(sideNum, gp, text)
+	trigger.action.outTextForCoalition(sideNum, text, 15)
+	retLog("ANNONCE camp " .. tostring(CoalitionIdToName[sideNum]) .. " : " .. text)
+end
+
+local retCheck -- déclarée ici, définie plus bas (retCheckBody la replanifie)
+
+-- repose une route déjà construite (WP0 recalé sur la position actuelle) ; utilisé quand l'IA l'a ignorée
+local function retRepose(gpName, mission, label)
+	local gp = Group.getByName(gpName)
+	local u = gp and gp:isExist() and retLeader(gp)
+	local ctr = gp and gp:isExist() and gp:getController()
+	if not u or not ctr then
+		retLog("ERROR REPOSE " .. label .. " '" .. gpName .. "' : groupe ou controleur disparu")
+		return false
+	end
+	local p = u:getPoint()
+	local pts = mission.params.route.points
+	pts[1].x, pts[1].y = p.x, p.z
+	Controller.setTask(ctr, mission)
+	retLog("REPOSE " .. label .. " '" .. gpName .. "' : la route a ete renvoyee a l'IA")
+	return true
+end
+
+-- vérifie que l'avion part bien vers sa cible (WP1 du repli, ou poste au retour) et qu'il a une tâche en cours
+-- arg = { nom du groupe, x cible, y cible, distance au départ, étiquette, nom de la cible,
+--         x/y du 2e point Station (ou nil), mission à reposer si problème (ou nil = contrôle pour info), contrôle final }
+-- Si l'avion ne va pas vers sa cible (ni rapproché, ni dans le bon cap) ou n'a plus de tâche : la route est
+-- reposée UNE fois, puis un contrôle final 60 s plus tard ; si c'est encore mauvais : ERROR, on n'insiste pas.
+local function retCheckBody(arg)
+	local gpName, wx, wy, d0, label, target, w2x, w2y = arg[1], arg[2], arg[3], arg[4], arg[5], arg[6], arg[7], arg[8]
+	local mission, final = arg[9], arg[10]
+	local gp = Group.getByName(gpName)
+	local u = gp and gp:isExist() and retLeader(gp)
+	if not u then
+		retLog("CHECK " .. label .. " '" .. gpName .. "' : groupe disparu")
+		return
+	end
+	local p = u:getPoint()
+	local v = u:getVelocity()
+	local d = retDist(p.x, p.z, wx, wy)
+	local onPattern = false
+	if w2x and w2y then
+		-- poste en hippodrome (deux WP "Station") : être près de l'un OU l'autre des deux points suffit
+		local d2 = retDist(p.x, p.z, w2x, w2y)
+		onPattern = (d < 15000 or d2 < 15000)
+	end
+	local verdict
+	if onPattern then
+		verdict = "SUR L'HIPPODROME " .. target .. " (OK)"
+	elseif d < d0 - 1000 then
+		verdict = "SE RAPPROCHE " .. target .. " (OK)"
+	elseif d < 5000 then
+		verdict = "ARRIVE " .. target .. " (OK)"
+	else
+		verdict = "NE SE RAPPROCHE PAS " .. target .. " (PROBLEME)"
+	end
+
+	local taskTxt = "?"
+	local noTask = false
+	local ctr = gp:getController()
+	if ctr and ctr.hasTask then
+		local okT, has = pcall(ctr.hasTask, ctr)
+		if okT then
+			taskTxt = has and "oui" or "NON (PROBLEME : l'IA n'a plus de tache)"
+			noTask = not has
+		end
+	end
+
+	-- écart entre le cap réel et le cap vers la cible (0 à 180°) : un avion encore en virage n'est pas "en faute"
+	local capDiff = math.abs(retCap(v.x, v.z) - retCap(wx - p.x, wy - p.z)) % 360
+	if capDiff > 180 then capDiff = 360 - capDiff end
+	local problem = noTask or (string.find(verdict, "PROBLEME", 1, true) and capDiff > 45)
+
+	retLog("CHECK " .. label .. " '" .. gpName .. "' : " .. verdict ..
+		" | dist " .. retFmt(d / 1000) .. " km (depart " .. retFmt(d0 / 1000) .. " km)" ..
+		" | cap " .. retFmt(retCap(v.x, v.z)) .. " (cap vers cible " .. retFmt(retCap(wx - p.x, wy - p.z)) .. ")" ..
+		" | vitesse " .. retFmt(math.sqrt(v.x * v.x + v.z * v.z)) .. " m/s alt " .. retFmt(p.y) .. " m" ..
+		" | tache en cours : " .. taskTxt .. " | ecart de cap " .. retFmt(capDiff) .. " deg")
+
+	if not mission or not problem then return end
+	if final then
+		retLog("ERROR CHECK " ..
+			label .. " '" .. gpName .. "' : l'IA ignore toujours la route apres une nouvelle pose, " ..
+			"on n'insiste pas (voir les DUMP pour la route envoyee)")
+		return
+	end
+	if retRepose(gpName, mission, label) then
+		local np = u:getPoint()
+		local nd0 = retDist(np.x, np.z, wx, wy)
+		timer.scheduleFunction(retCheck,
+			{ gpName, wx, wy, nd0, label .. " apres repose +60s", target, w2x, w2y, mission, true },
+			timer.getTime() + 60)
+	end
+end
+
+retCheck = function(arg)
+	local ok, err = xpcall(function() retCheckBody(arg) end, retErrorHandler)
+	if not ok then retLog("ERROR CHECK : " .. tostring(err)) end
+end
+
+-- pose réellement la route de repli (immédiatement ou après le délai joueur)
+local function retExecRetreatBody(arg)
+	local gpName, mission, sideNum, text, wx, wy, gid = arg[1], arg[2], arg[3], arg[4], arg[5], arg[6], arg[7]
+	local st = gid and retState[gid]
+	if st then st.execTries = (st.execTries or 0) + 1 end
+	local gp = Group.getByName(gpName)
+	local u = gp and gp:isExist() and retLeader(gp)
+	if not u then
+		retLog("ERROR repli '" .. gpName .. "' : groupe disparu avant la manoeuvre")
+		return
+	end
+	local ctr = gp:getController()
+	if not ctr then
+		retLog("ERROR repli '" .. gpName .. "' : pas de controleur")
+		return
+	end
+
+	-- la route part de la position au moment du déclenchement : on recale le WP0 sur la position actuelle
+	local p = u:getPoint()
+	local pts = mission.params.route.points
+	pts[1].x, pts[1].y = p.x, p.z
+
+	Controller.setTask(ctr, mission)
+	retLog("REPLI POSE '" .. gpName .. "' : route de repli envoyee a l'IA" ..
+		((st and st.execTries > 1) and (" (essai " .. st.execTries .. ")") or ""))
+	if st then
+		st.posed = true
+		st.leg1End = timer.getTime() + retreatLeg1Time -- la fuite compte à partir de la pose réelle
+	end
+	retAnnounce(sideNum, gp, text)
+
+	local d0 = retDist(p.x, p.z, wx, wy)
+	timer.scheduleFunction(retCheck, { gpName, wx, wy, d0, "repli +30s", "du WP1" }, timer.getTime() + 30)
+	timer.scheduleFunction(retCheck, { gpName, wx, wy, d0, "repli +90s", "du WP1", nil, nil, mission, false },
+		timer.getTime() + 90)
+end
+
+local function retExecRetreat(arg)
+	local ok, err = xpcall(function() retExecRetreatBody(arg) end, retErrorHandler)
+	if not ok then retLog("ERROR repli : " .. tostring(err)) end
+end
+
+
+--==================== DECLENCHEMENT ET RETOUR ====================
+
+local function retStartRetreat(gp, unit, role, best, now, forcedUntil)
+	local gid = gp:getID()
+	local gpName = gp:getName()
+	local sideNum = unit:getCoalition()
+	local callsign = tostring(unit:getCallsign())
+	local th = best.th
+
+	retLog("TRIGGER " .. tostring(CoalitionIdToName[sideNum]) .. " '" .. gpName .. "' " .. role .. " " ..
+		tostring(unit:getTypeName()) .. " | menace '" .. th.name .. "' " .. th.typeName .. " (groupe '" .. th.group ..
+		"') a " ..
+		retFmt(best.d / 1000) .. " km, angle " .. retFmt(best.ang) .. " deg, HOT depuis " .. best.n .. " passages")
+
+	-- fonction AWACS / ravitailleur lue dans TOUTE la route d'origine, remise dans la route de repli
+	local fn = retCollectFunction(gp, unit, role)
+	local onStation, reliefTxt = retDecideStation(gp, unit, fn, now)
+	retLog("RELEVE '" .. gpName .. "' au repli : " .. reliefTxt)
+	local mission, info = retBuildRetreat(gp, unit, role, th, fn, not onStation)
+	retLog("POINT '" .. gpName .. "' : fuite cap " .. retFmt(info.capFuite) .. " sur " .. retFmt(info.leg1 / 1000) ..
+		" km (" .. retreatLeg1Time .. " s a vitesse max), puis refuge : " .. info.refugeTxt)
+	retLog("ROUTE '" .. gpName .. "'" .. retRouteTxt(info.points))
+	if not onStation then
+		retLog("ROLE '" .. gpName .. "' repli : RENTRE A SA BASE, balise coupee (DeactivateBeacon), pas de tache " ..
+			fn.roleId .. " | " .. retFunctionTxt(fn))
+	elseif fn.roleId == "AWACS" then
+		retLog("ROLE '" .. gpName .. "' repli : WP0 = commandes + AWACS (radar actif pendant toute la fuite) | " ..
+			retFunctionTxt(fn))
+	else
+		retLog("ROLE '" .. gpName .. "' repli : WP0 = commandes (Tanker coupe pendant la fuite), WP2 = Tanker remis " ..
+			"en service au refuge | " .. retFunctionTxt(fn))
+	end
+	local tpl = MissGroupByName and MissGroupByName[gpName]
+	retDump(gpName, "origin", (tpl and tpl.route) or { erreur = "modele de mission introuvable" })
+	retDump(gpName, "retreat", mission)
+
+	local postIdx, postId, postX, postY = retFindPost(gpName)
+	if postIdx then
+		retLog("POSTE '" .. gpName .. "' : WP" .. postIdx .. " (" .. tostring(postId) .. ") x=" ..
+			retFmt(postX) .. " y=" .. retFmt(postY))
+	else
+		-- pas de tâche de poste dans la route : on reprendra la route au WP le plus proche de l'endroit où le repli
+		-- a commencé (hors décollage / atterrissage), pour ne pas renvoyer l'avion se poser
+		local pts = tpl and tpl.route and tpl.route.points
+		local up = unit:getPoint()
+		local bestD
+		for i, pt in ipairs(pts or {}) do
+			if type(pt.x) == "number" and type(pt.y) == "number" and pt.type ~= "Land"
+				and not (type(pt.type) == "string" and string.find(pt.type, "TakeOff", 1, true)) then
+				local d = retDist(pt.x, pt.y, up.x, up.z)
+				if not bestD or d < bestD then
+					bestD, postIdx, postX, postY = d, i, pt.x, pt.y
+				end
+			end
+		end
+		if postIdx then
+			postId = "WP le plus proche du debut du repli"
+			retLog("POSTE '" .. gpName .. "' : pas de tache Tanker/AWACS/Orbit dans la route d'origine, reprise au WP" ..
+				postIdx .. " (le plus proche du debut du repli, " .. retFmt(bestD / 1000) .. " km)")
+		else
+			retLog("POSTE '" .. gpName .. "' : INTROUVABLE (route d'origine sans WP utilisable) : retour = atterrissage")
+		end
+	end
+
+	local post2X, post2Y
+	local tplPts = tpl and tpl.route and tpl.route.points
+	if postId == "Station" and tplPts and tplPts[postIdx + 1] then
+		post2X, post2Y = tplPts[postIdx + 1].x, tplPts[postIdx + 1].y
+	end
+
+	local mode = (DCE_AIR_RETREAT == "ON" or forcedUntil) and "ON" or "SIMUL"
+	retState[gid] = {
+		mode = mode,
+		name = gpName,
+		sideNum = sideNum,
+		callsign = callsign,
+		start = now,
+		leg1End = now + retreatLeg1Time,
+		clear = 0,
+		postIdx = postIdx,
+		postId = postId,
+		postX = postX,
+		postY = postY,
+		post2X = post2X,
+		post2Y = post2Y,
+		posed = false,
+		toBase = not onStation, -- rentre à sa base : pas de retour au poste après la menace
+	}
+	retHot[gid] = nil
+	if forcedUntil then
+		retState[gid].forcedUntil = forcedUntil
+		retLog("SIMULATION F10 '" .. gpName .. "' : repli force jusqu'a t=" .. retFmt(forcedUntil))
+	end
+
+	if mode ~= "ON" then
+		retLog("SIMUL '" .. gpName .. "' : mode " .. tostring(DCE_AIR_RETREAT) .. ", aucune annonce ni manoeuvre")
+		return
+	end
+
+	-- joueur de notre camp proche du tanker : prévenu, et la manoeuvre attend un peu
+	local delay = 0
+	local p = unit:getPoint()
+	for _, pUnit in ipairs(coalition.getPlayers(sideNum) or {}) do
+		if pUnit and pUnit:isExist() then
+			local pp = pUnit:getPoint()
+			if retDist(pp.x, pp.z, p.x, p.z) <= retreatPlayerDist then
+				trigger.action.outTextForUnit(pUnit:getID(), callsign .. ": enemy fighters inbound, breaking off in " ..
+					retreatPlayerDelay .. " seconds, disconnect now", 15)
+				retLog("JOUEUR '" .. tostring(pUnit:getPlayerName()) .. "' proche de '" .. gpName .. "' : prevenu")
+				delay = retreatPlayerDelay
+			end
+		end
+	end
+
+	local text = callsign .. ": enemy fighters inbound, retreating" .. ((not onStation) and ", RTB" or "")
+	local arg = { gpName, mission, sideNum, text, info.wp1x, info.wp1y, gid }
+	local st = retState[gid]
+	st.execArg = arg
+	st.execAt = timer.getTime() + delay
+	if delay <= 0 then
+		-- pose IMMEDIATE (essai du 04/12 : une pose planifiée "à l'instant même" n'a jamais été exécutée par DCS)
+		retExecRetreat(arg)
+	else
+		retLog("REPLI PROGRAMME '" .. gpName .. "' dans " .. delay .. " s (joueur proche)")
+		timer.scheduleFunction(retExecRetreat, arg, timer.getTime() + delay)
+	end
+end
+
+-- en repli : attend qu'il n'y ait plus de menace (ou qu'elles soient toutes COLD) autour de l'avion et de son poste
+local function retWatchClear(gp, unit, st, threats, now)
+	if st.toBase then
+		return -- il rentre à sa base (fin de service ou relevé) : rien à remettre en service
+	end
+	if st.forcedUntil and now < st.forcedUntil then
+		st.clear = 0
+		retDbg("CLEAR '" .. st.name .. "' : repli simule (F10), fin dans " .. retFmt(st.forcedUntil - now) .. " s")
+		return
+	end
+	local p = unit:getPoint()
+	local refs = { { x = p.x, y = p.z, name = "avion" } }
+	if st.postX and st.postY then
+		refs[2] = { x = st.postX, y = st.postY, name = "poste" }
+	end
+
+	local blocking
+	for _, th in ipairs(threats) do
+		for _, r in ipairs(refs) do
+			local d = retDist(th.x, th.y, r.x, r.y)
+			if d < retreatThreatDist then
+				local ang = retAspect(th, r.x, r.y)
+				if ang == nil or ang < retreatColdAngle then
+					blocking = "'" ..
+						th.name .. "' " .. th.typeName .. " a " .. retFmt(d / 1000) .. " km du " .. r.name ..
+						", angle " .. retFmt(ang)
+					break
+				end
+			end
+		end
+		if blocking then break end
+	end
+
+	if blocking then
+		st.clear = 0
+		retDbg("CLEAR '" .. st.name .. "' : menace toujours la : " .. blocking)
+		return
+	end
+
+	st.clear = st.clear + 1
+	retDbg("CLEAR '" .. st.name .. "' : pas de menace (ou toutes COLD) " .. st.clear .. "/" .. retreatClearPasses ..
+		(now < st.leg1End and (" (fin du WP1 dans " .. retFmt(st.leg1End - now) .. " s)") or ""))
+
+	if st.clear < retreatClearPasses or now < st.leg1End then return end
+
+	-- retour au poste
+	local gid = gp:getID()
+	retState[gid] = nil
+
+	-- route de retour : construite (et tracée) aussi en mode LOG, mais injectée seulement en mode ON
+	local role = retRole(unit) or "TANKER"
+	local fn = retCollectFunction(gp, unit, role)
+	local onStation, reliefTxt = retDecideStation(gp, unit, fn, now)
+	retLog("RELEVE '" .. st.name .. "' au retour : " .. reliefTxt)
+	local mission, why
+	if onStation then
+		mission, why = retBuildReturn(st.name, unit, st, fn)
+	else
+		-- il rentre à sa base : position actuelle (balise coupée, pas de tâche de rôle) puis la fin de sa route d'origine
+		local tail, from = retBaseTail(st.name)
+		if tail and #tail > 0 then
+			local spd = (type(tail[1].speed) == "number" and tail[1].speed > 0) and tail[1].speed or 200
+			local points = { retWpt(p.x, p.z, p.y, spd, retMakeTasks(fn, true, false, nil, true), "Retreat RTB") }
+			for _, c in ipairs(tail) do points[#points + 1] = c end
+			mission = { id = "Mission", params = { route = { points = points } } }
+			why = "RENTRE A SA BASE : fin de la route d'origine a partir du WP" .. tostring(from)
+			st.postX, st.postY, st.post2X, st.post2Y = tail[1].x, tail[1].y, nil,
+				nil                                                          -- contrôle : il doit aller vers ce WP
+		else
+			mission, why = nil, "fin de route d'origine introuvable pour rentrer a la base"
+		end
+	end
+	if not mission then
+		retLog("ERROR RESTORE '" .. st.name .. "' : " .. tostring(why) .. ", l'avion reste en orbite au refuge" ..
+			(st.mode == "ON" and "" or " (SIMUL)"))
+		return
+	end
+	local prefix = (st.mode == "ON") and "RESTORE '" or "SIMUL RESTORE '"
+	retLog(prefix .. st.name .. "' apres " .. retFmt(now - st.start) .. " s : " .. why ..
+		retRouteTxt(mission.params.route.points))
+	if onStation then
+		retLog("ROLE '" .. st.name .. "' retour : WP0 = commandes + " .. fn.roleId .. " | " .. retFunctionTxt(fn))
+	else
+		retLog("ROLE '" .. st.name .. "' retour : RENTRE A SA BASE, balise coupee, pas de tache " .. fn.roleId)
+	end
+	retDump(st.name, "return", mission)
+
+	if st.mode ~= "ON" then
+		retLog("SIMUL '" .. st.name .. "' : mode LOG, route de retour non injectee")
+		return
+	end
+
+	local ctr = gp:getController()
+	if ctr then
+		Controller.setTask(ctr, mission)
+		retAnnounce(st.sideNum, gp,
+			st.callsign .. (onStation and ": threat gone, back on station" or ": threat gone, RTB"))
+		-- contrôle du retour : l'avion doit se rapprocher de son poste et avoir une tâche en cours
+		if st.postX and st.postY then
+			local d0 = retDist(p.x, p.z, st.postX, st.postY)
+			timer.scheduleFunction(retCheck, { st.name, st.postX, st.postY, d0, "retour +90s",
+				onStation and "du poste" or "de la route vers la base", st.post2X,
+				st.post2Y, mission, false }, timer.getTime() + 90)
+		end
+	else
+		retLog("ERROR RESTORE '" .. st.name .. "' : pas de controleur")
+	end
+end
+
+
+--==================== BOUCLE PRINCIPALE ====================
+
+local function airRetreatBody()
+	retPass = retPass + 1
+	local now = timer.getTime()
+
+	if retLastMode ~= DCE_AIR_RETREAT then
+		retLog("MODE " .. tostring(retLastMode) .. " -> " .. tostring(DCE_AIR_RETREAT))
+		retLastMode = DCE_AIR_RETREAT
+	end
+	if DCE_AIR_RETREAT ~= "ON" and DCE_AIR_RETREAT ~= "LOG" then return end
+
+	if not GCI or not GCI.EWR then
+		if not AnnonceOneOunce["airRetreat"] then
+			retLog("ERROR GCI/GCI.EWR absent : aucune piste radar, aucun repli possible")
+			AnnonceOneOunce["airRetreat"] = true
+		end
+		return
+	end
+
+	local seen = {}
+	local summary = ""
+
+	for _, sideNum in ipairs({ coalition.side.BLUE, coalition.side.RED }) do
+		local sideName = CoalitionIdToName[sideNum]
+		local threats, nFresh = nil, 0
+		local nCand, nHot, nRet = 0, 0, 0
+		local closest = nil -- menace la plus proche d'un tanker/AWACS de ce camp (pour régler la distance et l'angle)
+
+		for _, gp in pairs(coalition.getGroups(sideNum, Group.Category.AIRPLANE) or {}) do
+			local unit = gp and gp:isExist() and retLeader(gp)
+			local role = unit and retRole(unit)
+			if role and retHasPlayer(gp) then
+				if not retKnown[gp:getID()] then
+					retKnown[gp:getID()] = true
+					retLog("CAND '" .. gp:getName() .. "' : groupe avec un JOUEUR, jamais gere par le repli")
+				end
+				role = nil
+			end
+
+			if role then
+				local gid = gp:getID()
+				local gpName = gp:getName()
+				-- chaque tanker/AWACS est traité sous protection : une erreur sur l'un n'empêche pas de traiter les autres
+				local okC, errC = xpcall(function()
+					if not retKnown[gid] then
+						retKnown[gid] = true
+						local postIdx, postId = retFindPost(gpName)
+						retLog("CAND " ..
+							sideName .. " '" .. gpName .. "' " .. role .. " " .. tostring(unit:getTypeName()) ..
+							" | poste : " ..
+							(postIdx and ("WP" .. postIdx .. " (" .. tostring(postId) .. ")") or "pas de tache de poste (reprise au WP le plus proche au moment du repli)") ..
+							" | fonction lue : " .. retFunctionTxt(retCollectFunction(gp, unit, role)))
+					end
+
+					if unit:isActive() and unit:inAir() then
+						seen[gid] = true
+						nCand = nCand + 1
+						-- les menaces ne sont calculées que s'il y a au moins un candidat dans ce camp
+						if not threats then
+							threats, nFresh = retBuildThreats(sideName, sideNum, now)
+						end
+
+						local p = unit:getPoint()
+						local ax, ay = p.x, p.z
+						local st = retState[gid]
+
+						for _, th in ipairs(threats) do
+							local d = retDist(th.x, th.y, ax, ay)
+							if not closest or d < closest.d then
+								closest = { d = d, ang = retAspect(th, ax, ay), th = th, cand = gpName }
+							end
+						end
+
+						if st then
+							nRet = nRet + 1
+							if st.mode == "ON" and not st.posed and st.execArg and timer.getTime() > (st.execAt or 0) + 5 then
+								if (st.execTries or 0) < 3 then
+									retLog("ERROR '" ..
+										gpName .. "' : repli decide mais jamais pose (" .. tostring(st.execTries or 0) ..
+										" essai(s)), nouvel essai immediat")
+									retExecRetreat(st.execArg)
+								else
+									retLog("ERROR '" ..
+									gpName .. "' : repli impossible a poser apres 3 essais, abandon du repli")
+									retState[gid] = nil
+									st = nil
+								end
+							end
+						end
+						if st and (st.mode ~= "ON" or st.posed) then
+							retWatchClear(gp, unit, st, threats, now)
+						else
+							-- recherche d'une menace HOT depuis assez longtemps
+							local prev = retHot[gid] or {}
+							local newHot = {}
+							local best = nil
+							for _, th in ipairs(threats) do
+								local d = retDist(th.x, th.y, ax, ay)
+								if d < retreatThreatDist then
+									local ang = retAspect(th, ax, ay)
+									if ang == nil or ang < retreatHotAngle then
+										local n = (prev[th.name] or 0) + 1
+										newHot[th.name] = n
+										nHot = nHot + 1
+										retLog("HOT " ..
+											sideName .. " '" .. gpName .. "' <- '" .. th.name .. "' " .. th.typeName ..
+											" a " ..
+											retFmt(d / 1000) .. " km angle " .. retFmt(ang) .. " deg : " .. n .. "/" ..
+											retreatHotPasses)
+										if n >= retreatHotPasses and (not best or d < best.d) then
+											best = { th = th, d = d, ang = ang, n = n }
+										end
+									end
+								end
+							end
+							retHot[gid] = newHot
+
+							if best then
+								retStartRetreat(gp, unit, role, best, now)
+							end
+						end
+					end
+				end, retErrorHandler)
+				if not okC then
+					retLog("ERROR '" .. tostring(gpName) .. "' : " .. tostring(errC))
+					-- repli en cours : on le garde suivi malgré l'erreur (pas d'arrêt du suivi par erreur)
+					if retState[gid] then seen[gid] = true end
+				end
+			end
+		end
+
+		summary = summary .. " || " .. sideName .. " tankers/awacs en vol " .. nCand .. " (en repli " .. nRet .. ")" ..
+			" pistes fraiches " .. nFresh .. " chasseurs ennemis en vol " .. (threats and #threats or 0) ..
+			" HOT " .. nHot
+		if closest then
+			summary = summary .. " | plus proche : '" .. closest.th.name .. "' " .. closest.th.typeName .. " a " ..
+				retFmt(closest.d / 1000) .. " km de '" .. closest.cand .. "', angle " .. retFmt(closest.ang) .. " deg"
+		end
+	end
+
+	-- nettoyage : groupes disparus, posés ou inactifs
+	for gid, st in pairs(retState) do
+		if not seen[gid] then
+			retLog("END '" .. tostring(st.name) .. "' : groupe disparu, pose ou inactif pendant le repli, suivi arrete")
+			retState[gid] = nil
+		end
+	end
+	for gid, _ in pairs(retHot) do
+		if not seen[gid] then retHot[gid] = nil end
+	end
+
+	retDbg("PASS #" .. retPass .. " t=" .. retFmt(now) .. " mode=" .. tostring(DCE_AIR_RETREAT) .. summary)
+end
+
+--==================== MENU F10 DE TEST (retreatTestMenu) ====================
+-- "Simulate retreat" : TOUS les tankers et AWACS en vol du camp font retraite comme devant une vraie menace,
+--   pendant retreatTestDuration s, menace fictive placée au bullseye ennemi (fuite à l'opposé de l'ennemi).
+--   Fonctionne aussi en mode "LOG" (le repli simulé est toujours exécuté) ; rien en mode "OFF".
+-- "End retreat" : fin de la simulation, retour au poste au passage suivant (sauf si une VRAIE menace est encore là).
+-- Logs : lignes "DCE_RETREAT SIMULATION F10 ..."
+
+-- menace fictive : au bullseye du camp ennemi, qui pointe vers l'avion
+local function retFakeThreat(sideName, ax, ay)
+	local eni = DCS_ENI_Side and DCS_ENI_Side[sideName]
+	local be = eni and env.mission and env.mission.coalition and env.mission.coalition[eni] and
+		env.mission.coalition[eni].bullseye
+	local bx, by, where
+	if be and type(be.x) == "number" and type(be.y) == "number" and retDist(be.x, be.y, ax, ay) > 1000 then
+		bx, by, where = be.x, be.y, "bullseye " .. tostring(eni)
+	else
+		bx, by, where = ax + 100000, ay, "100 km au nord (pas de bullseye ennemi utilisable)"
+	end
+	local dx, dy = ax - bx, ay - by
+	local m = math.sqrt(dx * dx + dy * dy)
+	local th = {
+		name = "SIMULATION F10",
+		typeName = where,
+		group = "menu F10",
+		x = bx,
+		y = by,
+		vx = dx / m * 250,
+		vy = dy / m * 250,
+		nx = dx / m,
+		ny = dy / m,
+	}
+	return { th = th, d = m, ang = 0, n = 0 }
+end
+
+local function retSimulateBody(arg)
+	local sideNum, duration = arg[1], arg[2]
+	local sideName = CoalitionIdToName[sideNum]
+	if DCE_AIR_RETREAT ~= "ON" and DCE_AIR_RETREAT ~= "LOG" then
+		trigger.action.outTextForCoalition(sideNum, "Retreat test: retreat function is OFF (DCE_AIR_RETREAT)", 15)
+		retLog("SIMULATION F10 " .. tostring(sideName) .. " refusee : DCE_AIR_RETREAT = " .. tostring(DCE_AIR_RETREAT))
+		return
+	end
+	local now = timer.getTime()
+	local untilT = now + duration
+	local nNew, nExt, nSkip = 0, 0, 0
+
+	for _, gp in pairs(coalition.getGroups(sideNum, Group.Category.AIRPLANE) or {}) do
+		local unit = gp and gp:isExist() and retLeader(gp)
+		local role = unit and retRole(unit)
+		if role and not retHasPlayer(gp) and unit:isActive() and unit:inAir() then
+			local gid = gp:getID()
+			local st = retState[gid]
+			if st then
+				-- déjà en repli (vrai ou simulé) : on prolonge seulement
+				st.forcedUntil = math.max(st.forcedUntil or 0, untilT)
+				nExt = nExt + 1
+				retLog("SIMULATION F10 '" .. gp:getName() .. "' : deja en repli, prolonge jusqu'a t=" .. retFmt(untilT))
+			else
+				local p = unit:getPoint()
+				local best = retFakeThreat(sideName, p.x, p.z)
+				local okS, errS = xpcall(function() retStartRetreat(gp, unit, role, best, now, untilT) end,
+					retErrorHandler)
+				if okS then
+					nNew = nNew + 1
+				else
+					nSkip = nSkip + 1
+					retLog("ERROR SIMULATION F10 '" .. gp:getName() .. "' : " .. tostring(errS))
+				end
+			end
+		end
+	end
+
+	retLog("SIMULATION F10 " ..
+		tostring(sideName) .. " : " .. nNew .. " repli(s) lance(s), " .. nExt .. " prolonge(s), " ..
+		nSkip .. " erreur(s), duree " .. duration .. " s")
+	trigger.action.outTextForCoalition(sideNum, "Retreat test: " .. nNew .. " tanker/AWACS retreating for " ..
+		math.floor(duration / 60) .. " min (" .. nExt .. " already retreating)", 15)
+end
+
+local function retSimulateEndBody(arg)
+	local sideNum = arg[1]
+	local now = timer.getTime()
+	local n = 0
+	for _, st in pairs(retState) do
+		if st.sideNum == sideNum then
+			st.forcedUntil = nil
+			st.leg1End = math.min(st.leg1End or now, now)     -- fin manuelle : pas d'attente de fin de WP1
+			st.clear = math.max(st.clear or 0, retreatClearPasses - 1) -- retour dès le prochain passage sans menace réelle
+			n = n + 1
+			retLog("SIMULATION F10 '" .. tostring(st.name) .. "' : fin demandee, retour au poste au prochain passage " ..
+				"(sauf menace reelle)")
+		end
+	end
+	trigger.action.outTextForCoalition(sideNum, "Retreat test: end requested, " .. n ..
+		" tanker/AWACS back on station within " .. retreatCycle .. " s (unless a real threat is still there)", 15)
+end
+
+local function retSimulate(arg)
+	local ok, err = xpcall(function() retSimulateBody(arg) end, retErrorHandler)
+	if not ok then retLog("ERROR SIMULATION F10 : " .. tostring(err)) end
+end
+
+local function retSimulateEnd(arg)
+	local ok, err = xpcall(function() retSimulateEndBody(arg) end, retErrorHandler)
+	if not ok then retLog("ERROR SIMULATION F10 fin : " .. tostring(err)) end
+end
+
+if retreatTestMenu and missionCommands and missionCommands.addSubMenuForCoalition then
+	local okM, errM = pcall(function()
+		for _, sideNum in ipairs({ coalition.side.BLUE, coalition.side.RED }) do
+			local sub = missionCommands.addSubMenuForCoalition(sideNum, "DCE test retreat")
+			missionCommands.addCommandForCoalition(sideNum,
+				"Simulate retreat " .. math.floor(retreatTestDuration / 60) ..
+				" min (all tankers + AWACS)", sub, retSimulate, { sideNum, retreatTestDuration })
+			missionCommands.addCommandForCoalition(sideNum, "End retreat (back to normal)", sub, retSimulateEnd,
+				{ sideNum })
+		end
+	end)
+	if okM then
+		retLog("CONFIG menu F10 de test 'DCE test retreat' cree pour les deux camps")
+	else
+		retLog("ERROR creation du menu F10 de test : " .. tostring(errM))
+	end
+end
+
+
+local function airRetreat()
+	local ok, err = xpcall(airRetreatBody, retErrorHandler)
+	if not ok then
+		retLog("ERROR passage #" .. retPass .. " : " .. tostring(err))
+	end
+	-- relance TOUJOURS, même après une erreur
+	return timer.getTime() + retreatCycle
+end
+
+retLog("CONFIG chargement : mode=" .. tostring(DCE_AIR_RETREAT) .. " debug=" .. tostring(DCE_AIR_RETREAT_DEBUG) ..
+	" cycle=" .. retreatCycle .. "s distance=" .. retFmt(retreatThreatDist / 1000) .. "km HOT<" .. retreatHotAngle ..
+	"deg x" .. retreatHotPasses .. " COLD>=" .. retreatColdAngle .. "deg fuite=" .. retreatLeg1Time ..
+	"s retour apres " .. retreatClearPasses .. " passages calmes")
+if DCE_AIR_RETREAT_DEBUG then
+	if io and PathDCE and TableSerialization then
+		retLog("CONFIG plans de vol complets (DUMP) ecrits dans : " .. PathDCE .. "Debug\\")
+	else
+		retLog("CONFIG ATTENTION : DUMP impossible (io=" .. tostring(io ~= nil) .. " PathDCE=" .. tostring(PathDCE) ..
+			" TableSerialization=" .. tostring(TableSerialization ~= nil) .. ")")
+	end
+end
+
+
+	--/************************************************************************************************
 
 
 local eventsSurvey2 = {

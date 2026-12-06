@@ -552,13 +552,20 @@ end
 
 
 --supprime les pilots de targetlist s'ils n'existent pas dans camp_ZoneSAR
+--(camp_ZoneSAR peut etre nil, ex: saut temporel ; dans ce cas aucun pilote n'est connu, on les retire tous)
+if not camp_ZoneSAR then
+	AddLog("DcUT camp_ZoneSAR est nil a ce stade (saut temporel ?), les Ejected Pilot de targetlist seront retires")
+end
+
 for side, targets in pairs(targetlist) do
+	local zonesSide = camp_ZoneSAR and camp_ZoneSAR[side] or {}
+
 	for i = #targets, 1, -1 do
 		local target = targets[i]
 		if target.type and target.type == "Ejected Pilot" then
 
 			local foundPilot = false
-			for zoneName, zones in pairs(camp_ZoneSAR[side]) do
+			for zoneName, zones in pairs(zonesSide) do
 				for pilotN, pilot in ipairs(zones) do
 					if pilot.name == target.name then
 						foundPilot = true

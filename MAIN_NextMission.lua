@@ -1714,6 +1714,24 @@ CampTotalTimeH = CampTotalTimeS /3600
 camp.date.CampTotalTimeS = CampTotalTimeS
 camp.date.CampTotalTimeH = CampTotalTimeH
 
+--fiabilise la date ecrite dans le .miz : base_mission.miz est recharge au debut de ce fichier,
+--ce qui remet mission.date a la date du miz de base (cas du saut temporel, 1ere passe).
+--camp.date est la reference (c'est elle qui alimente camp_status, conf_mod et les triggers).
+if camp.date and camp.date.day and camp.date.month and camp.date.year then
+	if not mission.date then mission.date = {} end
+
+	if mission.date.Day ~= camp.date.day or mission.date.Month ~= camp.date.month or mission.date.Year ~= camp.date.year then
+		AddLog("MainNM date du .miz corrigee : "..tostring(mission.date.Day).."."..tostring(mission.date.Month).."."..tostring(mission.date.Year)
+			.." -> "..camp.date.day.."."..camp.date.month.."."..camp.date.year.." (TimeJump="..tostring(TimeJump)..")")
+	end
+
+	mission.date.Day = camp.date.day
+	mission.date.Month = camp.date.month
+	mission.date.Year = camp.date.year
+else
+	AddLog("MainNM ATTENTION: camp.date incomplete, date du .miz non corrigee")
+end
+
 --change la boundary de la mission en fonction du camp
 SetBoundaryFromCamp()
 

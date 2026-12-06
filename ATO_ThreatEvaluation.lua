@@ -2,7 +2,8 @@
 --Initiated by Main_NextMission.lua
 ------------------------------------------------------------------------------------------------------- 
 if not versionDCE then versionDCE = {} end
-versionDCE["ATO_ThreatEvaluation.lua"] = "1.7.58"
+--1.7.59 : ZU-23 reconnu (recherche texte simple) ; CAP de la targetlist inactives ignorées
+versionDCE["ATO_ThreatEvaluation.lua"] = "1.7.59"
 ------------------------------------------------------------------------------------------------------- 
 
 if Debug.debug then
@@ -93,7 +94,7 @@ local function addThreat(unit, side, hide)											--unput is side and unit-ta
 		}
 									-- modification M28.b : helicoptere see all SAM (insertion se fera plus bas avec hide)
 
-	elseif unit.type == "ZSU-23-4 Shilka" or string.find(unit.type, "ZU-23")  then
+	elseif unit.type == "ZSU-23-4 Shilka" or string.find(unit.type, "ZU-23", 1, true)  then
 		threatentry = {
 			type = unit.type,
 			class = "AAA",
@@ -1544,7 +1545,7 @@ for side, targets in pairs(targetlist) do																--iterate through all s
 
 			table.insert(EWR_DB[side], entry)
 
-		elseif  target.task == "CAP" and target.inactive ~= false then											--if loadout is CAP
+		elseif  target.task == "CAP" and target.inactive ~= true then											--if loadout is CAP
 			if cap_threatsSort[side] and cap_threatsSort[side][1] then
 				local entry = {													--define Fighterthreats table entry
 					name = tostring(target.titleName),										--unit name

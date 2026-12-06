@@ -9,6 +9,12 @@ GroupStateMemory = GroupStateMemory or {}
 local selectedTransport = 0			--util pour embarked
 local SAR_HOVER_ONLY = true -- true = recuperation en stationnaire uniquement (pas d'atterrissage)
 local attackCounter	= {}
+-- Etape 2 (leader) : delai (s) avant le push de la tache d'attaque sur le controleur du GROUPE (leader), dans CustomMixClassAttack.
+-- Hypothese : pousse pendant l'action Script du waypoint, la tache du leader peut etre ecrasee. 0 = push immediat (ancien comportement).
+local LEADER_PUSH_DELAY = 0
+-- Etape 3 (altitude) : l'IA ajoute elle-meme l'altitude du terrain de la cible a l'altitude de la tache Bombing (mesure sur 3 vols).
+-- false = on passe l'altitude du WP Attack telle quelle. true = ancien comportement (RADIO -> ASL en ajoutant le terrain).
+local ATTACK_ALT_ADD_TERRAIN = false
 local falseCycleCount = {}												--table to count how many flights have already attacked and distribute subsequent attacks accordingly
 
 -- ====================================================================================
@@ -20,10 +26,33 @@ local falseCycleCount = {}												--table to count how many flights have alr
 -- COUPER    : BombMon.enabled = false
 -- SORTIES   : dcs.log, filtre  DCE_BOMBMON|
 --             + un rapport par avion : PathDCE.."Debug\\BombMon_<vol>_<n>.lua" (ecrase a chaque evenement)
+--
+-- MODES (BombMon.mode) :
+--   "off"   : rien
+--   "light" : PRODUCTION. Aucun fichier, pas d'echantillonnage serre : un suivi toutes les LITE_STEP s (10 s)
+--             + evenements DCS. Ecrit seulement des lignes dcs.log destinees a DCE_Manager (format ci-dessous).
+--   "full"  : DEBUG. Comportement complet (rapports .lua, PLAN/PUSH/START/PASS/DROP..., early[], samples[])
+--   "auto"  : "full" si campL.debug, sinon "light"  (valeur par defaut)
+--
+-- FORMAT LIGHT (une ligne dcs.log = champs separes par '|'; apres le 5e champ : cle=valeur) :
+--   DCE_BOMBMON|LITE_PUSH|<vol>|u<n>|<type>|tag=|tasks=|plan=|miss=|cmdAlt=|wpAlt=|wpType=|bombes=|spd=|agl=|hdg=|d1=|heli=
+--   DCE_BOMBMON|LITE_REAC|<vol>|u<n>|<type>|ok=1/0|dSpd=|dHdg=|dAgl=|t=          (1 fois, ~10 s apres le push)
+--   DCE_BOMBMON|LITE_DROP|<vol>|u<n>|<type>|t=|agl=|asl=|spd=|d=|src=shot/ammo  (1er largage ; src=ammo = approximatif)
+--   DCE_BOMBMON|LITE_END |<vol>|u<n>|<type>|why=|t=|bombes=<debut>><fin>|shots=|passes=|dMin=|minSpd=|maxVz=|dropAGL=|dropT=|lost=|flags=
+--   DCE_BOMBMON|LITE_FLIGHT|<vol>|bombes=<larguees>/<total>|units=<n>|flags=         (quand tous les avions du vol sont termines)
+--   flags (separes par ',', ou '-') : NO_BOMBS NO_TASK TARGETS_MISSING NO_REACTION NO_DROP PARTIAL_DROP REPASS
+--             SLOW(vit<SLOW_SPD en vol >300 m AGL) ZOOM(vz>ZOOM_VZ) LOST_<evt> EARLY_LOSS DAMAGED
 -- ====================================================================================
 BombMon = {
 	enabled   = true,
-	report    = true,		-- ecrit le rapport par avion (dossier PathDCE.."Debug\\" necessaire)
+	mode      = "light",		-- "off" | "light" | "full" | "auto" (voir plus haut)
+	report    = true,		-- (mode full) ecrit le rapport par avion (dossier PathDCE.."Debug_InGame\\" necessaire)
+	LITE_STEP = 10,			-- s : pas du suivi en mode light
+	SLOW_SPD  = 120,		-- m/s : en dessous (en vol, > 300 m AGL) = drapeau SLOW (risque de decrochage)
+	ZOOM_VZ   = 60,			-- m/s : vitesse verticale au-dela = drapeau ZOOM (chandelle)
+	REAC_SPD  = 3,			-- m/s : variation de vitesse minimale pour dire "l'avion a reagi a la tache"
+	REAC_HDG  = 3,			-- deg : variation de cap minimale
+	REAC_AGL  = 15,			-- m   : variation de hauteur minimale
 	R_IN      = 4000,		-- m : sous cette distance de la cible la plus proche = "en passe"
 	R_OUT     = 6000,		-- m : au-dela = passe terminee
 	R_NEAR    = 15000,		-- m : debut du comptage des virages
@@ -148,7 +177,7 @@ do
 				if tag == "Mix" then
 					local name, class = e[1], e[2]
 					if class == "static" then
-						add(StaticObject.getByName(name) ~= nil, "static " .. tostring(name))
+						add(StaticObject.getByName(name) ~= nil or StaticObject.getByName(tostring(name) .. "-1") ~= nil, "static " .. tostring(name))
 					elseif class == "MapObject" or class == nil or class == "nil" then
 						scen(e[3], e[4], "mapobject " .. tostring(name))
 					else
@@ -180,6 +209,17 @@ do
 		local dx, dy = pt.x - x, pt.y - y
 		return math.sqrt(dx * dx + dy * dy)
 	end
+
+	-- l'avion a-t-il reagi a la tache poussee ? (vitesse, cap ou hauteur ont change depuis la pose)
+	local function reacted(st, spd, hdg, agl)
+		local dS = spd - st.spd
+		local dH = ((hdg - st.hdg + 540) % 360) - 180
+		local dA = agl - st.agl
+		local ok = math.abs(dS) >= MON.REAC_SPD or math.abs(dH) >= MON.REAC_HDG or math.abs(dA) >= MON.REAC_AGL
+		return ok, r(dS, 1), r(dH), r(dA)
+	end
+
+	local finishLite -- defini plus bas (mode light)
 
 	local function hasTask(unit, n)
 		local ok, res = pcall(function()
@@ -216,8 +256,13 @@ do
 		local b = bestPass(rec)
 		if b then
 			if b.dMin > 1500 then f[#f + 1] = "PASS_TOO_FAR(dMin=" .. r(b.dMin) .. "m)" end
-			if rec.cmdAlt and math.abs(b.asl - rec.cmdAlt) > 200 then
-				f[#f + 1] = "ALT_MISMATCH(cmd=" .. r(rec.cmdAlt) .. " reelASL=" .. r(b.asl) .. " reelAGL=" .. r(b.agl) .. " terrain=" .. r(b.asl - b.agl) .. ")"
+			-- altitude reelle : celle du 1er largage s'il y en a un, sinon celle du point de passe le plus proche
+			local ref, src = b, "passe"
+			if rec.drops[1] then ref, src = rec.drops[1], "largage" end
+			-- l'IA vole a (altitude de la tache) au-dessus du terrain de la cible : on compare a cette hauteur-la
+			local aglCible = ref.asl - (rec.tgtHmin or 0)
+			if rec.cmdAlt and math.abs(aglCible - rec.cmdAlt) > 200 then
+				f[#f + 1] = "ALT_MISMATCH(cmd=" .. r(rec.cmdAlt) .. " aglCible=" .. r(aglCible) .. " reelASL=" .. r(ref.asl) .. " reelAGL=" .. r(ref.agl) .. " terrainCible=" .. r(rec.tgtHmin) .. " src=" .. src .. ")"
 			end
 			if b.agl < 150 then f[#f + 1] = "LOW_AGL(" .. r(b.agl) .. "m a dMin)" end
 		end
@@ -228,6 +273,14 @@ do
 			f[#f + 1] = "PASSED_NO_DROP(passes=" .. nPass .. ")"
 		end
 		if rec.shots > 0 and dropped == 0 then f[#f + 1] = "SHOT_EVENT_BUT_AMMO_UNCHANGED(" .. rec.shots .. ")" end
+		-- la tache poussee a-t-elle eu un effet ? (compare le depart a la trace precoce, ~6 s apres)
+		local e2 = rec.early[2]
+		if e2 and rec.start and rec.nBombTasks > 0 then
+			local ok, dS, dH, dA = reacted(rec.start, e2.spd, e2.hdg, e2.agl)
+			if not ok then f[#f + 1] = "NO_REACTION(t+" .. e2.t .. "s dVit=" .. dS .. " dCap=" .. dH .. " dAGL=" .. dA .. ")" end
+		end
+		if rec.minSpd and rec.minSpd < MON.SLOW_SPD then f[#f + 1] = "SLOW(vitMin=" .. r(rec.minSpd) .. "m/s en vol)" end
+		if rec.maxVz and rec.maxVz > MON.ZOOM_VZ then f[#f + 1] = "ZOOM(vzMax=" .. r(rec.maxVz) .. "m/s)" end
 		if rec.bombs > 0 then f[#f + 1] = "WARN_BOMBS_NOT_DROPPED(reste " .. rec.bombs .. "/" .. rec.bombs0 .. ")" end
 
 		if rec.death then
@@ -273,6 +326,7 @@ do
 
 	local function finish(rec, reason, t)
 		if rec.done then return end
+		if rec.lite then return finishLite(rec, reason, t) end
 		rec.done = true
 		rec.endReason = reason
 		rec.tEnd = t
@@ -379,6 +433,9 @@ do
 		end
 		-- AJOUT ICI (fin)
 		rec.last = { t = t, d = d, d1 = d1, agl = agl, spd = spd } -- AJOUT ICI : d1
+		-- vitesse mini en vol (> 300 m AGL) et vz maxi : detection decrochage / chandelle (pas pour les helicos)
+		if not rec.heli and agl > 300 and (t - rec.t0) > 20 and (not rec.minSpd or spd < rec.minSpd) then rec.minSpd = spd end
+		if (t - rec.t0) > 5 and (not rec.maxVz or v.y > rec.maxVz) then rec.maxVz = v.y end
 
 		-- a quitte la zone (RTB) : on previent une fois
 		if d and rec.nearSince and d > MON.R_LEFT and not rec.leftWarned then
@@ -400,6 +457,212 @@ do
 		return t + MON.POLL_FAR
 	end
 
+	---------------------------------------------------------------- mode LIGHT (production)
+	local function fmt(v) return tostring(r(v)) end
+
+	local function isHeli(unit)
+		local heli = false
+		pcall(function()
+			local dd = unit:getDesc()
+			heli = (dd and dd.category == ((Unit.Category and Unit.Category.HELICOPTER) or 1))
+		end)
+		return heli
+	end
+
+	-- 1er largage constate (src = "shot" : evenement DCS, exact ; "ammo" : constat au suivi, approximatif)
+	local function liteDrop(rec, src)
+		if rec.drop1 then return end
+		local unit = Unit.getByName(rec.unit)
+		if not unit or not unit:isExist() then return end
+		local p = unit:getPoint()
+		local v = unit:getVelocity()
+		local agl = p.y - land.getHeight({ x = p.x, y = p.z })
+		local spd = math.sqrt(v.x * v.x + v.y * v.y + v.z * v.z)
+		local d
+		if #rec.pts > 0 then d = nearest(rec.pts, p.x, p.z) end
+		local now = timer.getTime()
+		rec.drop1 = { t = now - rec.t0, agl = agl, asl = p.y, spd = spd, d = d, src = src }
+		rec.dropT = now
+		log("LITE_DROP", rec.flight, "u" .. rec.n, rec.utype, "t=" .. fmt(now - rec.t0), "agl=" .. fmt(agl), "asl=" .. fmt(p.y), "spd=" .. fmt(spd), "d=" .. fmt(d), "src=" .. src)
+	end
+
+	local function liteFlags(rec)
+		local f = {}
+		local dropped = rec.bombs0 - rec.bombs
+		if rec.bombs0 == 0 then f[#f + 1] = "NO_BOMBS" end
+		if rec.nBombTasks == 0 then f[#f + 1] = "NO_TASK" end
+		if rec.check and rec.check.missing > 0 then f[#f + 1] = "TARGETS_MISSING" end
+		if rec.reac and not rec.reac.ok and rec.nBombTasks > 0 then f[#f + 1] = "NO_REACTION" end
+		if rec.bombs0 > 0 and dropped == 0 then f[#f + 1] = "NO_DROP" end
+		if rec.bombs > 0 and dropped > 0 then f[#f + 1] = "PARTIAL_DROP" end
+		if rec.nPass >= 2 then f[#f + 1] = "REPASS" end
+		if rec.minSpd and rec.minSpd < MON.SLOW_SPD then f[#f + 1] = "SLOW" end
+		if rec.maxVz and rec.maxVz > MON.ZOOM_VZ then f[#f + 1] = "ZOOM" end
+		if rec.death then
+			f[#f + 1] = "LOST_" .. rec.death.ev
+			if rec.death.t and rec.death.t <= MON.EARLY_TIME then f[#f + 1] = "EARLY_LOSS" end
+		end
+		if rec.lifeMin < 0.99 then f[#f + 1] = "DAMAGED" end
+		return f
+	end
+
+	finishLite = function(rec, reason, t)
+		if rec.done then return end
+		rec.done = true
+		-- munitions restantes : derniere lecture possible
+		local unit = Unit.getByName(rec.unit)
+		if unit and unit:isExist() then
+			pcall(function()
+				local _, b = readAmmo(unit)
+				rec.bombs = b
+			end)
+		end
+		local fl = liteFlags(rec)
+		local lost = "-"
+		if rec.death then
+			lost = rec.death.ev .. "(agl=" .. fmt(rec.death.agl) .. ",spd=" .. fmt(rec.death.spd) .. ",d=" .. fmt(rec.death.d) .. ")"
+		end
+		log("LITE_END", rec.flight, "u" .. rec.n, rec.utype, "why=" .. reason, "t=" .. fmt(t - rec.t0),
+			"bombes=" .. rec.bombs0 .. ">" .. rec.bombs, "shots=" .. rec.shots, "passes=" .. rec.nPass,
+			"dMin=" .. fmt(rec.dMin), "minSpd=" .. fmt(rec.minSpd), "maxVz=" .. fmt(rec.maxVz),
+			"dropAGL=" .. fmt(rec.drop1 and rec.drop1.agl), "dropT=" .. fmt(rec.drop1 and rec.drop1.t),
+			"lost=" .. lost, "flags=" .. (#fl > 0 and table.concat(fl, ",") or "-"))
+
+		local f = MON.flights[rec.flight]
+		if f then
+			local all, tot0, tot, n = true, 0, 0, 0
+			local ff = {}
+			for _, rr in pairs(f.recs) do
+				n = n + 1
+				if not rr.done then all = false end
+				tot0 = tot0 + rr.bombs0
+				tot = tot + rr.bombs
+				if rr.lite and rr.done then
+					local x = liteFlags(rr)
+					for i = 1, #x do ff[x[i]] = true end
+				end
+			end
+			if all then
+				local names = {}
+				for k in pairs(ff) do names[#names + 1] = k end
+				table.sort(names)
+				log("LITE_FLIGHT", rec.flight, "bombes=" .. (tot0 - tot) .. "/" .. tot0, "units=" .. n, "flags=" .. (#names > 0 and table.concat(names, ",") or "-"))
+			end
+		end
+	end
+
+	-- suivi leger : toutes les LITE_STEP s. Aucun fichier, aucune table qui grossit.
+	local function pollLite(rec, t)
+		if rec.done then return nil end
+		local unit = Unit.getByName(rec.unit)
+		if not unit or not unit:isExist() then
+			finish(rec, "UNIT_GONE", t)
+			return nil
+		end
+		local te = t - rec.t0
+		local p = unit:getPoint()
+		local agl = p.y - land.getHeight({ x = p.x, y = p.z })
+		local v = unit:getVelocity()
+		local spd = math.sqrt(v.x * v.x + v.y * v.y + v.z * v.z)
+
+		-- l'avion a-t-il reagi a la tache ? (une seule fois, au 1er suivi, ~LITE_STEP s apres la pose)
+		if not rec.reac then
+			local pos = unit:getPosition()
+			local hdg = math.deg(math.atan2(pos.x.z, pos.x.x)) % 360
+			local ok, dS, dH, dA = reacted(rec.start, spd, hdg, agl)
+			rec.reac = { ok = ok }
+			log("LITE_REAC", rec.flight, "u" .. rec.n, rec.utype, "ok=" .. (ok and 1 or 0), "dSpd=" .. tostring(dS), "dHdg=" .. tostring(dH), "dAgl=" .. tostring(dA), "t=" .. fmt(te))
+		end
+
+		-- distance a la cible la plus proche, passes (hysteresis R_IN / R_OUT)
+		local d
+		if #rec.pts > 0 then d = nearest(rec.pts, p.x, p.z) end
+		if d then
+			if not rec.dMin or d < rec.dMin then rec.dMin = d end
+			if d < MON.R_NEAR then rec.near = true end
+			if not rec.inPass and d < MON.R_IN then
+				rec.inPass = true
+				rec.nPass = rec.nPass + 1
+			elseif rec.inPass and d > MON.R_OUT then
+				rec.inPass = false
+			end
+		end
+
+		-- vitesse mini en vol, vz maxi (pas pour les helicos)
+		if not rec.heli and agl > 300 and te > 20 and (not rec.minSpd or spd < rec.minSpd) then rec.minSpd = spd end
+		if te > 5 and (not rec.maxVz or v.y > rec.maxVz) then rec.maxVz = v.y end
+
+		-- degats (sans ligne de log : le minimum sort dans LITE_END)
+		if rec.life0 and rec.life0 > 0 then
+			local ratio = unit:getLife() / rec.life0
+			if ratio < rec.lifeMin then rec.lifeMin = ratio end
+		end
+
+		-- munitions : 1 lecture sur 3 (getAmmo construit des tables)
+		rec.k = rec.k + 1
+		if rec.k % 3 == 0 then
+			local _, bombs = readAmmo(unit)
+			if bombs < rec.bombs then
+				rec.bombs = bombs
+				rec.dropT = t
+				if not rec.drop1 then liteDrop(rec, "ammo") end
+			end
+		end
+		rec.last = { t = t, d = d, agl = agl, spd = spd }
+
+		-- fins
+		if not unit:inAir() and te > 60 then
+			finish(rec, "LANDED", t)
+			return nil
+		end
+		if rec.near and d and d > MON.R_LEFT then
+			finish(rec, "LEFT_AREA", t)
+			return nil
+		end
+		if rec.bombs0 > 0 and rec.bombs == 0 and not rec.inPass and rec.dropT and (t - rec.dropT) > 60 then
+			finish(rec, "DONE", t)
+			return nil
+		end
+		if te > MON.MAX_TIME then
+			finish(rec, "TIMEOUT", t)
+			return nil
+		end
+		return t + MON.LITE_STEP
+	end
+
+	local function pushLite(flightName, n, comboTask, tag, targetList, unit, uname, now)
+		local pts, nBomb, cmdAlt, nTasks = targetsFromTasks(comboTask)
+		local fl = MON.flights[flightName]
+		if not fl then
+			fl = { recs = {}, tag = tag, t0 = now, wp = attackWpInfo(flightName), check = checkPlanned(tag, targetList) }
+			MON.flights[flightName] = fl
+		end
+		local _, bombs = readAmmo(unit)
+		local sp, sv, spos = unit:getPoint(), unit:getVelocity(), unit:getPosition()
+		local start = {
+			asl = r(sp.y),
+			agl = r(sp.y - land.getHeight({ x = sp.x, y = sp.z })),
+			spd = r(math.sqrt(sv.x * sv.x + sv.y * sv.y + sv.z * sv.z)),
+			hdg = r(math.deg(math.atan2(spos.x.z, spos.x.x)) % 360),
+		}
+		local d1
+		if pts[1] then d1 = dist(pts[1], sp.x, sp.z) end
+		local heli = isHeli(unit)
+		local rec = {
+			lite = true, flight = flightName, n = n, unit = uname, utype = unit:getTypeName(), tag = tag,
+			t0 = now, nTasks = nTasks, nBombTasks = nBomb, check = fl.check, pts = pts, cmdAlt = cmdAlt,
+			bombs0 = bombs, bombs = bombs, life0 = unit:getLife0(), lifeMin = 1, hits = {}, shots = 0,
+			start = start, k = 0, nPass = 0, heli = heli,
+		}
+		MON.units[uname] = rec
+		fl.recs[uname] = rec
+		local wp = fl.wp or {}
+		log("LITE_PUSH", flightName, "u" .. n, rec.utype, "tag=" .. tag, "tasks=" .. nTasks, "plan=" .. fl.check.planned, "miss=" .. fl.check.missing,
+			"cmdAlt=" .. fmt(cmdAlt), "wpAlt=" .. tostring(wp.alt), "wpType=" .. tostring(wp.alt_type), "bombes=" .. bombs,
+			"spd=" .. tostring(start.spd), "agl=" .. tostring(start.agl), "hdg=" .. tostring(start.hdg), "d1=" .. fmt(d1), "heli=" .. (heli and 1 or 0))
+		timer.scheduleFunction(pollLite, rec, now + MON.LITE_STEP)
+	end
+
 	---------------------------------------------------------------- point d'entree des hooks
 	-- BombMon.Push(flightName, n, comboTask, tag, targetList)
 	local function push(flightName, n, comboTask, tag, targetList)
@@ -415,6 +678,15 @@ do
 
 		local old = MON.units[uname]
 		if old and not old.done then finish(old, "REPUSH", now) end
+
+		-- choix du mode (auto : full si campL.debug, sinon light)
+		local mode = MON.mode
+		if mode == "auto" then mode = (campL and campL.debug) and "full" or "light" end
+		if mode == "off" then return end
+		if mode == "light" then
+			pushLite(flightName, n, comboTask, tag, targetList, unit, uname, now)
+			return
+		end
 
 		local pts, nBomb, cmdAlt, nTasks = targetsFromTasks(comboTask)
 
@@ -466,7 +738,7 @@ do
 			life0 = unit:getLife0(), lifeMin = 1,
 			passes = {}, drops = {}, hits = {}, samples = {}, shots = 0,
 			start = start, early = {}, -- AJOUT ICI
-			turnDeg = 0,
+			turnDeg = 0, heli = isHeli(unit),
 		}
 		MON.units[uname] = rec
 		fl.recs[uname] = rec
@@ -510,7 +782,7 @@ do
 
 		if id == E.S_EVENT_HIT then
 			local rec = MON.units[unitName(e.target) or ""]
-			if rec and not rec.done then
+			if rec and not rec.done and not rec.lite then
 				local h = { t = r(timer.getTime() - rec.t0, 1), by = (unitName(e.initiator) or "?") .. "[" .. typeName(e.initiator) .. "]", wpn = typeName(e.weapon) }
 				rec.hits[#rec.hits + 1] = h
 				log("HIT", rec.flight, "u" .. rec.n, rec.unit, "par=" .. h.by, "arme=" .. h.wpn, "t+" .. h.t)
@@ -519,8 +791,17 @@ do
 		elseif id == E.S_EVENT_SHOT then
 			local rec = MON.units[unitName(e.initiator) or ""]
 			if rec and not rec.done then
-				rec.shots = rec.shots + 1
-				log("SHOT", rec.flight, "u" .. rec.n, rec.unit, "arme=" .. typeName(e.weapon), "t+" .. r(timer.getTime() - rec.t0, 1))
+				if rec.lite then
+					-- light : on ne compte que les bombes (les missiles air-air ne comptent pas), 1re ligne seulement
+					local okc, wd = pcall(function() return e.weapon:getDesc() end)
+					if okc and wd and wd.category == 3 then
+						rec.shots = rec.shots + 1
+						if rec.shots == 1 then liteDrop(rec, "shot") end
+					end
+				else
+					rec.shots = rec.shots + 1
+					log("SHOT", rec.flight, "u" .. rec.n, rec.unit, "arme=" .. typeName(e.weapon), "t+" .. r(timer.getTime() - rec.t0, 1))
+				end
 			end
 
 		elseif id == E.S_EVENT_CRASH or id == E.S_EVENT_DEAD or id == E.S_EVENT_PILOT_DEAD or id == E.S_EVENT_EJECTION then
@@ -550,12 +831,18 @@ do
 		world.addEventHandler(handler)
 	end
 
-	env.info("DCE_BOMBMON|READY|monitoring bombardement actif (BombMon.enabled=" .. tostring(MON.enabled) .. ")")
+	env.info("DCE_BOMBMON|READY|monitoring bombardement actif (BombMon.enabled=" .. tostring(MON.enabled) .. " mode=" .. tostring(MON.mode) .. ")")
 end
 -- ====================================================================================
 -- BOMBMON END
 -- ====================================================================================
 
+-- cherche un statique par son nom, sinon par nom.."-1" (nom du groupe -> nom de l'unite)
+local function getStaticByName(name)
+	local o = StaticObject.getByName(name)
+	if not o then o = StaticObject.getByName(tostring(name) .. "-1") end
+	return o
+end
 
 --TODO encore utile?
 local baseFullName =
@@ -575,6 +862,7 @@ local attackAltIsRadio = {} -- cache [flightName] = true/false
 local function AttackAltASL(flightName, x, y, attackAlt)
 	local alt = tonumber(attackAlt)
 	if not alt then return nil end
+	if not ATTACK_ALT_ADD_TERRAIN then return alt end -- AJOUT ICI (etape 3) : l'IA ajoute deja le terrain de la cible
 
 	local isRadio = attackAltIsRadio[flightName]
 	if isRadio == nil then
@@ -718,7 +1006,7 @@ function CustomGroupAttack(flightName, targetName, expend, weaponType, attackTyp
 
 				local targetTempPos = {
 					x = target[num]:getPoint().x,
-					y = target:getPoint().z,
+					y = target[num]:getPoint().z,
 				}
 
                 -- env.info("DCE_CustomGroupAttack num? |"..tostring(num))
@@ -730,7 +1018,7 @@ function CustomGroupAttack(flightName, targetName, expend, weaponType, attackTyp
                     ["number"] = #comboTask.params.tasks + 1,
                     ["params"] = {
 						["x"] = targetTempPos.x,
-						["y"] = targetTempPos.z,
+						["y"] = targetTempPos.y,
                         ["expend"] = expend,
                         ["weaponType"] = tonumber(weaponType),
                         ["groupAttack"] = false,
@@ -774,7 +1062,7 @@ function CustomGroupAttack(flightName, targetName, expend, weaponType, attackTyp
                 table.insert(comboTask.params.tasks, task_entry)
             end
 
-            if n > 1 and egressWP.x then --for all wingmen
+			if n > 1 and egressWP and egressWP.x then             --for all wingmen
                 local missionTask = { --mission task to store go-to Egress waypoint task for wingmen (wingmen need to fly to Egress individually, otherwise out-of-formation flight will not climb during egress)
                     id = 'Mission',
                     params = {
@@ -804,7 +1092,7 @@ function CustomGroupAttack(flightName, targetName, expend, weaponType, attackTyp
             -- end
             -- timer.scheduleFunction(execute, {cntrl, comboTask, n} ,nextSecond)
 
-            execute()
+			execute({ cntrl, comboTask, n })
         end
     end
 
@@ -1044,7 +1332,7 @@ local MAX_TASKS_ALL = 2	-- expend "All" : nb max de taches Bombing par avion (0 
 local function mixTargetPos(e)
 	local name, class = e[1], e[2]
 	if class == "static" then
-		local o = StaticObject.getByName(name)
+		local o = getStaticByName(name)
 		if o and o:isExist() and o:getLife() > 0 then
 			local p = o:getPoint()
 			return p.x, p.z
@@ -1154,6 +1442,13 @@ function CustomMixClassAttack(flightName, targetList, expend, weaponType, attack
 		-- env.info("DCE_CustomMixClassAttack | fin")
 	end
 
+	-- AJOUT ICI (etape 2) : version protegee, utilisee pour le push differe du leader
+	local function executeSafe(arg)
+		local ok, err = pcall(execute, arg)
+		if not ok then env.info("DCE_CustomMixClassAttack | push differe leader ERR | " .. tostring(flightName) .. " | " .. tostring(err)) end
+		return nil
+	end
+
 	local idTypeStrike = "Bombing"
 	-- if id_task == "CAS" then										--  M54_a
 	-- 	idTypeStrike  = "AttackUnit"  --TODO a confirmer que cela fonctionne sur un static
@@ -1258,8 +1553,8 @@ function CustomMixClassAttack(flightName, targetList, expend, weaponType, attack
 
 			local targetName = targetList[num][1]
 			local targetClass = targetList[num][2]
-			local targetX = tostring(targetList[num][3])
-			local targetY = tostring(targetList[num][4])
+			local targetX = tonumber(targetList[num][3])
+			local targetY = tonumber(targetList[num][4])
 			local targetTemp = false
 			local targetTempPos = {}
 			local targetID
@@ -1267,7 +1562,7 @@ function CustomMixClassAttack(flightName, targetList, expend, weaponType, attack
 			-- env.info("DCE_CustomMixClassAttack :targetName AA |"..tostring(targetName).."|targetClass: "..tostring(targetClass))
 
 			if targetClass == "static" then
-				targetTemp = StaticObject.getByName(targetName)
+				targetTemp = getStaticByName(targetName)
 				if targetTemp then
 					targetTempPos = {
 						x = targetTemp:getPoint().x,
@@ -1362,7 +1657,11 @@ function CustomMixClassAttack(flightName, targetList, expend, weaponType, attack
 			end
 		end
 
-		execute({ cntrl, comboTask, n })
+		if n == 1 and LEADER_PUSH_DELAY > 0 then -- AJOUT ICI (etape 2) : leader = controleur du groupe, push differe
+			timer.scheduleFunction(executeSafe, { cntrl, comboTask, n }, timer.getTime() + LEADER_PUSH_DELAY)
+		else
+			execute({ cntrl, comboTask, n })
+		end
 	end
 end
 
@@ -1658,7 +1957,7 @@ function CustomAirbaseAttack(flightName, targetPos, expend, weaponType, attackTy
 		params = {
 			point = {
 				x = targetPos.x,
-				y = land.getHeight({targetPos.x, targetPos.y}),
+				y = land.getHeight({ x = targetPos.x, y = targetPos.y }),
 				z = targetPos.y,
 			},
 			radius = 4500
@@ -2663,6 +2962,7 @@ function CustomDesignationAFAC(afac_Name, refX, refY, laserCode)
 
 	else
 		AFAC_available[afac_Name] = nil
+		AFAC_isRunning[afac_Name] = false
 		return
 	end
 
@@ -2819,6 +3119,7 @@ function CustomDesignationAFAC(afac_Name, refX, refY, laserCode)
 	local modFPlan = Deepcopy(AFAC_RouteCache[afac_Name])
 
     if not modFPlan then
+		AFAC_isRunning[afac_Name] = false
 		return
 	end
 
@@ -3423,185 +3724,143 @@ end
 
 
 
-local MAX_INTERCEPT_RANGE = 100000 -- mètres
-local REEVAL_INTERVAL = 15
-local interceptorsActive = {}
-local groupTargetMemory = {}
--- local callSign = Unit.getCallsign(interUnitObj)
--- local gpGid = Group.getID(interGroupObj)
+----------------------------------------------------------------------------------------------------
+----- CustomIntercept (etape 1 : fiabilite, CAP limitee dans le temps, retour base)
+----------------------------------------------------------------------------------------------------
+-- Appele par le waypoint W2 de GCIscript : CustomIntercept(cible, inter, camp, vitesse, xCAP, yCAP)
+-- Etats : INTERCEPT -> CAP (CAP_DURATION s, repart de zero apres chaque engagement) -> RTB
+-- Des qu'un avion du vol s'est pose, le script n'envoie plus aucun ordre au groupe : DCS gere les restants.
+-- LOGS : "DCE_CINT" dans dcs.log, seulement si la mission est en debug (campL.debug) ET CINT_LOG = true
+--        (les erreurs restent toujours visibles)
+do
+	local CINT_LOG = true
 
--- if BingoPlaneTab[gpGid] and BingoPlaneTab[gpGid][callSign] then
--- 	return
--- end
+	local MAX_INTERCEPT_RANGE = 100000 -- m
+	local KEEP_TARGET_DIST = 10000  -- m : sous cette distance on garde la meme cible
+	local REEVAL_INTERVAL = 15      -- s
+	local CAP_DURATION = 600        -- s
+	local CAP_ALT = 6000            -- m
+	local CAP_SPEED = 200           -- m/s
+	local RTB_SPEED = 220           -- m/s
+	local RTB_LAND_ALT = 2000       -- m
+	local MAX_ERRORS = 5            -- erreurs consecutives avant abandon de la surveillance
 
-function CustomIntercept(argTargetName, argInterName, argFriendSide, argSpeed, argPosX, argPosY)
-	
-	-- Mémoire d'état (CAP / INTERCEPT) pour éviter de réinjecter les missions inutilement
-	GroupStateMemory = GroupStateMemory or {}
+	local interceptors = {}         -- [nom du groupe] = etat
 
-	local interGroupObj = Group.getByName(argInterName)
-	if not interGroupObj or not interGroupObj:isExist() then
-		interceptorsActive[argInterName] = nil
-		groupTargetMemory[argInterName] = nil
-		return
+	local function clog(txt)
+		if CINT_LOG and campL and campL.debug then env.info("DCE_CINT " .. txt) end
 	end
 
-	local interUnitObj = interGroupObj:getUnit(1)
-	if not interUnitObj or not interUnitObj:isExist() then
-		interceptorsActive[argInterName] = nil
-		groupTargetMemory[argInterName] = nil
-		return
+	local function cerr(txt)
+		env.info("DCE_CINT ERREUR " .. txt)
 	end
 
-	-- Si l'avion est réellement posé (et pas en phase de décollage), inutile de continuer
-	local vel = interUnitObj:getVelocity()
-	local speed = math.sqrt(vel.x * vel.x + vel.y * vel.y + vel.z * vel.z)
-	local alt = interUnitObj:getPoint().y
-
-	-- seuils tolérants pour éviter faux négatif au décollage
-	if not interUnitObj:inAir() and speed < 50 and alt < 5 then
-        if campL.debug then
-            env.info("DCE_Custom_Intercept A : " .. argInterName .. " has landed — stopping logic.")
-        end
-		
-		interceptorsActive[argInterName] = nil
-		groupTargetMemory[argInterName] = nil
-		GroupStateMemory[argInterName] = nil
-		return
-	end
-
-	local friendCoalition = (argFriendSide == "red") and coalition.side.RED or coalition.side.BLUE
-	local enemyCoalition = (friendCoalition == coalition.side.RED) and coalition.side.BLUE or coalition.side.RED
-	local enemyGroups = coalition.getGroups(enemyCoalition)
-    if not enemyGroups then
-        return
-	end
-
-	local interPos = interUnitObj:getPoint()
-	local bestTarget, bestScore = nil, math.huge
-
-	local lastTarget = groupTargetMemory[argInterName]
-	if lastTarget and lastTarget:isExist() then
-		local tgtUnit = lastTarget:getUnit(1)
-		if tgtUnit and tgtUnit:isExist() and tgtUnit:inAir() then
-			local tgtPos = tgtUnit:getPoint()
-			local dx, dz = tgtPos.x - interPos.x, tgtPos.z - interPos.z
-			local dist = math.sqrt(dx * dx + dz * dz)
-			if dist < 10000 then
-				bestTarget = lastTarget
-				if campL.debug then
-					env.info("DCE_Custom_Intercept B: " ..argInterName .. " still engaging " .. lastTarget:getName() .. " (" .. math.floor(dist) .. "m)")
-				end
-			end
-		else
-			-- cible morte ou invalide → purge mémoire
-			groupTargetMemory[argInterName] = nil
+	-- export du plan de vol / de la tache, seulement en debug
+	local function dumpDebug(name, label, data)
+		if not (campL and campL.debug and io and PathDCE and TableSerialization) then return end
+		local clean = name:gsub('[%p%c%s]', '_')
+		local f = io.open(
+		PathDCE .. "Debug\\" .. clean .. "_Intercept_" .. label .. "_" .. tostring(timer.getTime()) .. ".lua", "w")
+		if f then
+			f:write("params = " .. TableSerialization(data, 0))
+			f:close()
 		end
 	end
 
-	if not bestTarget then
-		for _, group in pairs(enemyGroups) do
-			local unit = group:getUnit(1)
-			if unit and unit:isExist() and unit:inAir() then
-				local p = unit:getPoint()
-				local v = unit:getVelocity()
-				local dx, dz = p.x - interPos.x, p.z - interPos.z
-				local dist2 = dx * dx + dz * dz
-				if dist2 < (MAX_INTERCEPT_RANGE * MAX_INTERCEPT_RANGE) then
-					local dist = math.sqrt(dist2)
-					local dot = dx * v.x + dz * v.z
-					local approaching = dot < 0
-					local score = approaching and dist * 0.6 or dist
-					if score < bestScore then
-						bestTarget, bestScore = group, score
+	local function setMemory(name, value)
+		GroupStateMemory = GroupStateMemory or {}
+		GroupStateMemory[name] = value
+	end
+
+	-- premiere unite en vol d'un groupe (nil sinon)
+	local function airUnit(group)
+		if not group or not group:isExist() then return nil end
+		local u = group:getUnit(1)
+		if u and u:isExist() then
+			if u:inAir() then return u end
+			return nil
+		end
+		local units = group:getUnits()
+		for i = 1, #units do
+			u = units[i]
+			if u and u:isExist() and u:inAir() then return u end
+		end
+		return nil
+	end
+
+	local function dist2D(a, b)
+		local dx, dz = a.x - b.x, a.z - b.z
+		return math.sqrt(dx * dx + dz * dz)
+	end
+
+	-- choix de cible : meme logique qu'avant (sera revu aux etapes 2 et 3)
+	local function chooseTarget(st, interPos)
+		if st.targetName then
+			local group = Group.getByName(st.targetName)
+			local u = airUnit(group)
+			if not u then
+				st.targetName = nil
+			elseif dist2D(u:getPoint(), interPos) < KEEP_TARGET_DIST then
+				return st.targetName
+			end
+		end
+
+		local enemy = (st.side == "red") and coalition.side.BLUE or coalition.side.RED
+		local categories = { Group.Category.AIRPLANE, Group.Category.HELICOPTER }
+		local bestName, bestScore = nil, math.huge
+
+		for c = 1, #categories do
+			local groups = coalition.getGroups(enemy, categories[c]) or {}
+			for i = 1, #groups do
+				local u = airUnit(groups[i])
+				if u then
+					local p = u:getPoint()
+					local d = dist2D(p, interPos)
+					if d < MAX_INTERCEPT_RANGE then
+						local v = u:getVelocity()
+						local approaching = (p.x - interPos.x) * v.x + (p.z - interPos.z) * v.z < 0
+						local score = approaching and d * 0.6 or d
+						if score < bestScore then
+							bestName, bestScore = groups[i]:getName(), score
+						end
 					end
 				end
 			end
 		end
+		return bestName
 	end
 
-    local ctr = interGroupObj:getController()
-	
-	local fuel = interUnitObj:getFuel()
-	local desc = interUnitObj:getDesc()
+	local function engage(st, targetName)
+		st.state = "INTERCEPT"
+		st.targetName = targetName
+		st.capStart = nil
+		setMemory(st.name, "INTERCEPT")
+		clog(st.name .. " INTERCEPT cible " .. targetName)
 
-    if campL.debug then
-        env.info(string.format(
-			"DCE_Custom_Intercept C %s | inAir=%s | speed=%.1f | fuel=%.2f | state=%s | target=%s",
-            argInterName,
-            tostring(interUnitObj:inAir()),
-            math.sqrt(interUnitObj:getVelocity().x ^ 2 + interUnitObj:getVelocity().z ^ 2),
-            fuel or -1,
-            tostring(GroupStateMemory[argInterName]),
-            tostring(groupTargetMemory[argInterName] and groupTargetMemory[argInterName]:getName() or "nil")
-        ))
-    end
+		timer.scheduleFunction(function()
+			-- l'etat a pu changer pendant le delai
+			if interceptors[st.name] ~= st or st.noOrder or st.state ~= "INTERCEPT" or st.targetName ~= targetName then return end
+			local ok, err = pcall(function()
+				local group = Group.getByName(st.name)
+				local target = Group.getByName(targetName)
+				if not (group and group:isExist() and target and target:isExist()) then return end
+				local task = {
+					id = 'EngageGroup',
+					params = {
+						visible = false,
+						groupId = target:getID(),
+						priority = 1,
+						weaponType = 1069547520,
+					},
+				}
+				group:getController():pushTask(task)
+				dumpDebug(st.name, "pushTask", task)
+			end)
+			if not ok then cerr(st.name .. " engagement : " .. tostring(err)) end
+		end, nil, timer.getTime() + 1.5)
+	end
 
-
-	if bestTarget then
-		local sameTarget = (groupTargetMemory[argInterName] == bestTarget)
-		local newTargetName = bestTarget:getName()
-
-        -- if not sameTarget then
-		if not sameTarget or GroupStateMemory[argInterName] ~= "INTERCEPT" then
-            GroupStateMemory[argInterName] = "INTERCEPT"
-			
-			if campL.debug then
-				env.info("DCE_Custom_Intercept D : " .. argInterName .. " switching to new target " .. newTargetName)
-			end
-			-- ctr:resetTask() --si on utilise ceci, il faut ensuite coller une mission 
-
-			timer.scheduleFunction(function()
-				if interGroupObj and interGroupObj:isExist() then
-					local targetGpId = bestTarget:getID()
-					local weaponType = 1069547520
-					local interceptTask = {
-						id = 'EngageGroup',
-						params = {
-							visible = false,
-							groupId = targetGpId,
-							priority = 1,
-							weaponType = weaponType,
-						},
-					}
-					local ctr2 = interGroupObj:getController()
-					if ctr2 then
-						ctr2:pushTask(interceptTask)
-						
-                        if campL.debug then
-                            env.info("DCE_Custom_Intercept E : " ..
-                            argInterName .. " engaging " .. tostring(newTargetName))
-                            local current_time = timer.getTime()
-                            local logStr = "params = " .. TableSerialization(interceptTask, 0)
-                            local flightNameClean = argInterName:gsub('[%p%c%s]', '_')
-                            local logFile = io.open(
-                                PathDCE .. "Debug\\" .. flightNameClean ..
-								"_" .. "Custom_Intercept_pushTask" .. "_" .. tostring(current_time) .. ".lua", "w")
-                            if logFile then
-                                logFile:write(logStr)
-                                logFile:close()
-                            end
-                        end
-						
-					end
-				end
-			end, {}, timer.getTime() + 1.5)
-			groupTargetMemory[argInterName] = bestTarget
-		else
-			if campL.debug then
-				env.info("DCE_Custom_Intercept F : " .. argInterName .. " already targeting " .. newTargetName)
-			end
-		end
-	else
-		-- Aucune cible disponible : mise en orbite
-		-- Si déjà en CAP, ne rien faire
-        if GroupStateMemory[argInterName] == "CAP" then
-            if campL.debug then
-                env.info("DCE_Custom_Intercept G : " .. argInterName .. " already in CAP — no change.")
-            end
-            return
-        end
-		
+	local function goCAP(st, group)
 		local capMission = {
 			id = 'Mission',
 			params = {
@@ -3610,13 +3869,10 @@ function CustomIntercept(argTargetName, argInterName, argFriendSide, argSpeed, a
 						[1] = {
 							type = "Turning Point",
 							action = "Turning Point",
-							-- x = interPos.x + 1000,
-                            -- y = interPos.z + 1000,
-							x = argPosX,
-							y = argPosY,
-							
-							alt = 6000,
-							speed = argSpeed or 250,
+							x = st.capX,
+							y = st.capY,
+							alt = CAP_ALT,
+							speed = CAP_SPEED,
 							task = {
 								id = "ComboTask",
 								params = {
@@ -3638,26 +3894,20 @@ function CustomIntercept(argTargetName, argInterName, argFriendSide, argSpeed, a
 											auto = false,
 											params = {
 												pattern = 'Circle',
-												speed = argSpeed or 250,
-												altitude = 6000,
+												speed = CAP_SPEED,
+												altitude = CAP_ALT,
 											},
 										},
 										[3] = {
-											["number"] = 4,
-											["auto"] = false,
-											["id"] = "WrappedAction",
-											["name"] = "BINGO RTB: ignorer le ravito Vol WPT1",
-											["enabled"] = true,
-											["params"] =
-											{
-												["action"] =
-												{
-													["id"] = "Option",
-													["params"] =
-													{
-														["value"] = 2,
-														["name"] = 6,
-													},
+											number = 4,
+											auto = false,
+											id = "WrappedAction",
+											name = "BINGO RTB: ignorer le ravito Vol WPT1",
+											enabled = true,
+											params = {
+												action = {
+													id = "Option",
+													params = { value = 2, name = 6 },
 												},
 											},
 										},
@@ -3670,38 +3920,235 @@ function CustomIntercept(argTargetName, argInterName, argFriendSide, argSpeed, a
 			},
 		}
 
-        ctr:resetTask()
-		
+		local ctr = group:getController()
+		ctr:resetTask()
 		ctr:setTask(capMission)
 
-		GroupStateMemory[argInterName] = "CAP"
-
-		if campL.debug then
-            env.info("DCE_Custom_Intercept Z CAP : " .. argInterName .. " now in CAP mission.")
-			
-			local current_time = timer.getTime()
-			local logStr = "params = " .. TableSerialization(capMission, 0)
-			local flightNameClean = argInterName:gsub('[%p%c%s]', '_')
-			local logFile = io.open( PathDCE .. "Debug\\" .. flightNameClean .. "_" .. "Custom_Intercept" .. "_" .. tostring(current_time) .. ".lua", "w")
-			if logFile then
-				logFile:write(logStr)
-				logFile:close()
-			end
-
-		end
-
+		st.state = "CAP"
+		st.targetName = nil
+		st.capStart = timer.getTime()
+		setMemory(st.name, "CAP")
+		clog(st.name .. " CAP pour " .. CAP_DURATION .. " s")
+		dumpDebug(st.name, "CAP", capMission)
 	end
 
-	-- Réévaluation périodique
-    if not interceptorsActive[argInterName] then
-		
-		interceptorsActive[argInterName] = true
-		timer.scheduleFunction(function()
-			interceptorsActive[argInterName] = nil
-			if interGroupObj and interGroupObj:isExist() then
-				CustomIntercept(nil, argInterName, argFriendSide, argSpeed, argPosX, argPosY)
+	-- base de retour : donnees GCI du vol, sinon dernier waypoint "Land" du plan d'origine
+	local function findHome(st)
+		local tpl = MissGroupByName and MissGroupByName[st.name]
+		local pts = tpl and tpl.route and tpl.route.points
+		local side = GCI and GCI.Interceptor and GCI.Interceptor[st.side]
+		local flight = side and side.assigned and side.assigned[st.name]
+
+		if flight and flight.airdromeId then
+			local ab = flight.baseName and Airbase.getByName(flight.baseName)
+			if ab and ab:isExist() then
+				local desc = ab:getDesc()
+				if desc and desc.category == Airbase.Category.SHIP then
+					-- porte-avions : position actuelle ; airdromeId de GCIdata = unitId du navire
+					local p = ab:getPoint()
+					return { x = p.x, y = p.z, linkUnit = flight.airdromeId, label = flight.baseName }
+				end
 			end
-		end, {}, timer.getTime() + REEVAL_INTERVAL)
+			-- navire introuvable (coule) : son unitId ne doit pas etre pris pour un aerodrome
+			local fromShip = pts and pts[1] and pts[1].linkUnit
+			if flight.x and flight.y and not fromShip then
+				return { x = flight.x, y = flight.y, airdromeId = flight.airdromeId, label = tostring(flight.baseName) }
+			end
+		end
+
+		local last = pts and pts[#pts]
+		if last and last.type == "Land" then
+			return { x = last.x, y = last.y, airdromeId = last.airdromeId, linkUnit = last.linkUnit, label =
+			"plan d'origine" }
+		end
+		return nil
+	end
+
+	-- route de retour : aucun numero de parking impose
+	local function sendRTB(st, group, leader, why)
+		st.state = "RTB"
+		st.targetName = nil
+		st.capStart = nil
+		setMemory(st.name, "RTB")
+
+		local home = findHome(st)
+		if not home then
+			cerr(st.name .. " RTB (" .. why .. ") : base introuvable, mission actuelle conservee")
+			return
+		end
+
+		local p = leader:getPoint()
+		local landPoint = {
+			type = "Land",
+			action = "Landing",
+			x = home.x,
+			y = home.y,
+			alt = RTB_LAND_ALT,
+			alt_type = "BARO",
+			speed = RTB_SPEED,
+			speed_locked = true,
+			ETA_locked = false,
+			task = { id = "ComboTask", params = { tasks = {} } },
+		}
+		if home.linkUnit then
+			landPoint.linkUnit = home.linkUnit
+			landPoint.helipadId = home.linkUnit
+		else
+			landPoint.airdromeId = home.airdromeId
+		end
+
+		local mission = {
+			id = 'Mission',
+			params = {
+				route = {
+					points = {
+						[1] = {
+							type = "Turning Point",
+							action = "Turning Point",
+							x = p.x,
+							y = p.z,
+							alt = p.y,
+							alt_type = "BARO",
+							speed = RTB_SPEED,
+							speed_locked = true,
+							ETA_locked = false,
+							task = { id = "ComboTask", params = { tasks = {} } },
+						},
+						[2] = landPoint,
+					},
+				},
+			},
+		}
+
+		local ctr = group:getController()
+		ctr:resetTask()
+		ctr:setTask(mission)
+		clog(st.name .. " RTB (" .. why .. ") vers " .. home.label)
+		dumpDebug(st.name, "RTB", mission)
+	end
+
+	-- nombre d'avions du groupe declares bingo (table remplie par DCE_RadioF10)
+	local function countBingo(groupId)
+		local t = BingoPlaneTab and BingoPlaneTab[groupId]
+		local n = 0
+		if t then
+			for _ in pairs(t) do n = n + 1 end
+		end
+		return n
+	end
+
+	-- retourne false quand la surveillance doit s'arreter
+	local function interceptStep(st)
+		local group = Group.getByName(st.name)
+		if not group or not group:isExist() or group:getID() ~= st.groupId then
+			clog(st.name .. " FIN : groupe disparu")
+			return false
+		end
+
+		local units = group:getUnits()
+		local leader = nil
+		local nAlive = 0
+		local landed = false
+		for i = 1, #units do
+			local u = units[i]
+			if u and u:isExist() then
+				nAlive = nAlive + 1
+				if u:getPlayerName() then
+					clog(st.name .. " FIN : groupe avec joueur, jamais pilote par le script")
+					return false
+				end
+				local uName = u:getName()
+				if u:inAir() then
+					st.flew[uName] = true
+					if not leader then leader = u end
+				elseif st.flew[uName] then
+					landed = true -- a vole et se retrouve au sol
+				end
+			end
+		end
+		if nAlive == 0 then
+			clog(st.name .. " FIN : plus d'avion")
+			return false
+		end
+		if not leader then
+			if st.airborne then
+				clog(st.name .. " FIN : pose")
+				return false
+			end
+			return true -- pas encore decolle
+		end
+		st.airborne = true
+
+		if landed and not st.noOrder then
+			st.noOrder = true
+			clog(st.name .. " un avion du vol s'est pose : plus aucun ordre envoye au groupe")
+		end
+		if st.noOrder then return true end
+
+		local nBingo = countBingo(st.groupId)
+		if nBingo > st.bingoSeen then
+			-- au bingo, DCE_RadioF10 change aussi la tache : on (re)pose notre route de retour
+			st.bingoSeen = nBingo
+			sendRTB(st, group, leader, "bingo")
+			return true
+		end
+		if st.state == "RTB" then return true end
+
+		local targetName = chooseTarget(st, leader:getPoint())
+		if targetName then
+			if st.state ~= "INTERCEPT" or st.targetName ~= targetName then
+				engage(st, targetName)
+			end
+		elseif st.state ~= "CAP" then
+			goCAP(st, group)
+		elseif timer.getTime() - st.capStart >= CAP_DURATION then
+			sendRTB(st, group, leader, "fin de CAP")
+		end
+		return true
+	end
+
+	local function interceptLoop(st)
+		if interceptors[st.name] ~= st then return nil end -- remplace par un nouveau groupe
+
+		local ok, res = pcall(interceptStep, st)
+		if not ok then
+			st.errors = st.errors + 1
+			cerr(st.name .. " (" .. st.errors .. "/" .. MAX_ERRORS .. ") : " .. tostring(res))
+			res = (st.errors < MAX_ERRORS)
+		else
+			st.errors = 0
+		end
+
+		if res then return timer.getTime() + REEVAL_INTERVAL end
+		interceptors[st.name] = nil
+		setMemory(st.name, nil)
+		return nil
+	end
+
+	function CustomIntercept(argTargetName, argInterName, argFriendSide, argSpeed, argPosX, argPosY)
+		local group = Group.getByName(argInterName)
+		if not group or not group:isExist() then return end
+
+		local groupId = group:getID()
+		local old = interceptors[argInterName]
+		if old and old.groupId == groupId then return end -- deja surveille
+
+		local st = {
+			name = argInterName,
+			groupId = groupId,
+			side = argFriendSide,
+			capX = tonumber(argPosX),
+			capY = tonumber(argPosY),
+			airborne = false,
+			flew = {},
+			bingoSeen = 0,
+			errors = 0,
+		}
+		interceptors[argInterName] = st
+		setMemory(argInterName, nil)
+		clog(argInterName .. " debut de surveillance (cible initiale " .. tostring(argTargetName) .. ")")
+
+		timer.scheduleFunction(interceptLoop, st, timer.getTime() + 1)
 	end
 end
 
@@ -4068,11 +4515,19 @@ end	--Custom_RTB_2_Base
 ----------------------------------------------------------------------------------------------------
 
 --ajoute des wpt lorsqu'il trouve un EjectedPilot en plus
+--04/12/2026 : retour CSAR sans repasser par la zone de ramassage d'origine (voir le bloc "CSAR" plus bas)
 function Custom_AddWptSAR(grpname, baseName, mgrsChute, speed, alt)
-
-
 	local current_time = timer.getTime()
-	env.info( "current_time: "..tostring(current_time).." Custom_AddWptSAR A, grpname |"..tostring(grpname).."|"..tostring(baseName).."|"..tostring(speed).."|"..tostring(alt))
+	env.info("current_time: " ..
+	tostring(current_time) ..
+	" Custom_AddWptSAR A, grpname |" ..
+	tostring(grpname) .. "|" .. tostring(baseName) .. "|" .. tostring(speed) .. "|" .. tostring(alt))
+
+	--rayon (m) de la zone de ramassage d'origine autour du point "Attack" : les points dedans (Attack, Target, Egress...) sont deja faits
+	local SAR_ZONE_RAMASSAGE = 1000
+
+	--fin de route de retour memorisee par groupe (sert si "Attack" n'est plus trouvable)
+	if not CSAR_RouteRetour then CSAR_RouteRetour = {} end
 
 	--tache "Script" a coller dans un ComboTask de waypoint
 	local function scriptTask(num, cmd)
@@ -4108,29 +4563,64 @@ function Custom_AddWptSAR(grpname, baseName, mgrsChute, speed, alt)
 		return 0
 	end
 
+	--le point est-il dans la zone de ramassage d'origine ? (jamais vrai pour un point d'atterrissage)
+	local function dansZone(p, ax, ay)
+		if type(p) ~= "table" or p.type == "Land" then return false end
+		local px, py = tonumber(p.x), tonumber(p.y)
+		if not (px and py and ax and ay) then return false end
+		return (px - ax) ^ 2 + (py - ay) ^ 2 < SAR_ZONE_RAMASSAGE ^ 2
+	end
+
+	--retire d'un waypoint les scripts qui ne doivent plus tourner au retour :
+	--Custom_SAR / Custom_AddWptSAR (ramassage non voulu) et Custom_Altitude (numero de tag de l'ancienne route, faux ici)
+	local function retireScripts(pt)
+		local t = pt and pt.task and pt.task.params and pt.task.params.tasks
+		if type(t) ~= "table" then return end
+		local garde = {}
+		local keys = {}
+		for k, _ in pairs(t) do
+			if type(k) == "number" then keys[#keys + 1] = k end
+		end
+		table.sort(keys)
+		for _, k in ipairs(keys) do
+			local tk = t[k]
+			if type(tk) == "table" then
+				local cmd = tk.params and tk.params.action and tk.params.action.params and
+				tk.params.action.params.command
+				cmd = cmd and tostring(cmd)
+				if not (cmd and (string.find(cmd, "Custom_SAR(", 1, true) or string.find(cmd, "Custom_AddWptSAR(", 1, true)
+						or string.find(cmd, "Custom_Altitude(", 1, true))) then
+					garde[#garde + 1] = tk
+					tk.number = #garde
+				end
+			end
+		end
+		pt.task.params.tasks = garde
+	end
+
 	local function execute()
 		local flight = Group.getByName(grpname)
 		if not flight or not flight:isExist() then
 			return
 		end
 
-		local coalitionId = tostring(flight:getCoalition())						--obligé pour le string, car 0 est impossible en numerotation de table
+		local coalitionId = tostring(flight:getCoalition()) --obligé pour le string, car 0 est impossible en numerotation de table
 		local leader = flight:getUnit(1)
-		local base = Unit.getByName(baseName)								--trouve le CV si c'en est un
+		local base = Unit.getByName(baseName)         --trouve le CV si c'en est un
 		local gpGid = Group.getID(flight)
 
 		if not base or base == nil then
-			base = Airbase.getByName(baseName)								--trouve la base si c'est un Airbase
+			base = Airbase.getByName(baseName) --trouve la base si c'est un Airbase
 
-			if not base or base == nil then									--trouve la base si le nom est incomplet
-				if  baseFullName[baseName] then
+			if not base or base == nil then --trouve la base si le nom est incomplet
+				if baseFullName[baseName] then
 					baseName = baseFullName[baseName]
 					base = Airbase.getByName(baseName)
 				end
 			end
 		end
 
-		if leader and base  then
+		if leader and base then
 			local posFlightVec3 = leader:getPoint()
 			local pt_start = {
 				x = posFlightVec3.x,
@@ -4156,7 +4646,8 @@ function Custom_AddWptSAR(grpname, baseName, mgrsChute, speed, alt)
 			}
 
 			current_time = timer.getTime()
-			local distanceLanding = math.sqrt(math.pow(pt_start.x - pt_landing.x, 2) + math.pow(pt_start.y - pt_landing.y, 2))
+			local distanceLanding = math.sqrt(math.pow(pt_start.x - pt_landing.x, 2) +
+			math.pow(pt_start.y - pt_landing.y, 2))
 			local selectedDistance = 999999
 			local nb_survivor = 0
 
@@ -4165,11 +4656,19 @@ function Custom_AddWptSAR(grpname, baseName, mgrsChute, speed, alt)
 					if string.lower(uPilot.sideName) == CoalitionIdAlphaToName[coalitionId] then
 						if uPilot.name and uPilot.embarked ~= true and (uPilot.status == "MIA" or uPilot.status == "EVAC_possible") and uPilot.pos then
 							local distance = math.sqrt(math.pow(pt_start.x - uPilot.pos.x, 2) +
-							math.pow(pt_start.y - uPilot.pos.y, 2))
+								math.pow(pt_start.y - uPilot.pos.y, 2))
 							if distance < selectedDistance then
 								selectedDistance = distance
-								pt_dest = { x = uPilot.pos.x, y = uPilot.pos.y, z = land.getHeight({ x = uPilot.pos.x, y =
-								uPilot.pos.y }), Id = 0 }
+								pt_dest = {
+									x = uPilot.pos.x,
+									y = uPilot.pos.y,
+									z = land.getHeight({
+										x = uPilot.pos.x,
+										y =
+											uPilot.pos.y
+									}),
+									Id = 0
+								}
 								nb_survivor = nb_survivor + 1
 							end
 						end
@@ -4179,12 +4678,11 @@ function Custom_AddWptSAR(grpname, baseName, mgrsChute, speed, alt)
 
 			local newRoute = {}
 			if nb_survivor >= 1 and fuelPercent >= 0.5 and selectedDistance < 15001 then
-
 				local distance01 = math.sqrt(math.pow(pt_start.x - pt_dest.x, 2) + math.pow(pt_start.y - pt_dest.y, 2))
-				local heading = GetHeading({x=pt_dest.x, y=pt_dest.y} , {x=pt_landing.x, y=pt_landing.y} )
-				local pt_inter = GetOffsetPoint({x=pt_dest.x, y=pt_dest.y}, heading , 1000 )
+				local heading = GetHeading({ x = pt_dest.x, y = pt_dest.y }, { x = pt_landing.x, y = pt_landing.y })
+				local pt_inter = GetOffsetPoint({ x = pt_dest.x, y = pt_dest.y }, heading, 1000)
 
-				pt_inter.alti = land.getHeight({x =pt_inter.x, y = pt_inter.y})
+				pt_inter.alti = land.getHeight({ x = pt_inter.x, y = pt_inter.y })
 
 				newRoute = {
 					[1] =
@@ -4202,11 +4700,12 @@ function Custom_AddWptSAR(grpname, baseName, mgrsChute, speed, alt)
 							{
 								["tasks"] =
 								{
-									[1] = scriptTask(1, "Custom_Altitude('" .. grpname .. "',  '  nil  ', '" .. "1" .. "')"),
+									[1] = scriptTask(1,
+										"Custom_Altitude('" .. grpname .. "',  '  nil  ', '" .. "1" .. "')"),
 								}, -- end of ["tasks"]
 							}, -- end of ["params"]
 						}, -- end of ["task"]
-						["ETA"] = current_time ,
+						["ETA"] = current_time,
 						["ETA_locked"] = true,
 						["y"] = pt_start.y,
 						["x"] = pt_start.x,
@@ -4230,7 +4729,7 @@ function Custom_AddWptSAR(grpname, baseName, mgrsChute, speed, alt)
 							}, -- end of ["params"]
 						}, -- end of ["task"]
 						["type"] = "Turning Point",
-						["ETA"] = current_time + 1 ,
+						["ETA"] = current_time + 1,
 						["ETA_locked"] = false,
 						["y"] = pt_dest.y,
 						["x"] = pt_dest.x,
@@ -4251,12 +4750,20 @@ function Custom_AddWptSAR(grpname, baseName, mgrsChute, speed, alt)
 							{
 								["tasks"] =
 								{
-									[1] = scriptTask(1, "Custom_SAR('" .. grpname .. "', '" .. baseName .. "', '" .. pt_landing.x .. "', '" .. pt_landing.y .. "', '" .. mgrsChute .. "', '" .. speed .. "', '" .. alt .. "')"),
+									[1] = scriptTask(1,
+										"Custom_SAR('" ..
+										grpname ..
+										"', '" ..
+										baseName ..
+										"', '" ..
+										pt_landing.x ..
+										"', '" ..
+										pt_landing.y .. "', '" .. mgrsChute .. "', '" .. speed .. "', '" .. alt .. "')"),
 								}, -- end of ["tasks"]
 							}, -- end of ["params"]
 						}, -- end of ["task"]
 						["type"] = "Turning Point",
-						["ETA"] = (distance01 / speed) + current_time ,
+						["ETA"] = (distance01 / speed) + current_time,
 						["ETA_locked"] = false,
 						["y"] = pt_dest.y,
 						["x"] = pt_dest.x,
@@ -4277,12 +4784,13 @@ function Custom_AddWptSAR(grpname, baseName, mgrsChute, speed, alt)
 							{
 								["tasks"] =
 								{
-									[1] = scriptTask(2, "Custom_Altitude('" .. grpname .. "',  '  nil  ', '" .. "4" .. "')"),
+									[1] = scriptTask(2,
+										"Custom_Altitude('" .. grpname .. "',  '  nil  ', '" .. "4" .. "')"),
 								}, -- end of ["tasks"]
 							}, -- end of ["params"]
 						}, -- end of ["task"]
 						["type"] = "Turning Point",
-						["ETA"] = current_time + 1 ,
+						["ETA"] = current_time + 1,
 						["ETA_locked"] = false,
 						["y"] = pt_inter.y,
 						["x"] = pt_inter.x,
@@ -4318,78 +4826,113 @@ function Custom_AddWptSAR(grpname, baseName, mgrsChute, speed, alt)
 						['helipadId'] = tonumber(pt_landing.Id),
 					}
 				}
-			else	--si rien d'autre, on rentre à la base
-
-				--CSAR : reprise de la route originale pour rentrer, en supprimant la partie INGRESS
-				--(la route d'origine est cherchee en premier dans MissGroupByName, car Custom_SAR a ecrase LastInjectFlightPlan avec sa propre route, qui ne contient plus "Attack")
+			else --si rien d'autre, on rentre à la base
+				--CSAR : retour par la FIN de la route originale (ce qui suit la zone de ramassage : Split, Land...), jamais en ligne droite.
+				--La route d'origine est cherchee en premier dans MissGroupByName, car Custom_SAR a ecrase LastInjectFlightPlan avec sa propre
+				--route, qui ne contient plus "Attack".
+				--04/12/2026 :
+				--  * les points de la zone de ramassage d'origine (a moins de SAR_ZONE_RAMASSAGE m du point "Attack" : Attack, Target, Egress...)
+				--    ne sont plus recopies : apres un detour vers un 2e pilote, l'helico ne repasse plus par le 1er ;
+				--  * ces points sont aussi RETIRES du plan de vol original (MissGroupByName) ;
+				--  * la fin de route gardee est memorisee (CSAR_RouteRetour) : si "Attack" n'est plus trouvable, on la reprend.
+				--  Le 1er point du retour = position actuelle avec Custom_Altitude tag 1 : le trajet est recalcule par les vallees.
 				local copyRoute = nil
 				if string.find(grpname, "CSAR") then
 					local src
 					local attackPoint = 0
 
-					local mg = MissGroupByName[grpname]
+					local mg = MissGroupByName and MissGroupByName[grpname]
 					src = mg and mg.route and mg.route.points
 					attackPoint = findAttackPoint(src)
 
 					if attackPoint == 0 then
-						local lastPlan = LastInjectFlightPlan[gpGid]
+						local lastPlan = LastInjectFlightPlan and LastInjectFlightPlan[gpGid]
 						src = lastPlan and lastPlan.params and lastPlan.params.route and lastPlan.params.route.points
 						attackPoint = findAttackPoint(src)
 					end
 
+					local suite = nil --points du retour, apres la zone de ramassage
 					if attackPoint > 0 then
-						--copie profonde, a partir du point juste avant "Attack" (on ne touche pas a la route d'origine)
-						local depart = attackPoint - 1
-						if depart < 1 then depart = 1 end
-
 						local copie = Deepcopy(src)
-						copyRoute = {}
-						for i = depart, #copie do
-							copyRoute[#copyRoute + 1] = copie[i]
+						local ax, ay = tonumber(copie[attackPoint].x), tonumber(copie[attackPoint].y)
+
+						suite = {}
+						local nRetire = 0
+						for i = attackPoint + 1, #copie do
+							if dansZone(copie[i], ax, ay) then
+								nRetire = nRetire + 1
+							else
+								suite[#suite + 1] = copie[i]
+							end
 						end
 
-						copyRoute[1].ETA_locked = true
+						--retire la zone de ramassage (Attack compris) du plan de vol original
+						if mg and mg.route and src == mg.route.points and ax and ay then
+							local garde = {}
+							for _, p in ipairs(mg.route.points) do
+								if not dansZone(p, ax, ay) then garde[#garde + 1] = p end
+							end
+							env.info("DCE_Custom_AddWptSAR CSAR " ..
+								tostring(grpname) .. " : zone de ramassage retiree du plan original ("
+								.. tostring(#mg.route.points) .. " -> " .. tostring(#garde) .. " points)")
+							mg.route.points = garde
+						end
 
-						copyRoute[1]["task"] =
-						{
-							["id"] = "ComboTask",
-							["params"] =
+						if #suite > 0 then
+							CSAR_RouteRetour[grpname] = Deepcopy(suite)
+						end
+						env.info("DCE_Custom_AddWptSAR CSAR " .. tostring(grpname) .. " : retour = " .. tostring(#suite)
+							.. " points d'origine, " .. tostring(nRetire) .. " points de ramassage sautes")
+					elseif CSAR_RouteRetour[grpname] then
+						suite = Deepcopy(CSAR_RouteRetour[grpname])
+						env.info("DCE_Custom_AddWptSAR CSAR " ..
+						tostring(grpname) .. " : Attack introuvable, fin de route memorisee reprise")
+					end
+
+					if suite and #suite > 0 then
+						for i = 1, #suite do
+							retireScripts(suite[i])
+						end
+
+						--point de depart = position actuelle ; son Custom_Altitude (tag 1) lance le calcul du retour par les vallees
+						copyRoute = {
+							[1] =
 							{
-								["tasks"] =
+								["alt"] = tonumber(pt_start.z + 100),
+								["action"] = "Turning Point",
+								["type"] = "Turning Point",
+								["alt_type"] = "BARO",
+								["name"] = "Retour CSAR",
+								["speed"] = tonumber(speed) or tonumber(suite[1].speed) or 55,
+								["task"] =
 								{
-									[1] = scriptTask(1, "Custom_Altitude('" .. grpname .. "',  '  nil  ', '" .. "1" .. "')"),
-								}, -- end of ["tasks"]
-							}, -- end of ["params"]
-						} -- end of ["task"]
-
-						--pour calculer l'altitude max du relief entre position actuel et wpt suivant
-						copyRoute[1].x = pt_start.x
-						copyRoute[1].y = pt_start.y
-						copyRoute[1]["alt"] = tonumber(pt_start.z + 100)
-
-						--le point "Attack" (et les suivants) gardent leur Custom_SAR d'origine : on les retire, sinon l'helico refait un ramassage non voulu
-                        for i = 2, #copyRoute do
-                            local t = copyRoute[i].task and copyRoute[i].task.params and copyRoute[i].task.params.tasks
-                            if t then
-                                for j = #t, 1, -1 do
-                                    local cmd = t[j].params and t[j].params.action and t[j].params.action.params and
-                                        t[j].params.action.params.command
-                                    if cmd and (string.find(cmd, "Custom_SAR(", 1, true) or string.find(cmd, "Custom_AddWptSAR(", 1, true)) then
-                                        table.remove(t, j)
-                                    end
-                                end
-                            end
-                        end
-						
+									["id"] = "ComboTask",
+									["params"] =
+									{
+										["tasks"] =
+										{
+											[1] = scriptTask(1,
+												"Custom_Altitude('" .. grpname .. "',  '  nil  ', '" .. "1" .. "')"),
+										}, -- end of ["tasks"]
+									}, -- end of ["params"]
+								}, -- end of ["task"]
+								["ETA"] = current_time,
+								["ETA_locked"] = true,
+								["y"] = pt_start.y,
+								["x"] = pt_start.x,
+								["formation_template"] = "",
+								["speed_locked"] = true,
+							},
+						}
+						for i = 1, #suite do
+							copyRoute[#copyRoute + 1] = suite[i]
+						end
 					end
 				end
 
 				if copyRoute then
-
 					newRoute = copyRoute
-
-				else	--pas de CSAR, ou pas de route d'origine exploitable : route generique (depart avec tag 1, puis Landing)
-
+				else --pas de CSAR, ou pas de route d'origine exploitable : route generique (depart avec tag 1, puis Landing)
 					newRoute = {
 						[1] =
 						{
@@ -4406,11 +4949,12 @@ function Custom_AddWptSAR(grpname, baseName, mgrsChute, speed, alt)
 								{
 									["tasks"] =
 									{
-										[1] = scriptTask(1, "Custom_Altitude('" .. grpname .. "',  '  nil  ', '" .. "1" .. "')"),
+										[1] = scriptTask(1,
+											"Custom_Altitude('" .. grpname .. "',  '  nil  ', '" .. "1" .. "')"),
 									}, -- end of ["tasks"]
 								}, -- end of ["params"]
 							}, -- end of ["task"]
-							["ETA"] = current_time + 1 ,
+							["ETA"] = current_time + 1,
 							["ETA_locked"] = true,
 							["y"] = pt_start.y,
 							["x"] = pt_start.x,
@@ -4445,9 +4989,8 @@ function Custom_AddWptSAR(grpname, baseName, mgrsChute, speed, alt)
 							['helipadId'] = tonumber(pt_landing.Id),
 						}
 					}
-
-				end	--if copyRoute
-			end	--if nb_survivor >= 1 and fuelPercent >= 0.5 and selectedDistance < 30001
+				end --if copyRoute
+			end --if nb_survivor >= 1 and fuelPercent >= 0.5 and selectedDistance < 15001
 
 			local Mission = {
 				id = 'Mission',
@@ -4461,7 +5004,8 @@ function Custom_AddWptSAR(grpname, baseName, mgrsChute, speed, alt)
 			if campL.debug then
 				local logStr = "Custom_AddWptSAR = " .. TableSerialization(Mission, 0)
 				local grpnameClean = grpname:gsub('[%p%c%s]', '_')
-				local logFile = io.open(PathDCE.."Debug\\"..grpnameClean.."_Custom_AddWptSAR_"..current_time..".lua", "w")
+				local logFile = io.open(PathDCE .. "Debug\\" .. grpnameClean ..
+				"_Custom_AddWptSAR_" .. current_time .. ".lua", "w")
 				if logFile then
 					logFile:write(logStr)
 					logFile:close()
@@ -4472,14 +5016,11 @@ function Custom_AddWptSAR(grpname, baseName, mgrsChute, speed, alt)
 			LastInjectFlightPlan[gpGid] = Mission
 			local ctr = flight:getController()
 			Controller.setTask(ctr, Mission)
-
 		end
 	end
 
 	timer.scheduleFunction(execute, nil, timer.getTime() + 1)
-
-
-end	--Custom_AddWptSAR
+end --Custom_AddWptSAR
 
 
 

@@ -1392,18 +1392,23 @@ Data_divers = {
 		requiredModules = true,						--itsModule
 	},
 
+	-- Parent ABSTRAIT du module officiel Mirage-F1 (pas jouable lui-meme, jamais un escadron).
+	-- Il porte ce qui est commun a toutes les versions officielles (CE, EE, BE, et futures).
+	-- Ne pas confondre avec ["MirageF1"] ci-dessus = ancien mod tiers communautaire.
+	["Mirage-F1"] = {
+		folderModName = "Mirage-F1",
+		inherited_All_Mod_From = "Mirage-F1C",	--defaut : radio lue sur le Mirage-F1C (surchargé par BE)
+		-- volontairement absent ici : refuellingReceptacleType (a verifier version par version)
+		-- et instrumentUnits (jamais renseigne sur les Mirage officiels)
+	},
+
 	["Mirage-F1CE"] = {
 		playable = true,
 		inheritedFrom = "Mirage-F1",	--copy radio frequency, failures ...
-		folderModName = "Mirage-F1",
-		inherited_All_Mod_From = "Mirage-F1C",
-		refuellingReceptacleType = "drogue",
 	},
 	["Mirage-F1EE"] = {
 		playable = true,
 		inheritedFrom = "Mirage-F1",	--copy radio frequency, failures ...
-		folderModName = "Mirage-F1",
-		inherited_All_Mod_From = "Mirage-F1C",
 		alignment_PropAircraft = {
 			fast = {
 				["INSStartMode"] = 1,
@@ -1412,15 +1417,12 @@ Data_divers = {
 				["INSStartMode"] = 0,
 			}
 		},
-		refuellingReceptacleType = "drogue"
-		
+		refuellingReceptacleType = "drogue",
 	},
 	["Mirage-F1BE"] = {
 		playable = true,
 		inheritedFrom = "Mirage-F1",	--copy radio frequency, failures ...
-		folderModName = "Mirage-F1",
 		inherited_All_Mod_From = "Mirage-F1B",
-		refuellingReceptacleType = "drogue"
 	},
 
 	["M-2000C"] = {
@@ -1461,36 +1463,27 @@ Data_divers = {
 		hHover = 2000,	--OGE m MSL (herite par SA342M / SA342L / SA342Minigun / SA342Mistral via inheritedFrom)
 	},
 	["SA342M"] = {
-		-- instrumentUnits = "metric",
-		-- EPLRS_Capacity = false,
-		inheritedFrom = "SA342",	--copy radio frequency, failures ...
+		inheritedFrom = "SA342",		--tout le commun vient du parent : playable, unites, vitesses, hHover...
 		inherited_APA_From = "SA342",	--copy AddPropAircraft
-		-- playable = true,
 		Tasks = {
 			aircraft_task(GroundAttack),
 			aircraft_task(CAS),
 	  	},
-		hHover = 2000,	--OGE m MSL (herite par SA342M / SA342L / SA342Minigun / SA342Mistral via inheritedFrom)
+		hHover = 2000,	--OGE m MSL (meme valeur que le parent, laisse tel quel)
 	},
 	["SA342Mistral"] = {
-		-- instrumentUnits = "metric",
-		-- EPLRS_Capacity = false,
-		inheritedFrom = "SA342",	--copy radio frequency, failures ...
-		inherited_APA_From = "SA342",	--copy AddPropAircraft
-		-- playable = true,
-		hHover = 2000,	--OGE m MSL (herite par SA342M / SA342L / SA342Minigun / SA342Mistral via inheritedFrom)
+		inheritedFrom = "SA342",
+		inherited_APA_From = "SA342",
+		hHover = 2000,
 	},
 	["SA342L"] = {
-		-- instrumentUnits = "metric",
-		-- EPLRS_Capacity = false,
-		inheritedFrom = "SA342",	--copy radio frequency, failures ...
-		inherited_APA_From = "SA342",	--copy AddPropAircraft
-		-- playable = true,
+		inheritedFrom = "SA342",
+		inherited_APA_From = "SA342",
 		Tasks = {
 			aircraft_task(GroundAttack),
 			aircraft_task(CAS),
 	  	},
-		hHover = 2000,	--OGE m MSL (herite par SA342M / SA342L / SA342Minigun / SA342Mistral via inheritedFrom)
+		hHover = 2000,
 	},
 	["SA342Minigun"] = {
 		inheritedFrom = "SA342",
@@ -1498,7 +1491,7 @@ Data_divers = {
 			aircraft_task(GroundAttack),
 			aircraft_task(CAS),
 	  	},
-		hHover = 2000,	--OGE m MSL (herite par SA342M / SA342L / SA342Minigun / SA342Mistral via inheritedFrom)
+		hHover = 2000,
 	},
 	["UH-1H"] = {
 		instrumentUnits = "imperial",
@@ -2206,6 +2199,7 @@ IsHelicopter = {
 	["SA342M"] = {},
 	["SA342L"] = {},
 	["SA342Minigun"] = {},
+	["SA342Mistral"] = {},
 
 	["UH-1H"] = {},
 	["AH-1G"] = {},
@@ -3779,23 +3773,87 @@ local function mergeSimple(dest, src, opts)
     end
 end
 
--- Data_divers contient les définitions (parent et enfant)
-function InheritedFromProcessing()
+-- Tables d'entrées de Data_divers déjà fusionnées avec leur parent (clé = la table elle-même, "k" = ne retient rien en mémoire)
+-- Rappeler InheritedFromProcessing() est donc sans danger : ce qui est fait n'est pas refait.
+local inheritanceDone = setmetatable({}, { __mode = "k" })
+
+-- Ajoute à Playable_m les types jouables de Data_divers.
+-- Pourquoi ici : un type peut n'être jouable que par héritage (SA342M ...), et dans LoadFileAndUpdate
+-- Playable_m est remplie AVANT l'héritage. On la complète donc une fois l'héritage fait.
+-- Playable_m n'est jamais créée ici (une globale en plus fait planter DCE_Manager) : si elle n'existe pas, on ne fait rien.
+function RegisterPlayableTypes()
+	if type(Playable_m) ~= "table" then return end
 	for planeType, planeData in pairs(Data_divers) do
-		if planeData.inheritedFrom then
-			local parent = Data_divers[planeData.inheritedFrom]
-			if type(parent) == "table" then
-				-- 1) on part d'une copie du parent (table propre)
-				local merged = deepcopyLocal(parent)
-				-- 2) on fusionne les champs de l'enfant dans la copie
-				-- overwrite = true : si l'enfant définit un champ scalaire, il remplace le parent
-				mergeSimple(merged, planeData, { overwrite = true })
-				-- 3) on stocke le résultat dans l'enfant
-				Data_divers[planeType] = merged
-			end
+		if type(planeData) == "table" and planeData.playable then
+			Playable_m[planeType] = true
 		end
 	end
 end
+
+-- Data_divers contient les définitions (parent et enfant).
+-- Pour chaque type qui a "inheritedFrom" : copie du parent, puis les champs de l'enfant par-dessus.
+-- Le parent est fusionné AVANT l'enfant (chaîne enfant -> parent -> grand-parent), quel que soit l'ordre de pairs().
+-- Retourne la liste des anomalies rencontrées (textes), vide si tout va bien. Elles sont aussi envoyées à AddLog.
+function InheritedFromProcessing()
+	local problems = {}
+
+	local function note(msg)
+		problems[#problems + 1] = msg
+		if type(AddLog) == "function" then AddLog("InheritedFromProcessing: " .. msg) end
+	end
+
+	local function resolve(planeType, visiting)
+		local planeData = Data_divers[planeType]
+		if type(planeData) ~= "table" or inheritanceDone[planeData] then return end
+
+		local parentName = planeData.inheritedFrom
+		if not parentName then
+			inheritanceDone[planeData] = true
+			return
+		end
+
+		if visiting[planeType] then
+			note("boucle d'heritage sur " .. tostring(planeType) .. " (parent " .. tostring(parentName) .. "), ignoree")
+			return
+		end
+
+		if type(Data_divers[parentName]) ~= "table" then
+			note(tostring(planeType) .. " : parent '" .. tostring(parentName) .. "' absent de Data_divers, rien n'est herite")
+			inheritanceDone[planeData] = true
+			return
+		end
+
+		-- le parent d'abord (il peut lui-même hériter d'un autre type)
+		visiting[planeType] = true
+		resolve(parentName, visiting)
+		visiting[planeType] = nil
+
+		-- 1) on part d'une copie du parent (table propre)
+		local merged = deepcopyLocal(Data_divers[parentName])
+		-- 2) on fusionne les champs de l'enfant dans la copie
+		-- overwrite = true : si l'enfant définit un champ scalaire, il remplace le parent
+		mergeSimple(merged, planeData, { overwrite = true })
+		-- 3) on stocke le résultat à la place de l'enfant
+		Data_divers[planeType] = merged
+		inheritanceDone[merged] = true
+	end
+
+	-- liste des noms d'abord : on ne modifie pas Data_divers pendant qu'on le parcourt, et l'ordre (tri) est le même à chaque lancement
+	local names = {}
+	for planeType in pairs(Data_divers) do
+		names[#names + 1] = planeType
+	end
+	table.sort(names)
+
+	for _, planeType in ipairs(names) do
+		resolve(planeType, {})
+	end
+
+	RegisterPlayableTypes()
+
+	return problems
+end
+
 
 --/////////////////////////////////////////////////////////////////////
 --/////////////////////////////////////////////////////////////////////

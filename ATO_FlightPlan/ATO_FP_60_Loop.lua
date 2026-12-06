@@ -5459,6 +5459,7 @@ local function HeliSpawnFix(res, flight, f, role, altRole, is_helicopter, pn, w,
 end
 
 -- Apres WpStationAssemble : orbite Assemble des helicopters = elevMax de la base + ORBIT_MARGE, en MSL (BARO)
+-- Helico parti d'une base sans taxi (fl.noTaxi, pose par ATO_Timing.lua : FARP, parkAlertSAR, porte-avions / LHA) : pas d'orbite du tout
 local function HeliAssembleFix(res, flight, f, p, groupName, is_helicopter, pack, speed, w, waypoints)
 	if not is_helicopter then return end
 	local fl = flight[f]
@@ -5468,6 +5469,21 @@ local function HeliAssembleFix(res, flight, f, p, groupName, is_helicopter, pack
 	if not info then
 		info = { ceiling = HeliCeiling(fl.type) }
 		heliInfo[fl] = info
+	end
+
+	-- base sans taxi : l'helico decolle a l'heure prevue et part directement, on retire l'orbite posee par WpStationAssemble
+	if fl.noTaxi then
+		local tasks = waypoints[w]["task"]["params"]["tasks"]
+		for i = #tasks, 1, -1 do
+			if tasks[i]["name"] == "orbit (id == Assemble)" then
+				table.remove(tasks, i)
+			end
+		end
+		for i = 1, #tasks do
+			tasks[i]["number"] = i
+		end
+		info.orbitSrc = "pas d'orbite : base sans taxi (noTaxi)"
+		return
 	end
 
 	local relief, src = HeliBaseRelief(fl.base)
@@ -5489,6 +5505,7 @@ local function HeliAssembleFix(res, flight, f, p, groupName, is_helicopter, pack
 	info.orbitRelief = relief
 	info.orbitSrc = src
 end
+
 
 -- Apres FlightFrequencyAndGroup : spawn en vol des helicopters IA
 --   - si le spawn doit etre ramene au-dessus de sa base : positions des unites, wp1, group, cap, ETA suivantes

@@ -4,6 +4,8 @@ if not versionDCE then versionDCE = {} end
 versionDCE["UTIL_Functions.lua"] = "2.20.140"
 ------------------------------------------------------------------------------------------------------- 
 
+LogMods = true     -- false = Debug/Mods.log jamais écrit
+
 -- Include("FUNC/FUNC_Core.lua")
 Include("FUNC/FUNC_Table.lua")
 Include("FUNC/FUNC_File.lua")
@@ -332,84 +334,116 @@ function _afficheTXT(_table, titre, prof)
 end -- function affiche
 
 
+-- Journal du dossier Mods (Debug/Mods.log) : écrit seulement en mode Debug. false = jamais écrit.
+LogMods = true
+
 -- Charge les mods d'un dossier, exécute chaque fichier dans un env isolé
--- relativeFolder = "../../../Missions/Campaigns/"..camp.title.."/Mods" par exemple
--- ACCEPT_NEW_TABLES = true --toutes les tables créées par le mod seront ajoutées à _G
-function LoadModData(relativeFolder, ACCEPT_NEW_TABLES)
+-- relativeFolder = sous-dossier de la campagne, ex : "Mods"
+-- acceptNewTables = true --toutes les tables créées par le mod seront ajoutées à _G
+function LoadModData(relativeFolder, acceptNewTables)
 
+	acceptNewTables = not not acceptNewTables    -- bool
+	local fullFolder = "../../../Missions/Campaigns/"..camp.title.."/"..relativeFolder
 
-    ACCEPT_NEW_TABLES = not not ACCEPT_NEW_TABLES    -- bool
-    local fullFolder = "../../../Missions/Campaigns/"..camp.title.."/"..relativeFolder
-    -- print("DCE : Scanning Mods folder : " .. tostring(fullFolder))
+	-- logFile reste nil hors Debug : aucun fichier n'est alors créé
+	local logFile = nil
+	if Debug and Debug.debug and LogMods then
+		logFile = io.open("Debug/Mods.log", "w")
+	end
 
-    -- CORRECTIF : "2>nul" ajouté. Sans ça, si le dossier Mods n'existe pas,
-    -- cmd.exe écrit "Fichier introuvable" sur stderr, non capturé par
-    -- io.popen (qui ne lit que stdout) : le message fuit tel quel dans la
-    -- console/log au lieu d'être silencieusement ignoré.
-    local cmd = 'dir "' .. fullFolder .. '" /b 2>nul'
-    local p = io.popen(cmd)
-    if not p then
-        -- print("DCE ERROR : impossible de lire le dossier Mods : " .. fullFolder)
-        return
-    end
+	local function log(msg)
+		if logFile then
+			logFile:write(msg.."\n")
+			logFile:flush()			-- le journal reste lisible même si la génération plante ensuite
+		end
+	end
 
-    for file in p:lines() do
-        if file:match("%.lua$") then
-            local fullpath = fullFolder .. "/" .. file
-            -- print("DCE : Chargement MOD -> " .. fullpath)
+	-- liste triée des clés de premier niveau d'une table (types d'avion, tâches...)
+	local function listKeys(t)
+		local keys = {}
+		for k in pairs(t) do keys[#keys + 1] = tostring(k) end
+		table.sort(keys)
+		return table.concat(keys, ", ")
+	end
 
-            -- load the chunk (file) without executing it globally
-            local chunk, loadErr = loadfile(fullpath)
-            if not chunk then
-                -- print("DCE ERROR : loadfile failed for " .. fullpath .. " : " .. tostring(loadErr))
-            else
-                -- create an isolated env that falls back to _G for reads (so mod can call DCE functions)
-                local env = {}
-                setmetatable(env, { __index = _G })
+	log("LoadModData "..os.date("%Y-%m-%d %H:%M:%S"))
+	log("Dossier : "..fullFolder)
 
-                -- set this env as the chunk's environment (Lua 5.1)
-                setfenv(chunk, env)
+	-- "2>nul" : si le dossier Mods n'existe pas, évite le message "Fichier introuvable" dans la console
+	-- (dir préfère les "\", comme dans ListLuaFiles)
+	local winFolder = fullFolder:gsub("/", "\\")
+	local p = io.popen('dir "' .. winFolder .. '" /b 2>nul')
+	if not p then
+		log("ERREUR : impossible de lire le dossier")
+		if logFile then logFile:close() end
+		return
+	end
 
-                -- execute the chunk safely
-                local ok, execErr = pcall(chunk)
-                if not ok then
-                    -- print("DCE ERROR : execution failed for " .. fullpath .. " : " .. tostring(execErr))
-                else
-                    -- enumerate what the mod defined in env
-                    for k, v in pairs(env) do
-                        -- skip metamethods and inherited keys (if index produced inherited, pairs won't show them)
-                        if type(k) == "string" then
-                            -- only consider tables defined by the mod (ignore functions, numbers...)
-                            if type(v) == "table" then
-                                -- print("DCE : Table détectée dans MOD '" .. file .. "' : " .. tostring(k))
+	local nbFiles = 0
 
-                                -- si DCE (global) a déjà une table du même nom -> merge dedans
-                                if type(_G[k]) == "table" then
-                                    -- print("DCE : Fusion dans DCE -> " .. tostring(k))
-                                    MergeTablesDeep(_G[k], v)
-                                else
-                                    -- table nouvelle, décider selon ACCEPT_NEW_TABLES
-                                    if ACCEPT_NEW_TABLES then
-                                        -- print("DCE : Ajout d'une nouvelle table globale -> " .. tostring(k))
-                                        _G[k] = v
-                                    else
-                                        -- print("DCE : Table nouvelle ignorée (pour l'instant) -> " .. tostring(k))
-                                    end
-                                end
-                            else
-                                -- si le mod définit des scalaires ou fonctions globaux qu'on souhaite conserver ou logger
-                                -- par défaut on ignore pour éviter de polluer _G
-                                -- Si tu veux autoriser certaines clés non-table, tu peux les whitelist ici.
-                            end
-                        end
-                    end
-                end
-            end
-        end
-    end
+	for file in p:lines() do
+		if file:match("%.lua$") then
+			nbFiles = nbFiles + 1
+			local fullpath = fullFolder .. "/" .. file
+			log("")
+			log("Fichier : "..file)
 
-    p:close()
+			local chunk, loadErr = loadfile(fullpath)
+			if not chunk then
+				log("  ERREUR de syntaxe/lecture, fichier ignoré : "..tostring(loadErr))
+			else
+				-- env isolé : lit _G (le mod peut appeler les fonctions DCE), écrit dans env
+				local env = {}
+				setmetatable(env, { __index = _G })
+				setfenv(chunk, env)
+
+				local ok, execErr = pcall(chunk)
+				if not ok then
+					log("  ERREUR d'exécution, fichier ignoré : "..tostring(execErr))
+				else
+					if next(env) == nil then
+						log("  Aucune variable créée par ce fichier (normal s'il écrit directement dans une table DCE existante)")
+					end
+
+					for k, v in pairs(env) do
+						if type(k) == "string" then
+							if type(v) ~= "table" then
+								log("  "..k.." : ignoré (pas une table)")
+
+							elseif type(_G[k]) == "table" then
+								-- DCE a déjà une table de ce nom : fusion
+								if logFile then log("  "..k.." : fusion ("..listKeys(v)..")") end
+								local okMerge, mergeErr = pcall(MergeTablesDeep, _G[k], v)
+								if not okMerge then
+									-- même arrêt qu'avant, mais on nomme le fichier et la table fautifs
+									local msg = "LoadModData : fusion impossible, fichier "..file..", table "..k.." : "..tostring(mergeErr)
+									log("  ERREUR : "..msg)
+									if logFile then logFile:close() end
+									p:close()
+									error(msg)
+								end
+
+							elseif acceptNewTables then
+								_G[k] = v
+								if logFile then log("  "..k.." : nouvelle table ("..listKeys(v)..")") end
+							else
+								log("  "..k.." : nouvelle table ignorée")
+							end
+						end
+					end
+				end
+			end
+		end
+	end
+
+	p:close()
+
+	log("")
+	log("Fichiers .lua trouvés : "..nbFiles)
+	if logFile then logFile:close() end
 end
+
+
 
 -- modification M54		revoir CustomTaskScript et TaskBombing
 -- check si tous les avions pr�vu dans oob_air ont leur task d�clar� possible dans la table TaskByPlane
@@ -1599,31 +1633,37 @@ end
 
 
 --supprime de la mega table Data_divers les avions qui ne sont pas listé dans CampaignAircraft
+--=====================================================================
+-- 2) UTIL_Functions.lua : CleanDataDivers() complete
+--    Avant : un parent (Mirage-F1, SA342, F-14...) absent des escadrons etait supprime de
+--    Data_divers et de Db_Frequency, alors que ATO_FlightPlan l'utilise (type_withData).
+--    Maintenant : un parent est conserve tant qu'un avion de la campagne en herite.
+--=====================================================================
 function CleanDataDivers()
 
-	-- _affiche(AircraftInCampaign, "AircraftInCampaign: ")
-	for planeType, _ in pairs(Data_divers) do
-		if not AircraftInCampaign[planeType] then
+	-- types a garder : ceux de la campagne + leurs parents (chaine inheritedFrom)
+	local keep = {}
+	for planeType in pairs(AircraftInCampaign) do
+		local current = planeType
+		local guard = 0
+		while current and not keep[current] and guard < 10 do
+			keep[current] = true
+			local data = Data_divers[current]
+			current = type(data) == "table" and data.inheritedFrom or nil
+			guard = guard + 1
+		end
+	end
+
+	for planeType in pairs(Data_divers) do
+		if not keep[planeType] then
 			Data_divers[planeType] = nil
 		end
 	end
-	for planeType, _ in pairs(Db_Frequency) do
-		-- print("CleanDataDivers A: Db_Frequency planeType present dans AircraftInCampaign?  "..planeType)
-		if not AircraftInCampaign[planeType] then
+	for planeType in pairs(Db_Frequency) do
+		if not keep[planeType] then
 			Db_Frequency[planeType] = nil
-			-- print("CleanDataDivers B delete "..planeType.." In Db_Frequency ")
 		end
 	end
-
-	-- camp_str = "AircraftInCampaign = " .. TableSerialization(AircraftInCampaign, 0)						--make a string
-	-- campFile = io.open("Debug/Z_AircraftInCampaign.lua", "w")	 or error("Failed to open debug file")
-	-- campFile:write(camp_str)																		--save new data
-	-- campFile:close()
-
-	-- camp_str = "Db_Frequency = " .. TableSerialization(Db_Frequency, 0)						--make a string
-	-- campFile = io.open("Debug/Z2_Db_Frequency.lua", "w")	 or error("Failed to open debug file")
-	-- campFile:write(camp_str)																		--save new data
-	-- campFile:close()
 
 end
 

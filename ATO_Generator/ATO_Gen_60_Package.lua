@@ -4,8 +4,7 @@
 --seul changement : createATO_table est devenue globale (etait 'local' dans l'ancien fichier, mais Main l'appelle). rejectDraft et validSupportIterator restent locales a ce fichier.
 --Ce fichier utilise les globales debuGenTxt, denom_NeDonnePasTOUT, multipackByTargetName, status_counter_ATO definies dans ATO_Gen_Main.lua AVANT cet Include, et cree la globale ATO.
 -------------------------------------------------------------------------------------------------------
-if not versionDCE then versionDCE = {} end
-versionDCE["ATO_Gen_60_Package.lua"] = "1.21.143"
+--MP_COMPLEMENT desactive : en multijoueur, plus aucun vol IA de la meme tache n'est ajoute au package des clients (voir MP_COMPLEMENT plus bas).
 --1.21.143 : MULTIPACK_SURPLUS (2e mecanisme, voir MultipackSecondChance) : un squad sans aucun vol principal peut prendre une cible deja servie (nbPack <= 0), dans la limite de MULTIPACK_SURPLUS_MAX packages par cible.
 --1.21.142 : MINSCORE_START (etape 2a du minscore adaptatif, voir MinscoreStartAdjust) : a la 1re mission, vols bas / helicos sans SAM ni AAA connu = minscore ignore ;
 --           les autres vols = minscore divise par MINSCORE_START_DIV, qui remonte jusqu'a la normale en MINSCORE_START_MISSIONS missions. MINSCORE_START = false desactive tout.
@@ -19,7 +18,14 @@ versionDCE["ATO_Gen_60_Package.lua"] = "1.21.143"
 --  - MP_NO_STRIKE_SUPPORT : plus de vol "Strike" de support (+4 avions) sur un vol principal MP (cause des 4 avions en trop).
 --  - MP_IGNORE_STOCK (defini dans ATO_Gen_30_Sorties.lua) : le nombre demande par le client n'est plus limite par le stock.
 MP_NEED_RATIO = MP_NEED_RATIO or 0.5		--besoin d'une cible en firepower pour un MP : min + (max - min) * ratio (0 = min, 1 = max)
-MP_COMPLEMENT_TASKS = MP_COMPLEMENT_TASKS or { ["Strike"] = true, ["Anti-ship Strike"] = true, ["Runway Attack"] = true }	--taches ou l'IA complete le MP
+MP_COMPLEMENT_TASKS = MP_COMPLEMENT_TASKS or { ["Strike"] = true, ["Anti-ship Strike"] = true, ["Runway Attack"] = true }	--taches ou l'IA complete le MP (sert aussi a MP_CIBLE_RESERVEE et MP_NO_STRIKE_SUPPORT)
+
+--MP_COMPLEMENT : ajout de vols IA de la MEME tache dans le package des clients quand ils n'apportent pas assez de firepower.
+--Pourquoi false : en multijoueur, le package des clients ne doit contenir que les clients pour la tache principale
+--(constate : 4 F100 + 4 F clients en Strike -> +4 F100 IA et +2 A4 IA en Strike, ajoutes apres le 1er vol client, avant meme que le 2e type client rejoigne le package).
+--Les supports IA (Escort, Escort Jammer, SEAD...) ne sont pas concernes. Les avions IA non pris restent disponibles pour les autres drafts.
+--true = retour au comportement d'avant.
+if MP_COMPLEMENT == nil then MP_COMPLEMENT = false end
 
 --MINSCORE_START : minscore allege en debut de campagne (etape 2a ; la suite, etape 2b, utilisera camp.lossZones)
 --Pourquoi: a la 1re mission le retour d'experience n'existe pas encore ; un minscore plein bloque des vols (ex: Mi-24P rouges, menace aerienne elevee) qui n'approchent aucun SAM / AAA connu.
@@ -32,7 +38,7 @@ MINSCORE_GROUND_BASE = MINSCORE_GROUND_BASE or 0.5			--menace sol d'une route qu
 -------------------------------------------------------------------------------------------------------
 
 if Debug.debug then
-	print("START ATO_Gen_60_Package.lua "..versionDCE["ATO_Gen_60_Package.lua"].." =-=-=-=-=-=-=-=-=-=-=-=-=-=-=")
+	print("START ATO_Gen_60_Package.lua =-=-=-=-=-=-=-=-=-=-=-=-=-=-=")
 end
 
 local function rejectDraft(draft, sujet, cause, line, reasonCode)
@@ -655,7 +661,7 @@ function createATO_table(draftPriority)
 															-- for Sname,_ in pairs(needSupport) do
 															-- 	if needSupport[Sname] - (needSupport[Sname] * 0.25)  > availSupport[Sname] then
 
-															-- 		support_available = false															--not enough support available
+															-- 		support_available = false																	--not enough support available
 
 															-- 		local sujet = draft.id.." BOMBARDIER NECESSITANT ESCORTE()support_available if needSupport[Sname] - (needSupport[Sname] * 0.15) > availSupport[Sname]"
 															-- 		local cause = { [1] =  needSupport[Sname] - (needSupport[Sname] * 0.25), [2] = availSupport[Sname], }
@@ -766,27 +772,27 @@ function createATO_table(draftPriority)
 
 														if supportUnitType ~= "escort_max_A_" and supportUnitType ~= "NbTotalSupport" and type(support) == "table" then
 
-															if support.name and support.number > AcftAvail[support.name].unassigned then
+														if support.name and support.number > AcftAvail[support.name].unassigned then
 
-															support_available = false
+														support_available = false
 
-															local sujet = support.id .." type: "
-																..support.type .." (strikeOnlyWithEscorte) support.number > AcftAvail"
+														local sujet = support.id .." type: "
+															..support.type .." (strikeOnlyWithEscorte) support.number > AcftAvail"
 
-															local cause = {
-																[1] = support.number,
-																[2] = AcftAvail[support.name].unassigned,
-															}
+														local cause = {
+															[1] = support.number,
+															[2] = AcftAvail[support.name].unassigned,
+														}
 
-															rejectDraft(draft, sujet, cause, SafeGetLine())
+														rejectDraft(draft, sujet, cause, SafeGetLine())
 
-															local details = {
-																aircraft_need = support.number or -1,
-																aircraft_disponible = AcftAvail[support.name].unassigned,
-															}
+														local details = {
+															aircraft_need = support.number or -1,
+															aircraft_disponible = AcftAvail[support.name].unassigned,
+														}
 
-															rejectStep(draft, "support", "support_no_aircraft", details, "BLOCK_C", SafeGetLine())
-															end
+														rejectStep(draft, "support", "support_no_aircraft", details, "BLOCK_C", SafeGetLine())
+														end
 														end
 													end
 												end
@@ -823,7 +829,7 @@ function createATO_table(draftPriority)
 														support_available = false
 
 														local sujet =
-															draft.id
+														draft.id
 															.." type: any SUPPORT "
 															..tostring(loadoutNeedTask)
 
@@ -859,27 +865,27 @@ function createATO_table(draftPriority)
 
 														if type(support) == "table" then
 
-															if AcftAvail[support.name].unassigned <= 0 and not passPackmax_C then
+														if AcftAvail[support.name].unassigned <= 0 and not passPackmax_C then
 
-															support_available = false
+														support_available = false
 
-															local sujet =
-																draft.id
-																.." type: "
-																..support.type
-																.." SUPPORT aircraft <= 0"
-															local cause = {
-																[1] = AcftAvail[support.name].unassigned,
-															}
-															rejectDraft(draft, sujet, cause, SafeGetLine())
+														local sujet =
+															draft.id
+															.." type: "
+															..support.type
+															.." SUPPORT aircraft <= 0"
+														local cause = {
+															[1] = AcftAvail[support.name].unassigned,
+														}
+														rejectDraft(draft, sujet, cause, SafeGetLine())
 
-															local details = {
-																aircraft_disponible = AcftAvail[support.name].unassigned
-															}
-															rejectStep(draft, "support", "support_no_aircraft", details, "BLOCK_C", SafeGetLine())
+														local details = {
+															aircraft_disponible = AcftAvail[support.name].unassigned
+														}
+														rejectStep(draft, "support", "support_no_aircraft", details, "BLOCK_C", SafeGetLine())
 
-															return
-															end
+														return
+														end
 														end
 													end
 												end
@@ -1367,13 +1373,14 @@ function createATO_table(draftPriority)
 
 											--MP_SERVED + MP_COMPLEMENT : le vol client est en place. On compte ce qui est servi, puis, si le nombre demande
 											--ne couvre pas le besoin de la cible, des avions IA completent le package (meme squad d'abord, puis les autres).
+											--MP_COMPLEMENT = false (en tete de fichier) : aucun complement IA, le package garde uniquement les clients sur cette tache.
 											if mpKey then
 												mpServed[mpKey] = (mpServed[mpKey] or 0) + request_Main_Nb
 
 												local tKey = tostring(side).."|"..tostring(draft.target_name).."|"..tostring(draft.task)
 												mpTargetFp[tKey] = (mpTargetFp[tKey] or 0) + request_Main_Nb * draft.loadout.firepower
 
-												if MP_COMPLEMENT_TASKS[draft.task] and draft.target.firepower then
+												if MP_COMPLEMENT and MP_COMPLEMENT_TASKS[draft.task] and draft.target.firepower then
 													local fpMin = draft.target.firepower.min or 0
 													local fpMax = draft.target.firepower.max or fpMin
 													local needFp = fpMin + (fpMax - fpMin) * MP_NEED_RATIO
