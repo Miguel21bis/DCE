@@ -269,12 +269,40 @@ end
 --
 -- When a downed pilot reports "Zone 3", go to the north-west quarter
 -- of the specified MGRS grid (e.g. 35W NR).
+local LOG_GETOUT = true -- false = coupe les logs de suivi de ce fichier pour cette fonctionnalite
+
+local function logGetOut(txt)
+	if LOG_GETOUT and campL and campL.debug then
+		env.info("DCE_GETOUT_TRACE " .. tostring(txt))
+	end
+end
+
 function Add_MGRS_Chute(pilot)
-	local grid    = coord.LLtoMGRS(coord.LOtoLL(pilot))
+	-- coord.LOtoLL attend un Vec3 naturel {x = nord, y = altitude, z = est}
+	local p = pilot and pilot.pos
+	if not p or type(p.vec3x) ~= "number" or type(p.vec3y) ~= "number" or type(p.vec3z) ~= "number" then
+		logGetOut("MGRS0 RETURN pos.vec3x/y/z invalide name=" .. tostring(pilot and pilot.name))
+		return pilot
+	end
+
+	local lat, lon = coord.LOtoLL({ x = p.vec3x, y = p.vec3y, z = p.vec3z })
+	local grid = coord.LLtoMGRS(lat, lon)
+
+	if not grid or not grid.Easting or not grid.Northing or not grid.UTMZone or not grid.MGRSDigraph then
+		logGetOut("MGRS1 RETURN grille MGRS invalide name=" ..
+		tostring(pilot.name) .. " lat=" .. tostring(lat) .. " lon=" .. tostring(lon))
+		return pilot
+	end
 
 	-- Extract first digit of Easting & Northing (10 km subdivision)
-	local E       = tonumber(string.sub(grid.Easting, 1, 1))
-	local N       = tonumber(string.sub(grid.Northing, 1, 1))
+	local E = tonumber(string.sub(grid.Easting, 1, 1))
+	local N = tonumber(string.sub(grid.Northing, 1, 1))
+
+	if not E or not N then
+		logGetOut("MGRS2 RETURN chiffre E/N invalide Easting=" ..
+		tostring(grid.Easting) .. " Northing=" .. tostring(grid.Northing))
+		return pilot
+	end
 
 	-- Determine direction
 	local isEast  = (E >= 5)
@@ -302,6 +330,17 @@ function Add_MGRS_Chute(pilot)
 	pilot.MGRS_Chute = grid.UTMZone .. "_" .. grid.MGRSDigraph .. "_Zone_" .. zoneNumber
 
 	pilot.MGRS_Chute_10KM = grid.UTMZone .. "_" .. grid.MGRSDigraph .. "_" .. E .. "_" .. N
+
+	logGetOut("MGRS3 OK name=" ..
+	tostring(pilot.name) ..
+	" vec3=(" ..
+	tostring(p.vec3x) ..
+	"," ..
+	tostring(p.vec3y) ..
+	"," ..
+	tostring(p.vec3z) ..
+	") Easting=" ..
+	tostring(grid.Easting) .. " Northing=" .. tostring(grid.Northing) .. " MGRS_Chute=" .. tostring(pilot.MGRS_Chute))
 
 	return pilot
 end

@@ -5506,6 +5506,25 @@ local function HeliAssembleFix(res, flight, f, p, groupName, is_helicopter, pack
 	info.orbitSrc = src
 end
 
+-- Apres WpStationAssemble : orbite Race-Track des ravitailleurs a l'altitude de leur waypoint "Station"
+-- (altitude choisie hors des nuages par ATO_RG_40_Route.lua) au lieu de target.alt / hAttack.
+-- Route et orbite gardent ainsi la meme altitude.
+local function TankerOrbitFix(res, flight, f, p, groupName, is_helicopter, pack, speed, w, waypoints)
+	local fl = flight[f]
+	if fl.task ~= "Refueling" then return end
+	if not (fl.route[w] and fl.route[w + 1] and fl.route[w].id == "Station" and fl.route[w + 1].id == "Station") then return end
+
+	local alt = fl.route[w].alt
+	if not alt then return end
+
+	for _, task in ipairs(waypoints[w]["task"]["params"]["tasks"]) do
+		if task["id"] == "ControlledTask" and task["params"] and task["params"]["task"]
+		and task["params"]["task"]["id"] == "Orbit" and task["params"]["task"]["params"]
+		and task["params"]["task"]["params"]["pattern"] == "Race-Track" then
+			task["params"]["task"]["params"]["altitude"] = alt
+		end
+	end
+end
 
 -- Apres FlightFrequencyAndGroup : spawn en vol des helicopters IA
 --   - si le spawn doit etre ramene au-dessus de sa base : positions des unites, wp1, group, cap, ETA suivantes
@@ -5617,7 +5636,7 @@ AtoFP.WpDepartureSpawn = WpDepartureSpawn
 AtoFP.WpAttackPrep = WrapAfter(WpAttackPrep, HeliSpawnFix)							-- hélicos : altitude du spawn en vol (relief connu)
 AtoFP.WpIpAttack = WpIpAttack
 AtoFP.WpTaskByRole = WpTaskByRole
-AtoFP.WpStationAssemble = WrapAfter(WpStationAssemble, HeliAssembleFix)			-- hélicos : orbite Assemble (relief de la base)
+AtoFP.WpStationAssemble = WrapAfter(WrapAfter(WpStationAssemble, HeliAssembleFix), TankerOrbitFix)	-- hélicos : orbite Assemble (relief de la base) ; ravitailleurs : orbite à l'altitude Station (hors nuages)
 AtoFP.WpSeadEgressRecon = WpSeadEgressRecon
 AtoFP.WpHumanBriefing = WpHumanBriefing
 AtoFP.FlightAfterWaypoints = FlightAfterWaypoints

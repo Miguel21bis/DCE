@@ -19,6 +19,481 @@ local buildStrikeRoute = RouteGen.buildStrikeRoute
 
 
 -------------------------------------------------------------------------------------------------------
+-- RAVITAILLEURS ET NUAGES
+-- Les patterns Refueling (waypoints "Station") sont placés hors de l'épaisseur des couches nuageuses.
+--   Couches : fichier DCS Config/Effects/clouds.lua (lu une seule fois),
+--             sinon table preset de DC_Weather.lua (globales CloudPresetsDCE / CloudPresetNameDCE).
+--   L'altitude du targetlist (target.alt) est prioritaire : elle ne change que si elle est dans un nuage,
+--   ou s'il faut faire de la place aux autres patterns du même lieu (échelonnement, jusqu'à 4 niveaux).
+--   Si c'est impossible : le pattern va dans la couche la moins dense (coverage le plus faible).
+--   Aucun math.random ici : même graine = même mission.
+--   Journal : Debug/TankerClouds.log (réécrit à chaque génération) + une ligne console par lieu.
+-------------------------------------------------------------------------------------------------------
+local CLOUD_MARGE = 300				-- m gardés au-dessus et au-dessous de chaque couche
+local TANKER_ECART = 300			-- m minimum entre deux patterns d'un même lieu
+local TANKER_PAS = 152.4			-- m : altitudes essayées par pas de 500 ft
+local TANKER_ALT_MIN = 600			-- m MSL
+local TANKER_ALT_MAX = 10000		-- m MSL
+local TANKER_GROUPE_DIST = 10000	-- m : cibles Refueling à moins de cette distance = même lieu (échelonnement)
+
+local dcsCloudPresets = nil			-- presets lus dans clouds.lua de DCS (une seule lecture par lancement)
+local dcsCloudTried = false			-- lecture déjà tentée (réussie ou non)
+local cloudState = nil				-- couches actives de la mission en cours : { key, layers, source }
+local tankerGroupCache = {}			-- [clé du groupe] = { [nom de la cible] = altitude }
+local tankerSoloLogged = {}			-- cibles sans altitude déjà signalées dans le journal
+local tankerErrorLogged = false
+local tankerLogLines = {}			-- lignes du journal Debug/TankerClouds.log (génération en cours)
+
+
+-- journal dédié, toujours écrit (même sans mode debug) ; console = true : aussi affiché dans la fenêtre
+local function tankerLog(msg, console)
+	tankerLogLines[#tankerLogLines + 1] = os.date("%H:%M:%S") .. " " .. tostring(msg)
+	local f = io.open("Debug/TankerClouds.log", "w")
+	if f then
+		f:write(table.concat(tankerLogLines, "\n") .. "\n")
+		f:close()
+	end
+	if console then print(msg) end
+end
+
+
+-- chemin de Config/Effects/clouds.lua dans l'installation DCS, ou nil
+local function cloudsFilePath()
+	local roots = {}
+	roots[1] = rawget(_G, "pathDCS")
+	roots[2] = os.getenv("pathDCS")
+	if camp then
+		roots[3] = camp.pathDCS
+		roots[4] = camp.path_dcs
+	end
+	if arg and type(arg[-1]) == "string" then
+		local exe = string.gsub(arg[-1], "\\", "/")
+		roots[5] = string.match(exe, "^(.*)bin/[^/]+%.exe$")			-- ...\bin\luae.exe -> racine DCS
+	end
+
+	for i = 1, 5 do
+		local r = roots[i]
+		if type(r) == "string" and r ~= "" then
+			r = string.gsub(r, "\\", "/")
+			if not string.find(r, "/$") then r = r .. "/" end
+			local path = r .. "Config/Effects/clouds.lua"
+			local f = io.open(path, "r")
+			if f then
+				f:close()
+				return path
+			end
+		end
+	end
+	return nil
+end
+
+
+-- lit clouds.lua dans un environnement à part : la fonction de traduction _() et les globales du fichier
+-- (clouds, deepcopy, cloudsTechnique) n'existent que dans env, rien n'est écrit dans les globales de DCE
+local function loadDcsClouds(path)
+	local env = {
+		_ = function(s) return s end,
+		setmetatable = setmetatable,
+		getmetatable = getmetatable,
+		next = next,
+		type = type,
+		pairs = pairs,
+		ipairs = ipairs,
+	}
+
+	local chunk, err
+	if setfenv then
+		chunk, err = loadfile(path)
+		if chunk then setfenv(chunk, env) end
+	else
+		chunk, err = loadfile(path, "t", env)
+	end
+	if not chunk then return nil, err end
+
+	local ok, err2 = pcall(chunk)
+	if not ok then return nil, err2 end
+
+	if type(env.clouds) ~= "table" or type(env.clouds.presets) ~= "table" then
+		return nil, "no clouds.presets table"
+	end
+	return env.clouds.presets
+end
+
+
+-- base de la mission ramenée dans la plage du preset (DCS fait la même chose : "clamped")
+local function clampBase(base, altMin, altMax)
+	if altMin and altMax and altMin >= 0 and altMax >= altMin then
+		if base < altMin then base = altMin end
+		if base > altMax then base = altMax end
+	end
+	return base
+end
+
+
+-- couches actives (m MSL) d'un preset de clouds.lua : DCS décale toutes les couches pour que la 1re commence à la base
+local function layersFromDcs(p, base)
+	local list = {}
+	if type(p.layers) ~= "table" or not p.layers[1] or not p.layers[1].altitudeMin then return list end
+
+	base = clampBase(base, p.presetAltMin, p.presetAltMax)
+	local shift = base - p.layers[1].altitudeMin
+
+	for i, l in ipairs(p.layers) do
+		-- couche inactive : coverage ou density à 0, ou épaisseur nulle
+		if l.altitudeMin and l.altitudeMax and l.altitudeMax > l.altitudeMin and (l.coverage or 0) > 0 and (l.density or 0) > 0 then
+			list[#list + 1] = {
+				min = l.altitudeMin + shift,
+				max = l.altitudeMax + shift,
+				coverage = l.coverage,
+				density = l.density,
+				n = i,
+			}
+		end
+	end
+	return list
+end
+
+
+-- couverture (0 à 1) d'une couche de DC_Weather.lua, d'après son texte METAR
+local function metarCoverage(txt, presetCover)
+	local c = 0
+	txt = string.upper(tostring(txt or ""))
+	if string.find(txt, "OVC", 1, true) and c < 1.0 then c = 1.0 end
+	if string.find(txt, "BKN", 1, true) and c < 0.75 then c = 0.75 end
+	if string.find(txt, "SCT", 1, true) and c < 0.45 then c = 0.45 end
+	if string.find(txt, "FEW", 1, true) and c < 0.2 then c = 0.2 end
+	if c == 0 then c = (presetCover or 75) / 100 end
+	return c
+end
+
+
+-- couches (m MSL) d'un preset de secours de DC_Weather.lua : base / ceiling en milliers de pieds, ceiling = 0 : sommet inconnu
+local function layersFromFallback(p, base)
+	local list = {}
+	if type(p.layers) ~= "table" or not p.layers[1] or not p.layers[1].base then return list end
+
+	base = clampBase(base, p.altiMin, p.altiMax)
+	local shift = base - (p.layers[1].base * 304.8)
+
+	for i, l in ipairs(p.layers) do
+		if l.base then
+			local lmin = l.base * 304.8
+			local lmax = lmin + 300
+			if l.ceiling and l.ceiling > l.base then lmax = l.ceiling * 304.8 end
+			local cov = metarCoverage(l.presetMetar, p.cover)
+			list[#list + 1] = {
+				min = lmin + shift,
+				max = lmax + shift,
+				coverage = cov,
+				density = cov,
+				n = i,
+			}
+		end
+	end
+	return list
+end
+
+
+-- couches actives de la mission en cours (recalculées si la météo de la mission change)
+local function getCloudState()
+	local clouds = mission and mission.weather and mission.weather.clouds
+	local key = "none"
+	if clouds and clouds.preset and clouds.base then
+		key = tostring(clouds.preset) .. "|" .. tostring(clouds.base)
+	end
+	if cloudState and cloudState.key == key then return cloudState end
+
+	cloudState = { key = key, layers = {}, source = "none" }
+	tankerGroupCache = {}
+	tankerSoloLogged = {}
+
+	if key == "none" then
+		tankerLog("TankerClouds: no cloud preset in mission.weather, tanker altitudes unchanged")
+		return cloudState
+	end
+
+	local presetName = clouds.preset
+	local base = clouds.base
+
+	-- 1) fichier DCS (lu une seule fois)
+	if not dcsCloudTried then
+		dcsCloudTried = true
+		local path = cloudsFilePath()
+		if path then
+			local presets, err = loadDcsClouds(path)
+			if presets then
+				dcsCloudPresets = presets
+				tankerLog("TankerClouds: DCS clouds file read: " .. path)
+			else
+				tankerLog("TankerClouds: DCS clouds file unreadable (" .. tostring(err) .. "): " .. path)
+			end
+		else
+			tankerLog("TankerClouds: DCS clouds file not found (pathDCS / camp.pathDCS / luae.exe)")
+		end
+	end
+
+	if dcsCloudPresets and type(dcsCloudPresets[presetName]) == "table" then
+		cloudState.layers = layersFromDcs(dcsCloudPresets[presetName], base)
+		cloudState.source = "DCS clouds.lua"
+	end
+
+	-- 2) secours : table preset de DC_Weather.lua
+	if cloudState.source == "none" then
+		local fallback = rawget(_G, "CloudPresetsDCE")
+		local nameOf = rawget(_G, "CloudPresetNameDCE")
+		if type(fallback) == "table" and type(nameOf) == "function" then
+			for id = 1, #fallback do
+				if fallback[id] and nameOf(id) == presetName then
+					cloudState.layers = layersFromFallback(fallback[id], base)
+					cloudState.source = "DC_Weather preset " .. id
+					break
+				end
+			end
+		end
+	end
+
+	local txt = "TankerClouds: preset " .. tostring(presetName) .. ", base " .. math.floor(base) .. " m, source " .. cloudState.source .. ", active layers:"
+	if #cloudState.layers == 0 then
+		txt = txt .. " none"
+	end
+	for _, l in ipairs(cloudState.layers) do
+		txt = txt .. " [" .. math.floor(l.min) .. "-" .. math.floor(l.max) .. " m, cover " .. string.format("%.2f", l.coverage) .. "]"
+	end
+	tankerLog(txt, true)
+
+	return cloudState
+end
+
+
+-- l'altitude touche-t-elle un nuage (marge comprise) ?
+local function inCloud(alt, layers)
+	for _, l in ipairs(layers) do
+		if alt > l.min - CLOUD_MARGE and alt < l.max + CLOUD_MARGE then
+			return true
+		end
+	end
+	return false
+end
+
+
+-- l'altitude est-elle assez loin des patterns déjà placés ?
+local function farFrom(alt, used)
+	for _, a in ipairs(used) do
+		if math.abs(alt - a) < TANKER_ECART then
+			return false
+		end
+	end
+	return true
+end
+
+
+-- altitude hors nuages la plus proche de wanted, ou nil : wanted d'abord, puis les multiples de 500 ft
+-- autour (niveaux ronds FL225, FL230...), en essayant d'abord au-dessus
+local function nearestFree(wanted, layers, used)
+	if wanted >= TANKER_ALT_MIN and wanted <= TANKER_ALT_MAX and not inCloud(wanted, layers) and farFrom(wanted, used) then
+		return wanted
+	end
+	local grid = math.floor(wanted / TANKER_PAS + 0.5) * TANKER_PAS
+	for k = 0, 70 do
+		local up = grid + k * TANKER_PAS
+		local down = grid - k * TANKER_PAS
+		if up >= TANKER_ALT_MIN and up <= TANKER_ALT_MAX and not inCloud(up, layers) and farFrom(up, used) then
+			return up
+		end
+		if k > 0 and down >= TANKER_ALT_MIN and down <= TANKER_ALT_MAX and not inCloud(down, layers) and farFrom(down, used) then
+			return down
+		end
+	end
+	return nil
+end
+
+
+-- couche la moins dense (coverage puis density les plus faibles), dans la plage d'altitude des ravitailleurs
+local function leastDenseLayer(layers)
+	local best = nil
+	for _, l in ipairs(layers) do
+		if l.max >= TANKER_ALT_MIN and l.min <= TANKER_ALT_MAX then
+			if not best or l.coverage < best.coverage or (l.coverage == best.coverage and l.density < best.density) then
+				best = l
+			end
+		end
+	end
+	return best
+end
+
+
+-- altitude dans une couche : le milieu, puis de 300 m en 300 m autour, loin des patterns déjà placés
+local function altInLayer(layer, used)
+	local mid = (layer.min + layer.max) / 2
+	if mid < TANKER_ALT_MIN then mid = TANKER_ALT_MIN end
+	if mid > TANKER_ALT_MAX then mid = TANKER_ALT_MAX end
+	for k = 0, 30 do
+		local up = mid + k * TANKER_ECART
+		local down = mid - k * TANKER_ECART
+		if up <= TANKER_ALT_MAX and farFrom(up, used) then return up end
+		if k > 0 and down >= TANKER_ALT_MIN and farFrom(down, used) then return down end
+	end
+	return mid
+end
+
+
+-- place les patterns d'un même lieu ; wanted = altitudes voulues (triées). Rend altitudes et raisons (même index)
+local function placeLevels(wanted, layers)
+	local n = #wanted
+	local result, reason, used = {}, {}, {}
+
+	-- 1) altitude du targetlist hors nuages et assez écartée des autres : gardée telle quelle
+	for i = 1, n do
+		if not inCloud(wanted[i], layers) and farFrom(wanted[i], used) then
+			result[i] = wanted[i]
+			reason[i] = "kept"
+			used[#used + 1] = wanted[i]
+		end
+	end
+
+	-- 2) les autres : altitude libre la plus proche
+	local placed = 0
+	for i = 1, n do
+		if not result[i] then
+			local a = nearestFree(wanted[i], layers, used)
+			if a then
+				result[i] = a
+				reason[i] = "moved out of clouds"
+				used[#used + 1] = a
+			end
+		end
+		if result[i] then placed = placed + 1 end
+	end
+
+	-- 3) pas assez de place : on recommence sans garder les altitudes du targetlist (faire de la place)
+	if placed < n then
+		local result2, reason2, used2 = {}, {}, {}
+		local placed2 = 0
+		for i = 1, n do
+			local a = nearestFree(wanted[i], layers, used2)
+			if a then
+				result2[i] = a
+				if a == wanted[i] then reason2[i] = "kept" else reason2[i] = "moved to make room" end
+				used2[#used2 + 1] = a
+				placed2 = placed2 + 1
+			end
+		end
+		if placed2 > placed then
+			result, reason, used = result2, reason2, used2
+		end
+	end
+
+	-- 4) reste : dans la couche la moins dense
+	for i = 1, n do
+		if not result[i] then
+			local layer = leastDenseLayer(layers)
+			if layer then
+				result[i] = altInLayer(layer, used)
+				reason[i] = "IN least dense layer " .. layer.n .. " (cover " .. string.format("%.2f", layer.coverage) .. ")"
+			else
+				result[i] = wanted[i]
+				reason[i] = "no solution, unchanged"
+			end
+			used[#used + 1] = result[i]
+		end
+	end
+
+	-- 5) on garde l'ordre vertical du targetlist (le "Low level" reste le plus bas) :
+	--    les altitudes trouvées sont triées puis redonnées dans l'ordre des altitudes voulues (wanted est trié)
+	local sorted = {}
+	for i = 1, n do sorted[i] = result[i] end
+	table.sort(sorted)
+	for i = 1, n do
+		result[i] = math.floor(sorted[i] + 0.5)
+		if math.abs(result[i] - wanted[i]) < 1 then
+			reason[i] = "kept"
+		elseif inCloud(result[i], layers) then
+			reason[i] = "IN least dense layer (no free altitude)"
+		elseif inCloud(wanted[i], layers) then
+			reason[i] = "moved out of clouds"
+		else
+			reason[i] = "moved to make room"
+		end
+	end
+	return result, reason
+end
+
+
+-- altitude du pattern d'un ravitailleur (m MSL). defaultAlt = target.alt sinon hAttack du loadout
+local function tankerStationAlt(target, sideName, defaultAlt)
+	local wanted = tonumber(target.alt) or tonumber(defaultAlt)
+	if not wanted then return defaultAlt end
+
+	local state = getCloudState()
+	if #state.layers == 0 then return wanted end
+
+	-- cible sans altitude dans le targetlist : altitude du loadout, vérifiée seule (le loadout peut changer d'un appel à l'autre)
+	if not tonumber(target.alt) then
+		if not inCloud(wanted, state.layers) then return wanted end
+		local res, reason = placeLevels({ wanted }, state.layers)
+		local logKey = tostring(target.name) .. "|" .. wanted
+		if not tankerSoloLogged[logKey] then
+			tankerSoloLogged[logKey] = true
+			tankerLog("TankerClouds: " .. tostring(target.name) .. " (loadout alt) " .. math.floor(wanted) .. " -> " .. res[1] .. " m, " .. reason[1])
+		end
+		return res[1]
+	end
+
+	-- échelonnement : toutes les cibles Refueling actives du même lieu qui ont une altitude
+	local members = {}
+	local list = targetlist and targetlist[sideName]
+	if type(list) == "table" and target.x and target.y then
+		for _, t in pairs(list) do
+			if type(t) == "table" and t.task == "Refueling" and tonumber(t.alt) and not t.inactive and t.x and t.y
+			and GetDistance(t, target) <= TANKER_GROUPE_DIST then
+				members[#members + 1] = t
+			end
+		end
+	end
+
+	local found = false
+	for _, t in ipairs(members) do
+		if tostring(t.name) == tostring(target.name) then
+			found = true
+			break
+		end
+	end
+	if not found then members[#members + 1] = target end
+
+	table.sort(members, function(a, b)
+		local aa, bb = tonumber(a.alt), tonumber(b.alt)
+		if aa ~= bb then return aa < bb end
+		return tostring(a.name) < tostring(b.name)
+	end)
+
+	local names = {}
+	for i, t in ipairs(members) do
+		names[i] = tostring(t.name)
+	end
+	local key = tostring(sideName) .. "|" .. table.concat(names, "|")
+
+	local cache = tankerGroupCache[key]
+	if not cache then
+		local wantedList = {}
+		for i, t in ipairs(members) do
+			wantedList[i] = tonumber(t.alt)
+		end
+		local res, reason = placeLevels(wantedList, state.layers)
+		cache = {}
+		local txt = "TankerClouds: " .. tostring(sideName) .. " " .. #members .. " pattern(s):"
+		for i = 1, #members do
+			cache[names[i]] = res[i]
+			txt = txt .. " | " .. names[i] .. " " .. math.floor(wantedList[i]) .. " -> " .. res[i] .. " m (" .. reason[i] .. ")"
+		end
+		tankerLog(txt, true)
+		tankerGroupCache[key] = cache
+	end
+
+	return cache[tostring(target.name)] or wanted
+end
+
+
+-------------------------------------------------------------------------------------------------------
 -- GetRoute
 -------------------------------------------------------------------------------------------------------
 function GetRoute(basePoint, target, profile, sideName, task, time, multipackn, multipackmax, unit, viaFARP)		--enemy: "blue" or "red"; time: "day" or "night"
@@ -201,6 +676,19 @@ function GetRoute(basePoint, target, profile, sideName, task, time, multipackn, 
 		local tempAlt = profile.hAttack
 		if target.alt then
 			tempAlt = target.alt
+		end
+
+		-- ravitailleurs : pattern hors des couches nuageuses (voir "RAVITAILLEURS ET NUAGES" plus haut)
+		-- l'orbite Race-Track reprend cette altitude (ATO_FP_60_Loop.lua, TankerOrbitFix)
+		if task == "Refueling" then
+			local okAlt, cloudAlt = pcall(tankerStationAlt, target, sideName, tempAlt)
+			if okAlt then
+				if cloudAlt then tempAlt = cloudAlt end
+			elseif not tankerErrorLogged then
+				tankerErrorLogged = true
+				tankerLog("TankerClouds ERROR (altitude unchanged): " .. tostring(cloudAlt), true)
+				AddLog("TankerClouds ERROR (altitude unchanged): " .. tostring(cloudAlt))
+			end
 		end
 
 		table.insert(route, {x = orbitStart.x, y = orbitStart.y, id = "Station", alt = tempAlt})

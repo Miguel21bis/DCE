@@ -13,6 +13,15 @@
 local nbPasse = 0
 local target_picture = {}
 
+-- Anomalies de donnees : ecrites dans le journal (AddLog) pour retrouver la cause sans planter le briefing.
+local function BriefLog(msg)
+	if type(AddLog) == "function" then
+		AddLog("DC_Briefing: " .. tostring(msg))
+	else
+		print("DC_Briefing: " .. tostring(msg))
+	end
+end
+
 ----- Mission Title -----
 mission.sortie = camp.title .. " - " .. camp.mission
 
@@ -137,7 +146,7 @@ local function hasAnEmergencyFreq(radioPlane)
 			if key  == "emergencyFreq" then
 				emergencyFreq = value
 
-			elseif key  == "emergencyFreq" then
+			elseif key  == "emergencyPreset" then
 				emergencyPreset = value
 
 			end
@@ -201,6 +210,14 @@ local function FindChannelPos(channels, freqA)
 	return nil
 end
 
+-- Copie d'une ligne du briefing. Les lignes sont plates (name, call, freq, radio : que des textes),
+-- une copie simple suffit et evite le DeepCopy complet (plus lent) appele pour chaque ligne et chaque radio.
+local function CopyEntry(entry)
+	local copy = {}
+	for k, v in pairs(entry) do copy[k] = v end
+	return copy
+end
+
 -- Pose une frequence sur une radio et ajoute la ligne au briefing.
 --   context   : texte libre, uniquement pour les logs de debug
 --   retourne  : true si la ligne a ete ajoutee au briefing
@@ -233,7 +250,7 @@ local function AddRadioChannel(context, unit, radioP, radioN, freqA, entry, entr
 	-- radio sans preset (reglage manuel) : on affiche, sans canal
 	----------------------------------------------------------------
 	if radio.manual or not radio.nbCanal or radio.nbCanal == 0 then
-		table.insert(entriesRadio[radioN], DeepCopy(entry))
+		table.insert(entriesRadio[radioN], CopyEntry(entry))
 		return true
 	end
 
@@ -252,7 +269,7 @@ local function AddRadioChannel(context, unit, radioP, radioN, freqA, entry, entr
 	local channelPos = FindChannelPos(channels, freqA)
 	if channelPos then
 		entry["radio"] = RadioChannelName(planeType, radioP, radioN, channelPos)
-		table.insert(entriesRadio[radioN], DeepCopy(entry))
+		table.insert(entriesRadio[radioN], CopyEntry(entry))
 		RadioLog(tostring(context) .. " : " .. tostring(freqA) .. " deja sur "
 			.. tostring(radio.name) .. " canal " .. tostring(channelPos) .. ", pas de nouveau canal")
 		return true
@@ -267,7 +284,7 @@ local function AddRadioChannel(context, unit, radioP, radioN, freqA, entry, entr
 
 	table.insert(channels, freqA)
 	entry["radio"] = RadioChannelName(planeType, radioP, radioN, #channels)
-	table.insert(entriesRadio[radioN], DeepCopy(entry))
+	table.insert(entriesRadio[radioN], CopyEntry(entry))
 	return true
 end
 
@@ -325,49 +342,51 @@ local function PickBestBandFreq(freqOrTable, planeType, radioP, side)
 	return nil
 end
 
+-- Aligne des colonnes de texte. Meme sortie qu'avant, mais construite dans un tampon (table.concat)
+-- et avec string.rep pour les espaces : l'ancienne version recollait "txt .. ' '" un espace a la fois,
+-- ce qui recopiait tout le texte deja construit a chaque espace (temps qui explose sur les longues listes).
 local function writeWordsNicelyTidy(entries)
-	local txt = ""
+	local buf, nb = {}, 0
+	local count = #entries
 
 	--determine maximum string length for each entry
-	for e = 1, #entries do																		--iterate through entries
-		entries[e].str_length = string.len(entries[e].header) + 1									--store string length of header for this entry
-		for n = 1, #entries[e].values do														--iterate through values of this entry
-			local l = string.len(tostring(entries[e].values[n])) + 1 								--get string length of value of this entry
-			if l > entries[e].str_length then													--if the string length is larger than the previous
-				entries[e].str_length = l														--make it the new length (find the largest)
-			end
+	for e = 1, count do
+		local ent = entries[e]
+		local width = string.len(ent.header) + 1												--largeur mini : l'en-tete + 1
+		local values = ent.values
+		for n = 1, #values do
+			local l = string.len(tostring(values[n])) + 1
+			if l > width then width = l end														--la plus longue valeur
 		end
+		ent.str_length = width
 	end
 
 	--build the list header
-	for e = 1, #entries do																		--iterate through entries
-		if entries[e].header then
-			txt = txt .. entries[e].header																--add header
-			if e < #entries then																	--if this is not the last header, add spaces to the next header	
-				local space = entries[e].str_length + 0 - string.len(entries[e].header)				--calculate number of spaces that need to be added for alignement (string length of largest entry of same type + 3 - length of current entry = number of spaces)
-				for m = 1, space * 1.0 do
-					txt = txt .. " "																	--add 1.5 spaces for every missing letter
-				end
+	for e = 1, count do
+		local ent = entries[e]
+		if ent.header then
+			nb = nb + 1 buf[nb] = ent.header
+			if e < count then																	--pas d'espaces apres la derniere colonne
+				nb = nb + 1 buf[nb] = string.rep(" ", ent.str_length - string.len(ent.header))
 			end
 		end
 	end
-	txt = txt .. "\n"
+	nb = nb + 1 buf[nb] = "\n"
 
-	--build the list		
+	--build the list
 	for n = 1, #entries[1].values do
-		for e = 1, #entries do
-			txt = txt .. tostring(entries[e].values[n])
-			if e < #entries then
-				local space = entries[e].str_length + 0 - string.len(tostring(entries[e].values[n]))	--calculate number of spaces that need to be added for alignement (string length of largest entry of same type + 3 - length of current entry = number of spaces)
-				for m = 1, space * 1.0 do
-					txt = txt .. " "																--add 1.5 spaces for every missing letter
-				end
+		for e = 1, count do
+			local ent = entries[e]
+			local txt = tostring(ent.values[n])
+			nb = nb + 1 buf[nb] = txt
+			if e < count then
+				nb = nb + 1 buf[nb] = string.rep(" ", ent.str_length - string.len(txt))
 			end
 		end
-		txt = txt .. "\n"
+		nb = nb + 1 buf[nb] = "\n"
 	end
 
-	return txt
+	return table.concat(buf)
 end
 
 --Order of Battle
@@ -558,6 +577,8 @@ do
 						if target.lat and target.lon then
 							local dms_string = " " ..Format_dms(target.lat, target.lon, 4)
 							table.insert(entries[3].values, dms_string)
+						else
+							table.insert(entries[3].values, "")			--garde les 3 colonnes alignees ligne par ligne
 						end
 						-- s = s .. "\n"
 					end
@@ -584,6 +605,99 @@ do
 
 end
 
+
+-- Horaires et altitude de la piste d'un vol de soutien (ravitailleur, AWACS).
+-- On lit les 2 waypoints "Station" de sa route : le 1er = arrivee sur piste, le 2e = depart de piste.
+-- Retourne arrivee (s), depart (s), altitude (m) ; nil si absent.
+local function StationWindow(route)
+	local tIn, tOut, alt
+	for _, wpt in ipairs(route or {}) do
+		if wpt.id == "Station" then
+			if not tIn then
+				tIn = wpt.eta
+				alt = wpt.alt
+			elseif not tOut then
+				tOut = wpt.eta
+			end
+		end
+	end
+	return tIn, tOut, alt
+end
+
+-- "1215-1300" (format militaire, sans les deux points : court, comme dans un brief de ravitailleur)
+local function FormatStationWindow(tIn, tOut)
+	if not tIn then return "" end
+	local txt = (string.gsub(FormatTime(camp.time + tIn, "hh:mm"), ":", ""))
+	if tOut then
+		txt = txt .. "-" .. (string.gsub(FormatTime(camp.time + tOut, "hh:mm"), ":", ""))
+	end
+	return txt
+end
+
+-- Un vol par piste (flight == 1), classees de la plus haute a la plus basse (puis par indicatif).
+local function SortedPatternHeads(list)
+	local heads = {}
+	for _, v in ipairs(list) do
+		if v.flight == 1 then heads[#heads + 1] = v end
+	end
+	table.sort(heads, function(a, b)
+		local altA, altB = a.alt or 0, b.alt or 0
+		if altA ~= altB then return altA > altB end
+		return tostring(a.callsign) < tostring(b.callsign)
+	end)
+	return heads
+end
+
+-- Tous les vols d'une meme piste (meme frequence), tries par heure d'arrivee :
+-- "Shell771 (1215-1300) - Shell761 (1250-1335)"
+local function PatternCallsigns(list, freqA)
+	local members = {}
+	for _, v in ipairs(list) do
+		if (tonumber(v.freq) or 0) == freqA then members[#members + 1] = v end
+	end
+	table.sort(members, function(a, b)
+		local tA, tB = a.timeIn or 0, b.timeIn or 0
+		if tA ~= tB then return tA < tB end
+		return tostring(a.callsign) < tostring(b.callsign)
+	end)
+	local parts = {}
+	for _, v in ipairs(members) do
+		local window = FormatStationWindow(v.timeIn, v.timeOut)
+		if window ~= "" then
+			parts[#parts + 1] = tostring(v.callsign) .. " (" .. window .. ")"
+		else
+			parts[#parts + 1] = tostring(v.callsign)
+		end
+	end
+	return table.concat(parts, " - ")
+end
+
+-- Altitude de piste ultra courte, façon plan de vol OACI : FL240 (niveau de vol) ou A065 (altitude, centaines de pieds).
+-- Avion du joueur en instruments métriques (russes) : 7300m. altM = altitude en mètres MSL ; nil -> "".
+local function FormatTrackAlt(altM, planeType)
+	altM = tonumber(altM)
+	if not altM then return "" end
+	local units = Data_divers and Data_divers[planeType] and Data_divers[planeType].instrumentUnits
+	if units == "metric" or units == "russian" then
+		return tostring(math.floor(altM / 100 + 0.5) * 100) .. "m"
+	end
+	local hundredsFt = math.floor(altM * 3.28084 / 100 + 0.5)		--centaines de pieds, arrondi à 100 ft
+	if hundredsFt >= 180 then
+		return string.format("FL%03d", hundredsFt)					--FL180 et au-dessus : niveau de vol
+	end
+	return string.format("A%03d", hundredsFt)						--en dessous : altitude (A065 = 6500 ft)
+end
+
+-- Heure de fin de piste du joueur (CAP, AWACS, Refueling) : le waypoint qui suit la cible.
+-- Si ce waypoint n'existe pas (plan de vol plus court que prevu), on prend l'heure du waypoint cible et on le note.
+local function StationEndTime(player)
+	local wp = player.waypoints[player.tgt_wp + 1]
+	if not wp or not wp.ETA then
+		BriefLog("pas de waypoint apres la cible (tgt_wp=" .. tostring(player.tgt_wp) .. ", " .. tostring(#player.waypoints) .. " waypoints) : heure de fin = heure sur cible")
+		wp = player.waypoints[player.tgt_wp]
+	end
+	return FormatTime(camp.time + wp.ETA, "hh:mm")
+end
 
 -- modification M11B. : Multiplayer
 local briefing = {
@@ -910,7 +1024,7 @@ for sideName, packs in pairs(ATO) do																		--iterate through sides in
 
 					--CAP
 					if player_task == "CAP" then
-						local time_station = FormatTime(camp.time + tempPlayer.waypoints[tempPlayer.tgt_wp + 1].ETA, "hh:mm")			--player time to leave stations (for CAP, AWACS and Refueling)
+						local time_station = StationEndTime(tempPlayer)			--player time to leave stations (for CAP, AWACS and Refueling)
 						s = s .. "You are tasked to perform a Combat Air Patrol " .. target.text .. " from " .. time_target .. " to " .. time_station .. ". Engage all hostile aircraft threatening friendly forces in your CAP area.\n"
 
 					--Intercept
@@ -1044,12 +1158,12 @@ for sideName, packs in pairs(ATO) do																		--iterate through sides in
 
 					--AWACS
 					elseif player_task == "AWACS" then
-						local time_station = FormatTime(camp.time + tempPlayer.waypoints[tempPlayer.tgt_wp + 1].ETA, "hh:mm")		--player time to leave stations (for CAP, AWACS and Refueling)
+						local time_station = StationEndTime(tempPlayer)		--player time to leave stations (for CAP, AWACS and Refueling)
 						s = s .. "You are tasked to perform a AWACS patrol " .. target.text .. " from " .. time_target .. " to " .. time_station .. ".\n"
 
 					--Refueling
 					elseif player_task == "Refueling" then
-						local time_station = FormatTime(camp.time + tempPlayer.waypoints[tempPlayer.tgt_wp + 1].ETA, "hh:mm")		--player time to leave stations (for CAP, AWACS and Refueling)
+						local time_station = StationEndTime(tempPlayer)		--player time to leave stations (for CAP, AWACS and Refueling)
 						s = s .. "You are tasked to perform tanker support " .. target.text .. " from " .. time_target .. " to " .. time_station .. ". Provide fuel to friendly aircraft in your patrol area.\n"
 
 					--Transport
@@ -1588,24 +1702,15 @@ for sideName, packs in pairs(ATO) do																		--iterate through sides in
 						for roleName, role in pairs(pack) do															--iterate through roles in package													--iterate through the flights in role
 							if role[1] and role[1].task == "AWACS" then													--if first flight is AWACS
 								for fr = 1 , #role do
-									local time = ""
-									local occurence = 0
-
-									for w , wpt in ipairs(role[fr].route) do
-										if wpt.id == "Station" and occurence == 0 then
-											time = FormatTime(camp.time + wpt.eta, "hh:mm")
-											occurence = occurence + 1
-										elseif wpt.id == "Station" and occurence == 1 then
-											time = time .. " "..FormatTime(camp.time + wpt.eta, "hh:mm")
-											occurence = occurence + 1
-										end
-									end
+									local timeIn, timeOut, trackAlt = StationWindow(role[fr].route)
 
 									local tabElement = {
 										['callsign'] = role[fr].callsign,
-										['freq'] = role[fr].frequency,																	--store callsign and frequency
+										['freq'] = role[fr].frequency,													--store callsign and frequency
 										['type'] = AliasTypeName(role[fr].type),
-										['time'] = time,
+										['timeIn'] = timeIn,															--arrivee sur piste (s)
+										['timeOut'] = timeOut,															--depart de piste (s)
+										['alt'] = trackAlt,																--altitude de la piste (m)
 										['flight'] = fr,
 									}
 									table.insert(frew_AWACS, tabElement)
@@ -1618,25 +1723,16 @@ for sideName, packs in pairs(ATO) do																		--iterate through sides in
 										Data_divers[role[1].type].refuellingType == Data_divers[tempPlayer.type].refuellingReceptacleType then
 
 										for fr = 1 , #role do
-
-											local time = ""
-											local occurence = 0
-
-											for _ , wpt in ipairs(role[fr].route) do
-												if wpt.id == "Station" and occurence == 0 then
-													time = FormatTime(camp.time + wpt.eta, "hh:mm")
-													occurence = occurence + 1
-												elseif wpt.id == "Station" and occurence == 1 then
-													time = time .. " "..FormatTime(camp.time + wpt.eta, "hh:mm")
-													occurence = occurence + 1
-												end
-											end
+											local timeIn, timeOut, trackAlt = StationWindow(role[fr].route)
+											if not trackAlt and role[fr].target then trackAlt = role[fr].target.alt end
 
 											local tabElement = {
 												['callsign'] = role[fr].callsign,
-												['freq'] = role[fr].frequency,															--store callsign and frequency
+												['freq'] = role[fr].frequency,											--store callsign and frequency
 												['type'] = AliasTypeName(role[fr].type),
-												['time'] = time,
+												['timeIn'] = timeIn,
+												['timeOut'] = timeOut,
+												['alt'] = trackAlt,
 												['flight'] = fr,
 												['text'] = role[fr].target.text,
 											}
@@ -1769,7 +1865,7 @@ for sideName, packs in pairs(ATO) do																		--iterate through sides in
 										elseif db_airbases[base].ATC_frequency and type(db_airbases[base].ATC_frequency)== "table" then
 											for n , freq in ipairs(db_airbases[base].ATC_frequency) do
 												if FreqCapabilityNG(freq, planeType, radioN, planeType.."Divert: ") then
-													freq_ATC_Divert[divertName] = db_airbases[base].ATC_frequency
+													freq_ATC_Divert[divertName] = freq
 												end
 											end
 										end
@@ -1806,6 +1902,10 @@ for sideName, packs in pairs(ATO) do																		--iterate through sides in
 						for radioN = 1, #radioP do
 
 							local freqA = tonumber(tempPlayer.group.DCE_FreqFlight)
+							if not freqA then
+								if radioN == 1 then BriefLog("pas de frequence Flight (DCE_FreqFlight) pour " .. tostring(tempPlayer.group.name)) end
+								freqA = 0									--0 : refusee par FreqCapabilityNG, la ligne n'est pas ajoutee
+							end
 							entry = {name = "", call = "", freq = "",radio = ""}
 							entry["name"] = "Flight: "
 							entry["call"] = ""
@@ -1832,6 +1932,10 @@ for sideName, packs in pairs(ATO) do																		--iterate through sides in
 					for radioN = 1, #radioP do
 
 						local freqA = tonumber(tempPlayer.group.frequency)
+						if not freqA then
+							if radioN == 1 then BriefLog("pas de frequence Package (group.frequency) pour " .. tostring(tempPlayer.group.name)) end
+							freqA = 0										--0 : refusee par FreqCapabilityNG, la ligne n'est pas ajoutee
+						end
 						entry = {name = "", call = "", freq = "",radio = ""}
 						entry["name"] = "Package: "
 						entry["call"] = ""
@@ -2059,7 +2163,7 @@ for sideName, packs in pairs(ATO) do																		--iterate through sides in
 						--***************************************************************************
 						--COMMON_HF_freq
 						if CommonFreq[sideName]["HF"][1] ~= 0 then
-							for cf = 1 , #CommonFreq[sideName]["VHF"] do
+							for cf = 1 , #CommonFreq[sideName]["HF"] do
 								freqA = tonumber(CommonFreq[sideName]["HF"][cf]) or 0
 								local call = ""
 								local lib = ""
@@ -2118,47 +2222,26 @@ for sideName, packs in pairs(ATO) do																		--iterate through sides in
 						end
 					end
 					--***************************************************************************
-					--AWACS_freq				
-					local copy_AWACS_freq = DeepCopy(frew_AWACS)
-					for vN, value in pairs(frew_AWACS) do
+					--AWACS_freq (une ligne par piste, horaires de chaque vol dans la colonne Call)
+					for _, value in ipairs(SortedPatternHeads(frew_AWACS)) do
 						freqA = tonumber(value.freq) or 0
-						local call = ""
-						local n_txt = ""
-						local occurenceN = 0
+						local call = PatternCallsigns(frew_AWACS, freqA)
 
-						-- for copy_vN, copyValue in pairs(copy_AWACS_freq) do
-						-- 	if tonumber(copyValue.freq) == freqA  then
-						-- 		call = call .. ""..copyValue.callsign.." ("..copyValue.time..")"
-						-- 	end
-						-- end
-						for _, value2 in pairs(copy_AWACS_freq) do
-							if occurenceN >= 1 then n_txt = " - " else n_txt = "" end
-							if tonumber(value2.freq) == freqA  then
-								call = call .. n_txt..value2.callsign
-								occurenceN = occurenceN + 1
+						for radioN = 1, #radioP do
+							entry = {name = "", call = "", freq = "",radio = ""}
+							entry["name"] = "AWACS: "..value.type
+							entry["call"] = call
+
+							if freqA < 30 then
+								-- HF : pas de padding
+								entry["freq"] = string.format("%.3f", freqA) .. " MHz"
+							else
+								-- VHF/UHF : format fixe
+								entry["freq"] = string.format("%07.3f", freqA) .. " MHz"
 							end
-						end
 
-						if value.flight == 1 then
-							for radioN = 1, #radioP do
-								entry = {name = "", call = "", freq = "",radio = ""}
-								entry["name"] = "AWACS: "..value.type
-								entry["call"] = call
-								-- entry["freq"] = string.format("%07.3f", freqA).. " MHz"
-
-								if freqA < 30 then
-									-- HF : pas de padding
-									entry["freq"] = string.format("%.3f", freqA) .. " MHz"
-								else
-									-- VHF/UHF : format fixe
-									entry["freq"] = string.format("%07.3f", freqA) .. " MHz"
-								end
-
-								if FreqCapabilityNG(freqA, planeType, radioN, planeType) then
-
-									AddRadioChannel("AWACS", unit, radioP, radioN, freqA, entry, entriesRadio, planeType)
-
-								end
+							if FreqCapabilityNG(freqA, planeType, radioN, planeType) then
+								AddRadioChannel("AWACS", unit, radioP, radioN, freqA, entry, entriesRadio, planeType)
 							end
 						end
 					end
@@ -2191,44 +2274,35 @@ for sideName, packs in pairs(ATO) do																		--iterate through sides in
 					end
 
 					--***************************************************************************
-					--tanker_freq			
-					local tanker_freq_2 = DeepCopy(frq_Tanker)
+					--tanker_freq (du plus haut au plus bas, horaires de chaque vol dans la colonne Call)
 					if refuelable then
-						
-						for _, value in pairs(frq_Tanker) do
+
+						for _, value in ipairs(SortedPatternHeads(frq_Tanker)) do
 							local callINI = value.callsign
 							freqA = tonumber(value.freq) or 0
-							local call = ""
-							local n_txt = ""
-							local occurenceN = 0
-							
-							for tankerN, value2 in pairs(tanker_freq_2) do
-								if occurenceN >= 1 then n_txt = " - " else n_txt = "" end
-								if tonumber(value2.freq) == freqA  then
-									call = call .. n_txt..value2.callsign
-									occurenceN = occurenceN + 1
+							local call = PatternCallsigns(frq_Tanker, freqA)
+
+							for radioN = 1, #radioP do
+								local postTxt = ""
+								if value.text then postTxt = value.text end
+								entry = {name = "", call = "", freq = "", radio = ""}
+								local tacanTxt = ""
+								if tanker_TACAN[callINI] then tacanTxt = tanker_TACAN[callINI] .. " " end		--pas de "nil" si le TACAN est inconnu
+								local altTxt = FormatTrackAlt(value.alt, planeType)
+								if altTxt ~= "" then altTxt = altTxt .. " " end
+								entry["name"] = "Tanker: "..tacanTxt..altTxt..value.type.." "..postTxt
+								entry["call"] = call
+
+								if freqA < 30 then
+									-- HF : pas de padding
+									entry["freq"] = string.format("%.3f", freqA) .. " MHz"
+								else
+									-- VHF/UHF : format fixe
+									entry["freq"] = string.format("%07.3f", freqA) .. " MHz"
 								end
-							end
-							if value.flight == 1 then
-								for radioN = 1, #radioP do
-									local postTxt = ""
-									if value.text then postTxt = value.text end
-									entry = {name = "", call = "", freq = "", radio = ""}
-									entry["name"] = "Tanker: "..tostring(tanker_TACAN[callINI]).." "..value.type.." "..postTxt
-									entry["call"] = call
-									-- entry["freq"] = string.format("%07.3f", freqA).. " MHz"
 
-									if freqA < 30 then
-										-- HF : pas de padding
-										entry["freq"] = string.format("%.3f", freqA) .. " MHz"
-									else
-										-- VHF/UHF : format fixe
-										entry["freq"] = string.format("%07.3f", freqA) .. " MHz"
-									end
-
-									if FreqCapabilityNG(freqA, planeType, radioN, planeType) then
-										AddRadioChannel("tanker", unit, radioP, radioN, freqA, entry, entriesRadio, planeType)
-									end
+								if FreqCapabilityNG(freqA, planeType, radioN, planeType) then
+									AddRadioChannel("tanker", unit, radioP, radioN, freqA, entry, entriesRadio, planeType)
 								end
 							end
 						end
@@ -2456,44 +2530,37 @@ for sideName, packs in pairs(ATO) do																		--iterate through sides in
 						},
 					}
 
-					local headerTab = {}
-					for t = 1, #struct do
-						for e = 1, #entries do																		--iterate through all entries
-							for header, value in pairs(entries[e]) do															--if this is not the last entry of the waypoint, add spaces to the next entry	
-								if header == struct[t].lookup then
-									local str_length =  string.len(tostring(value)) + 3		--calculate number of spaces that need to be added for alignement (string length of largest entry of same type + 3 - length of current entry = number of spaces)
-									if not  headerTab[header] then headerTab[header] = str_length end
-									if str_length > headerTab[header] then
-										headerTab[header] = str_length
-									end
-								end
+					-- largeur de chaque colonne = texte le plus long + 3
+					local colWidth = {}
+					for t = 1, #struct do colWidth[t] = 0 end
+					for e = 1, #entries do
+						local ent = entries[e]
+						for t = 1, #struct do
+							local value = ent[struct[t].lookup]
+							if value ~= nil then
+								local l = string.len(tostring(value)) + 3
+								if l > colWidth[t] then colWidth[t] = l end
 							end
 						end
 					end
 
-					--build the list header
+					--build the list : tampon + string.rep (l'ancien code recollait les espaces un par un sur tout le texte)
+					local buf, nb = {}, 0
 					for e = 1, #entries do
-						for t = 1, #struct do																		--iterate through all entries							
-							local entryHeader
-							if struct[t].lookup == "name" then
-								entryHeader = entries[e][struct[t].lookup]
-								if string.find(entryHeader, "Radio: ") then s = s .. "\n" end
-							elseif struct[t].lookup == "call" then
-								entryHeader = entries[e][struct[t].lookup]
-							elseif struct[t].lookup == "freq" then
-								entryHeader = entries[e][struct[t].lookup]
-							elseif struct[t].lookup == "radio" then
-								entryHeader = entries[e][struct[t].lookup]
+						local ent = entries[e]
+						for t = 1, #struct do
+							local lookup = struct[t].lookup
+							local txt = tostring(ent[lookup])
+							if lookup == "name" and string.find(txt, "Radio: ", 1, true) then
+								nb = nb + 1 buf[nb] = "\n"												--ligne vide avant chaque titre de radio
 							end
-							s = s .. tostring(entryHeader)
-							space = headerTab[struct[t].lookup] + 0 - string.len(tostring(entryHeader))				--calculate number of spaces that need to be added for alignement (string length of largest entry of same type + 3 - length of current entry = number of spaces)
-							for n = 1, space * 1.0 do
-								s = s .. " "																		--add 1.5 spaces for every missing letter
-							end
+							nb = nb + 1 buf[nb] = txt
+							nb = nb + 1 buf[nb] = string.rep(" ", colWidth[t] - string.len(txt))
 						end
-						s = s .. "\n"
-						ScratchpadCom = s
+						nb = nb + 1 buf[nb] = "\n"
 					end
+					s = s .. table.concat(buf)
+					ScratchpadCom = s																		--(avant : recopie a chaque ligne de la liste)
 					if allowedBrief then  briefing[sideName] = briefing[sideName] .. s .. "\n\n" s="" end
 
 					-- Modification M15 info catapulte/pont dans briefing	
@@ -2526,9 +2593,11 @@ for sideName, packs in pairs(ATO) do																		--iterate through sides in
 				
 					s = s ..camp.weather.brief
 
-					local lMetar = TabMetar[tempPlayer.airbase][unitsUse]
-
-					print(lMetar)
+					local lMetar = TabMetar and TabMetar[tempPlayer.airbase] and TabMetar[tempPlayer.airbase][unitsUse]
+					if not lMetar then
+						BriefLog("pas de METAR pour " .. tostring(tempPlayer.airbase) .. " (unites " .. tostring(unitsUse) .. ")")
+						lMetar = ""
+					end
 
 
 					if allowedBrief then 
@@ -2554,6 +2623,7 @@ for sideName, packs in pairs(ATO) do																		--iterate through sides in
 					if testPath ~= nil then
 						io.close(testPath)
 						local scratBriefTXT = StringToTxtBrief(briefing[sideName])
+						local previousConfig = config									--le global "config" appartient peut-etre a un autre script
 						config = {}
 						dofile(scratchpadPath)
 						local scratFil = io.open(scratchpadPath, "w") or error("Failed to open Scratchpad file")
@@ -2561,6 +2631,7 @@ for sideName, packs in pairs(ATO) do																		--iterate through sides in
 						local scratConfig = "config = " .. TableSerialization(config, 0)
 						scratFil:write(scratConfig)
 						scratFil:close()
+						config = previousConfig
 					-- elseif Debug.debug then
 					-- 	local scratBriefTXT = StringToTxtBrief(briefing[sideName])
 					-- 	local debugFile = io.open("Debug/scratchpad_TXT_Briefing.txt", "w")  or error("Failed to open debug file")

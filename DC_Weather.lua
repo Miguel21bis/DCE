@@ -926,6 +926,17 @@ local preset = {
 	},
 }
 
+-- nom DCS du preset (clé de Config/Effects/clouds.lua) : les numéros 28 à 34 ne s'appellent pas "PresetN" dans DCS
+local function presetDcsName(presetID)
+	if presetID >= 28 and presetID <= 33 then return "RainyPreset" .. (presetID - 27) end
+	if presetID == 34 then return "NEWRAINPRESET4" end
+	return "Preset" .. tostring(presetID)
+end
+
+-- secours pour ATO_RG_40_Route.lua (patterns des ravitailleurs hors nuages) si le clouds.lua de DCS est illisible
+CloudPresetsDCE = preset
+CloudPresetNameDCE = presetDcsName
+
 ------------------------------------------------------------
 -- DCS CampaignMaker Realistic Weather Generator v0.3
 -- Basé sur les familles de presets réels
@@ -1204,12 +1215,12 @@ end
 
 local function generateClouds(presetID, category)
 
-	local data = preset[presetID]
     -- Sécurités
-    local presetData = data[presetID]
+    local presetData = preset[presetID]
     if not presetData then
         -- fallback propre
         presetData = { altiMin = 500, altiMax = 5000 }
+        AddLog("DC_Weather: unknown cloud preset " .. tostring(presetID) .. ", default base range used")
     end
 
     local altiMin = presetData.altiMin
@@ -1235,7 +1246,7 @@ local function generateClouds(presetID, category)
     -- 3) Construction de la table clouds compatible DCS
     -----------------------------------------------------
     return {
-        preset    = "Preset" .. tostring(presetID),
+        preset    = presetDcsName(presetID),	-- 28 à 34 : RainyPreset1..6 / NEWRAINPRESET4 (nom attendu par DCS)
         base      = base,
         density   = 0,       -- requis par DCS mais ignoré
         thickness = 200,     -- requis mais non utilisé

@@ -1952,7 +1952,7 @@ function MonitorPlayerAircraftActivity(arg)
 end
 
 
---/************************************************************************************************************
+--/AIR RETREAT************************************************************************************************************AIR RETREAT
 
 --////////////////////////////////////////////////////////////////////////////////////////////
 -- AIR RETREAT - repli automatique des ravitailleurs (Tankers) et des AWACS
@@ -2007,8 +2007,10 @@ end
 -- ATTENTION : la commande radio joueur "Urgent_Refueling" (ReFueling, DCE_RadioF10.lua) pose elle aussi un plan
 --   de vol sur le tanker ; un repli écrase ce plan, et un appel joueur pendant un repli écrase le repli.
 --
--- ANNONCE : à tout le camp du tanker/AWACS, seulement quand la manoeuvre est vraiment lancée.
---   (prévu plus tard : uniquement aux joueurs proches du ravitailleur concerné, voir retAnnounce)
+-- ANNONCE : uniquement aux joueurs/clients du même camp à moins de retreatAnnounceDist du tanker/AWACS,
+--   quand la manoeuvre est vraiment lancée (et au retour au poste / retour à la base).
+--   PREAVIS : un joueur à moins de retreatPlayerDist (ravitaillement possible) reçoit "dans 10 s" puis "dans 5 s",
+--   et la manoeuvre est retardée de retreatPlayerDelay secondes.
 --
 -- INTERRUPTEUR DCE_AIR_RETREAT (modifiable en cours de mission par un "do script") :
 --   "OFF" : ne fait rien
@@ -2031,26 +2033,28 @@ end
 --////////////////////////////////////////////////////////////////////////////////////////////
 
 -- ===================== REGLAGES (à modifier ici) =====================
-DCE_AIR_RETREAT = "ON"            -- "OFF" / "LOG" / "ON"   (TEST : "ON" pour observer une vraie retraite)
-DCE_AIR_RETREAT_DEBUG = false      -- true : logs détaillés (PASS, TRK, CLEAR) + écriture des plans de vol complets (DUMP)
+DCE_AIR_RETREAT = "ON"              -- "OFF" / "LOG" / "ON"
+DCE_AIR_RETREAT_DEBUG = false       -- true : logs détaillés (PASS, TRK, CLEAR) + écriture des plans de vol complets (DUMP)
 
-local retreatCycle = 10           -- secondes entre deux passages
-local retreatThreatDist = 60000  -- m : distance max d'une menace  (TEST : 150 km, valeur normale 60000)
-local retreatHotAngle = 30        -- degrés : la menace est HOT en dessous
-local retreatColdAngle = 135      -- degrés : la menace est COLD au dessus
-local retreatHotPasses = 3        -- passages HOT de suite avant de déclencher
-local retreatClearPasses = 3      -- passages sans menace (ou menaces COLD) de suite avant le retour au poste
-local retreatTrackAge = 30        -- s : âge max d'une piste radar
-local retreatLeg1Time = 180       -- s : durée de la fuite à l'opposé de la menace
-local retreatNoRefugeDist = 50000 -- m : prolongement de l'axe de fuite si aucun refuge
-local retreatMinRunway = 2400     -- m : longueur de piste mini pour une "grosse base"
-local retreatPlayerDist = 5000    -- m : joueur proche du tanker => prévenu, manoeuvre retardée
-local retreatPlayerDelay = 10     -- s : retard de la manoeuvre si un joueur est proche
-local retreatOrbitSpeed = 160     -- m/s : vitesse de l'orbite au refuge (bornée par la vitesse max du type)
+local retreatCycle = 10             -- secondes entre deux passages
+local retreatThreatDist = 60000     -- m : distance max d'une menace
+local retreatHotAngle = 30          -- degrés : la menace est HOT en dessous
+local retreatColdAngle = 135        -- degrés : la menace est COLD au dessus
+local retreatHotPasses = 3          -- passages HOT de suite avant de déclencher
+local retreatClearPasses = 3        -- passages sans menace (ou menaces COLD) de suite avant le retour au poste
+local retreatTrackAge = 30          -- s : âge max d'une piste radar
+local retreatLeg1Time = 180         -- s : durée de la fuite à l'opposé de la menace
+local retreatNoRefugeDist = 50000   -- m : prolongement de l'axe de fuite si aucun refuge
+local retreatMaxRefugeDist = 150000 -- m : un refuge plus loin que ça (du WP1 de fuite) est ignoré
+local retreatMinRunway = 2400       -- m : longueur de piste mini pour une "grosse base"
+local retreatAnnounceDist = 50000   -- m : joueur/client du même camp à moins de cette distance => reçoit les annonces
+local retreatPlayerDist = 5000      -- m : joueur très proche du tanker => préavis 10 s puis 5 s, manoeuvre retardée
+local retreatPlayerDelay = 10       -- s : retard de la manoeuvre si un joueur est proche
+local retreatOrbitSpeed = 160       -- m/s : vitesse de l'orbite au refuge (bornée par la vitesse max du type)
 local retreatFighterAttr = { "Fighters", "Multirole fighters", "Interceptors" }
-local retreatTestMenu = true      -- TEST : menu F10 "DCE test retreat" (repli simulé pour tous les tankers/AWACS du camp)
-local retreatTestDuration = 600   -- s : durée d'un repli simulé (10 min)
-local retreatReliefMargin = 300   -- s : fin de service passée ou à moins de 5 min => l'avion rentre à sa base
+local retreatTestMenu = false       -- true : menu F10 "DCE test retreat" (repli simulé pour tous les tankers/AWACS du camp)
+local retreatTestDuration = 600     -- s : durée d'un repli simulé (10 min)
+local retreatReliefMargin = 300     -- s : fin de service passée ou à moins de 5 min => l'avion rentre à sa base
 -- ======================================================================
 
 local retTag = "DCE_RETREAT "
@@ -2767,13 +2771,15 @@ local function retBuildRetreat(gp, unit, role, th, fn, toBase)
 
 	-- refuge le plus proche du WP1, hors du côté de la menace (vu depuis l'avion)
 	local best, bestD = nil, nil
-	local nRef, nExcl = 0, 0
+	local nRef, nExcl, nFar = 0, 0, 0
 	for _, r in ipairs(retFindRefuges(sideName, sideNum)) do
 		nRef = nRef + 1
 		local ang = retAngle(r.x - ax, r.y - ay, th.x - ax, th.y - ay)
 		if ang == nil or ang >= 90 then
 			local d = retDist(r.x, r.y, wp1x, wp1y)
-			if not bestD or d < bestD then
+			if d > retreatMaxRefugeDist then
+				nFar = nFar + 1
+			elseif not bestD or d < bestD then
 				best, bestD = r, d
 			end
 		else
@@ -2787,7 +2793,8 @@ local function retBuildRetreat(gp, unit, role, th, fn, toBase)
 		refugeTxt = best.kind .. " a " .. retFmt(bestD / 1000) .. " km du WP1"
 	else
 		wp2x, wp2y = wp1x + fx * retreatNoRefugeDist, wp1y + fy * retreatNoRefugeDist
-		refugeTxt = "AUCUN REFUGE (" .. nRef .. " connus, " .. nExcl .. " du cote de la menace) : axe de fuite prolonge"
+		refugeTxt = "AUCUN REFUGE (" .. nRef .. " connus, " .. nExcl .. " du cote de la menace, " .. nFar ..
+			" a plus de " .. retFmt(retreatMaxRefugeDist / 1000) .. " km) : axe de fuite prolonge"
 	end
 
 	-- WP0 : commandes (balise, radio, EPLRS...) toujours ; AWACS : sa tâche aussi, le radar tourne pendant toute la fuite
@@ -2885,11 +2892,46 @@ end
 
 --==================== ACTIONS (mode ON) ====================
 
--- annonce du repli ; POUR L'INSTANT à tout le camp
--- (plus tard : uniquement aux joueurs proches du ravitailleur concerné, c'est ici qu'il faudra changer)
+-- envoie un texte aux joueurs/clients du camp à moins de maxDist du tanker/AWACS ; retourne la liste des noms
+local function retTellNear(sideNum, gp, text, maxDist)
+	local names = {}
+	local u = gp and gp:isExist() and retLeader(gp)
+	if not u then return names end
+	local p = u:getPoint()
+	for _, pUnit in ipairs(coalition.getPlayers(sideNum) or {}) do
+		if pUnit and pUnit:isExist() then
+			local pp = pUnit:getPoint()
+			if retDist(pp.x, pp.z, p.x, p.z) <= maxDist then
+				local ok, err = pcall(trigger.action.outTextForUnit, pUnit:getID(), text, 15)
+				if ok then
+					names[#names + 1] = tostring(pUnit:getPlayerName())
+				else
+					retLog("ERROR annonce a '" .. tostring(pUnit:getPlayerName()) .. "' : " .. tostring(err))
+				end
+			end
+		end
+	end
+	return names
+end
+
+-- annonce du repli / retour : uniquement aux joueurs proches du tanker/AWACS concerné
 local function retAnnounce(sideNum, gp, text)
-	trigger.action.outTextForCoalition(sideNum, text, 15)
-	retLog("ANNONCE camp " .. tostring(CoalitionIdToName[sideNum]) .. " : " .. text)
+	local names = retTellNear(sideNum, gp, text, retreatAnnounceDist)
+	retLog("ANNONCE camp " .. tostring(CoalitionIdToName[sideNum]) .. " a " .. #names .. " joueur(s) a moins de " ..
+		retFmt(retreatAnnounceDist / 1000) ..
+		" km" .. (#names > 0 and (" (" .. table.concat(names, ", ") .. ")") or "") ..
+		" : " .. text)
+end
+
+-- rappel "dans 5 s" aux joueurs encore très proches du tanker (planifié par retStartRetreat)
+local function retWarnLast(arg)
+	local ok, err = pcall(function()
+		local gp = Group.getByName(arg[1])
+		local names = retTellNear(arg[2], gp, arg[3] .. ": breaking off in " .. arg[4] .. " seconds", retreatPlayerDist)
+		retLog("PREAVIS '" .. arg[1] .. "' : rappel dans " .. arg[4] .. " s a " .. #names .. " joueur(s)")
+	end)
+	if not ok then retLog("ERROR preavis : " .. tostring(err)) end
+	return nil
 end
 
 local retCheck -- déclarée ici, définie plus bas (retCheckBody la replanifie)
@@ -2960,6 +3002,11 @@ local function retCheckBody(arg)
 	local capDiff = math.abs(retCap(v.x, v.z) - retCap(wx - p.x, wy - p.z)) % 360
 	if capDiff > 180 then capDiff = 360 - capDiff end
 	local problem = noTask or (string.find(verdict, "PROBLEME", 1, true) and capDiff > 45)
+	-- un avion encore en virage (ou qui vient de finir son virage) n'est pas "en faute" : on ne le dit PROBLEME que
+	-- lorsque la décision de repose est possible (contrôle +90 s)
+	if string.find(verdict, "NE SE RAPPROCHE", 1, true) and not (problem and mission) then
+		verdict = "EN VIRAGE avant de se rapprocher " .. target .. " (OK)"
+	end
 
 	retLog("CHECK " .. label .. " '" .. gpName .. "' : " .. verdict ..
 		" | dist " .. retFmt(d / 1000) .. " km (depart " .. retFmt(d0 / 1000) .. " km)" ..
@@ -3132,16 +3179,16 @@ local function retStartRetreat(gp, unit, role, best, now, forcedUntil)
 
 	-- joueur de notre camp proche du tanker : prévenu, et la manoeuvre attend un peu
 	local delay = 0
-	local p = unit:getPoint()
-	for _, pUnit in ipairs(coalition.getPlayers(sideNum) or {}) do
-		if pUnit and pUnit:isExist() then
-			local pp = pUnit:getPoint()
-			if retDist(pp.x, pp.z, p.x, p.z) <= retreatPlayerDist then
-				trigger.action.outTextForUnit(pUnit:getID(), callsign .. ": enemy fighters inbound, breaking off in " ..
-					retreatPlayerDelay .. " seconds, disconnect now", 15)
-				retLog("JOUEUR '" .. tostring(pUnit:getPlayerName()) .. "' proche de '" .. gpName .. "' : prevenu")
-				delay = retreatPlayerDelay
-			end
+	local near = retTellNear(sideNum, gp, callsign .. ": enemy fighters inbound, breaking off in " ..
+		retreatPlayerDelay .. " seconds, disconnect now", retreatPlayerDist)
+	if #near > 0 then
+		delay = retreatPlayerDelay
+		retLog("PREAVIS '" ..
+			gpName .. "' : " .. #near .. " joueur(s) a moins de " .. retFmt(retreatPlayerDist / 1000) ..
+			" km (" .. table.concat(near, ", ") .. ") : manoeuvre dans " .. delay .. " s")
+		-- rappel 5 s avant la manoeuvre
+		if delay > 5 then
+			timer.scheduleFunction(retWarnLast, { gpName, sideNum, callsign, 5 }, timer.getTime() + delay - 5)
 		end
 	end
 
@@ -3560,7 +3607,8 @@ local function airRetreat()
 end
 
 retLog("CONFIG chargement : mode=" .. tostring(DCE_AIR_RETREAT) .. " debug=" .. tostring(DCE_AIR_RETREAT_DEBUG) ..
-	" cycle=" .. retreatCycle .. "s distance=" .. retFmt(retreatThreatDist / 1000) .. "km HOT<" .. retreatHotAngle ..
+	" cycle=" .. retreatCycle .. "s distance=" .. retFmt(retreatThreatDist / 1000) .. "km refuge<=" ..
+	retFmt(retreatMaxRefugeDist / 1000) .. "km HOT<" .. retreatHotAngle ..
 	"deg x" .. retreatHotPasses .. " COLD>=" .. retreatColdAngle .. "deg fuite=" .. retreatLeg1Time ..
 	"s retour apres " .. retreatClearPasses .. " passages calmes")
 if DCE_AIR_RETREAT_DEBUG then
@@ -3572,8 +3620,7 @@ if DCE_AIR_RETREAT_DEBUG then
 	end
 end
 
-
-	--/************************************************************************************************
+	--/AIR RETREAT************************************************************************************************AIR RETREAT
 
 
 local eventsSurvey2 = {
