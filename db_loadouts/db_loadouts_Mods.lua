@@ -4,11 +4,12 @@
 
 
 if not versionDCE then versionDCE = {} end
-versionDCE["db_loadouts/db_loadouts_Mods.lua"] = "1.3.204"
+versionDCE["db_loadouts/db_loadouts_Mods.lua"] = "1.3.205"
 
 -- modification M66_a		add Runway Attack
 -- modification M65_a		add AirGroundAttackTask Mbot s file
 
+-- V205 - F-8E Crusader Mod and F-111C update
 -- V204 - Mig-17F Fuel tanks
 -- V203 - F-111C update
 -- V202 - New UH2 SH2 
@@ -2410,6 +2411,740 @@ db_loadouts = {
 					fuel = 2600,
 					flare = 0,
 					chaff = 0,
+					gun = 100,
+				},
+			},
+		},
+	},
+	["F-8E-Crusader"] = {
+		["Fighter Sweep"] = {
+			["Fighter Sweep - NAM - Air to Air - AIM-9J*4"] = {
+				self_escort = true,
+				attributes =  { },
+				code_loadout =  { "All" },
+								range = 370000,
+				firepower = 1,
+				vCruise = 245,
+				vAttack = 277.5,
+				hCruise = 5486.4,
+				hAttack = 5487,
+				sortie_rate = 6,
+				standoff = 40000,
+				stores = {
+					pylons = {
+				[1] = {
+					["CLSID"] = "{F8E-Y-L-AIM9J-R}",
+					["num"] = 4,
+				},
+				[2] = {
+					["CLSID"] = "{F8E-Y-U-AIM9B-R}",
+					["num"] = 2,
+				},
+				[3] = {
+					["CLSID"] = "{F8E-Y-U-AIM9J-L}",
+					["num"] = 1,
+				},
+				[4] = {
+					["CLSID"] = "{F8E-Y-L-AIM9J-L}",
+					["num"] = 3,
+				},
+				},				
+					fuel = 4158.08,
+					flare = 30,
+					chaff = 30,
+					gun = 100,
+				},	
+			},
+		},
+		Escort = {
+			["Escort - Crusader"] = {
+				attributes =  { },
+				code_loadout =  { "All" },
+								range = 1600000,
+				firepower = 1,
+				vCruise = 245,
+				standoff = 80000,
+				sortie_rate = 6,
+				stores = {
+					pylons = {
+				[1] = {
+					["CLSID"] = "{F8E-Y-L-AIM9J-R}",
+					["num"] = 4,
+				},
+				[2] = {
+					["CLSID"] = "{F8E-Y-U-AIM9B-R}",
+					["num"] = 2,
+				},
+				[3] = {
+					["CLSID"] = "{F8E-Y-U-AIM9J-L}",
+					["num"] = 1,
+				},
+				[4] = {
+					["CLSID"] = "{F8E-Y-L-AIM9J-L}",
+					["num"] = 3,
+				},
+					},				
+					fuel = 4158.08,
+					flare = 30,
+					chaff = 30,
+					gun = 100,
+				},	
+			},
+		},
+		CAP = {
+			["CAP - Crusader"] = {
+				attributes =  {"CV CAP"},
+				code_loadout =  { "All" },
+								range = 370000,
+				firepower = 1,
+				vCruise = 245,
+				vAttack = 277.5,
+				hCruise = 5486.4,
+				hAttack = 5487,
+				standoff = 80000,
+				tStation = 1800,
+				sortie_rate = 6,
+				stores = {
+					pylons = {
+				[1] = {
+					["CLSID"] = "{F8E-Y-L-AIM9J-R}",
+					["num"] = 4,
+				},
+				[2] = {
+					["CLSID"] = "{F8E-Y-U-AIM9B-R}",
+					["num"] = 2,
+				},
+				[3] = {
+					["CLSID"] = "{F8E-Y-U-AIM9J-L}",
+					["num"] = 1,
+				},
+				[4] = {
+					["CLSID"] = "{F8E-Y-L-AIM9J-L}",
+					["num"] = 3,
+				},
+				},
+					fuel = 4158.08,
+					flare = 30,
+					chaff = 30,
+					gun = 100,
+			},
+		},
+		Intercept = {
+			["Intercept - Crusader"] = {
+				attributes =  { },
+				code_loadout =  { "All" },
+								range = 300000,
+				firepower = 1,
+				sortie_rate = 6,
+				stores = {
+					pylons = {
+				[1] = {
+					["CLSID"] = "{F8E-Y-L-AIM9J-R}",
+					["num"] = 4,
+				},
+				[2] = {
+					["CLSID"] = "{F8E-Y-U-AIM9B-R}",
+					["num"] = 2,
+				},
+				[3] = {
+					["CLSID"] = "{F8E-Y-U-AIM9J-L}",
+					["num"] = 1,
+				},
+				[4] = {
+					["CLSID"] = "{F8E-Y-L-AIM9J-L}",
+					["num"] = 3,
+				},
+					},
+					fuel = 4158.08,
+					flare = 30,
+					chaff = 30,
+					gun = 100,
+				},
+			},
+		},
+		Strike = {
+			["NAM - Air to Ground - AIM-9J*2 - Zuni*16"] = {
+				minscore = 0.3,
+				support = {
+					SEAD = true,
+					Escort = true,
+					["Escort Jammer"] = true,
+				},
+				attributes =  { "soft", "Parked Aircraft", "SAM" },
+				country = {
+					[1] = "USA",
+				},
+				code_loadout =  { "NAM" },
+				weaponType = "rockets",
+				expend = "All",
+								night = false,
+				adverseWeather = false,
+				range = 600000,
+				firepower = 0.5,
+				vCruise = 200,
+				vAttack = 350,
+				hCruise = 4500,
+				hAttack = 4500,
+				LDSD = true,
+				sortie_rate = 8,
+				stores = {
+					pylons = {
+				[1] = {
+					["CLSID"] = "{F8E-W-8-ZUNI}",
+					["num"] = 6,
+				},
+				[2] = {
+					["CLSID"] = "{F8E-W-8-ZUNI}",
+					["num"] = 5,
+				},
+				[3] = {
+					["CLSID"] = "{AIM-9J}",
+					["num"] = 2,
+				},
+				[4] = {
+					["CLSID"] = "{AIM-9J}",
+					["num"] = 1,
+				},
+					},
+					fuel = 4158.08,
+					flare = 30,
+					chaff = 30,
+					gun = 100,
+				},
+			},
+			["NAM - Air to Ground - AIM-9J*2 - Rockets*76"] = {
+				minscore = 0.3,
+				support = {
+					SEAD = true,
+					Escort = true,
+					["Escort Jammer"] = true,
+				},
+				attributes =  { "soft", "Parked Aircraft", "SAM" },
+				country = {
+					[1] = "USA",
+				},
+				code_loadout =  { "NAM" },
+				weaponType = "rockets",
+				expend = "All",
+								night = false,
+				adverseWeather = false,
+				range = 600000,
+				firepower = 0.5,
+				vCruise = 200,
+				vAttack = 350,
+				hCruise = 4500,
+				hAttack = 4500,
+				LDSD = true,
+				sortie_rate = 8,
+				stores = {
+					pylons = {
+				[1] = {
+					["CLSID"] = "{F8E-W-38-FFAR}",
+					["num"] = 6,
+				},
+				[2] = {
+					["CLSID"] = "{F8E-W-38-FFAR}",
+					["num"] = 5,
+				},
+				[3] = {
+					["CLSID"] = "{AIM-9J}",
+					["num"] = 2,
+				},
+				[4] = {
+					["CLSID"] = "{AIM-9J}",
+					["num"] = 1,
+				},
+					},
+					fuel = 4158.08,
+					flare = 30,
+					chaff = 30,
+					gun = 100,
+				},
+			},			
+			["NAM - Air to Ground - AIM-9J*2 - Mk-83*4"] = {
+				minscore = 0.3,
+				support = {
+					SEAD = true,
+					Escort = true,
+					["Escort Jammer"] = true,
+				},
+				attributes =  { "Bridges", "Structure" },
+				country = {
+					[1] = "USA",
+				},
+				code_loadout =  { "NAM" },
+				weaponType = "Bombs",
+				expend = "All",
+								night = false,
+				adverseWeather = false,
+				range = 1600000,
+				firepower = 0.5,
+				vCruise = 200,
+				vAttack = 350,
+				hCruise = 4500,
+				hAttack = 4500,
+				sortie_rate = 6,
+				stores = {
+					pylons = {
+				[1] = {
+					["CLSID"] = "{F8E-W-2-MK83}",
+					["num"] = 6,
+					["settings"] = {
+						["00_prfx_arm_delay_ctrl_M904E4"] = 4,
+						["00_prfx_function_delay_ctrl_M904E4"] = 0,
+						["01_prfx_arm_delay_ctrl_M905"] = 4,
+						["01_prfx_function_delay_ctrl_M905"] = 0,
+						["NFP_PRESID"] = "MDRN_B_A_GPLD",
+						["NFP_PRESVER"] = 2,
+						["NFP_VIS_DrawArgNo_57"] = 0,
+						["NFP_fuze_type_nose"] = "M904E4",
+						["NFP_fuze_type_tail"] = "M905",
+					},
+				},
+				[2] = {
+					["CLSID"] = "{F8E-W-2-MK83}",
+					["num"] = 5,
+					["settings"] = {
+						["00_prfx_arm_delay_ctrl_M904E4"] = 4,
+						["00_prfx_function_delay_ctrl_M904E4"] = 0,
+						["01_prfx_arm_delay_ctrl_M905"] = 4,
+						["01_prfx_function_delay_ctrl_M905"] = 0,
+						["NFP_PRESID"] = "MDRN_B_A_GPLD",
+						["NFP_PRESVER"] = 2,
+						["NFP_VIS_DrawArgNo_57"] = 0,
+						["NFP_fuze_type_nose"] = "M904E4",
+						["NFP_fuze_type_tail"] = "M905",
+					},
+				},
+				[3] = {
+					["CLSID"] = "{AIM-9J}",
+					["num"] = 2,
+				},
+				[4] = {
+					["CLSID"] = "{AIM-9J}",
+					["num"] = 1,
+				},
+					},
+					fuel = 4158.08,
+					flare = 30,
+					chaff = 30,
+					gun = 100,
+				},
+			},
+			["NAM - Air to Ground - AIM-9J*2 - Mk-84 Chute*2"] = {
+				minscore = 0.3,
+				support = {
+					SEAD = true,
+					Escort = true,
+					["Escort Jammer"] = true,
+				},
+				attributes =  { "Bridges", "Structure" },
+				country = {
+					[1] = "USA",
+				},
+				code_loadout =  { "NAM" },
+				weaponType = "Bombs",
+				expend = "All",
+								night = false,
+				adverseWeather = false,
+				range = 1600000,
+				firepower = 0.5,
+				vCruise = 200,
+				vAttack = 350,
+				hCruise = 4500,
+				hAttack = 100,
+				sortie_rate = 6,
+				stores = {
+					pylons = {
+				[1] = {
+					["CLSID"] = "{Mk_84AIR_GP}",
+					["num"] = 6,
+					["settings"] = {
+						["00_prfx_arm_delay_ctrl_M904E4"] = 4,
+						["00_prfx_function_delay_ctrl_M904E4"] = 0,
+						["01_prfx_arm_delay_ctrl_M905"] = 4,
+						["01_prfx_function_delay_ctrl_M905"] = 0,
+						["NFP_PRESID"] = "MDRN_B_A_GPHD",
+						["NFP_PRESVER"] = 2,
+						["NFP_fuze_type_nose"] = "M904E4",
+						["NFP_fuze_type_tail"] = "M905",
+					},
+				},
+				[2] = {
+					["CLSID"] = "{Mk_84AIR_GP}",
+					["num"] = 5,
+					["settings"] = {
+						["00_prfx_arm_delay_ctrl_M904E4"] = 4,
+						["00_prfx_function_delay_ctrl_M904E4"] = 0,
+						["01_prfx_arm_delay_ctrl_M905"] = 4,
+						["01_prfx_function_delay_ctrl_M905"] = 0,
+						["NFP_PRESID"] = "MDRN_B_A_GPHD",
+						["NFP_PRESVER"] = 2,
+						["NFP_fuze_type_nose"] = "M904E4",
+						["NFP_fuze_type_tail"] = "M905",
+					},
+				},
+				[3] = {
+					["CLSID"] = "{AIM-9J}",
+					["num"] = 2,
+				},
+				[4] = {
+					["CLSID"] = "{AIM-9J}",
+					["num"] = 1,
+				},
+					},
+					fuel = 4158.08,
+					flare = 30,
+					chaff = 30,
+					gun = 100,
+				},
+			},			
+			["NAM - Air to Ground - AIM-9J*2 - Mk-81*12"] = {
+				minscore = 0.3,
+				support = {
+					SEAD = true,
+					Escort = true,
+					["Escort Jammer"] = true,
+				},
+				attributes =  { "soft", "Parked Aircraft", "SAM" },
+				country = {
+					[1] = "USA",
+				},
+				code_loadout =  { "NAM" },
+				weaponType = "Bombs",
+				expend = "All",
+								night = false,
+				adverseWeather = false,
+				range = 1600000,
+				firepower = 0.5,
+				vCruise = 200,
+				vAttack = 350,
+				hCruise = 4500,
+				hAttack = 4500,
+				sortie_rate = 6,
+				stores = {
+					pylons = {
+				[1] = {
+					["CLSID"] = "{F8E-W-6-MK81}",
+					["num"] = 6,
+					["settings"] = {
+						["00_prfx_arm_delay_ctrl_M904E4"] = 4,
+						["00_prfx_function_delay_ctrl_M904E4"] = 0,
+						["01_prfx_arm_delay_ctrl_M905"] = 4,
+						["01_prfx_function_delay_ctrl_M905"] = 0,
+						["NFP_PRESID"] = "MDRN_B_A_GPLD",
+						["NFP_PRESVER"] = 2,
+						["NFP_VIS_DrawArgNo_57"] = 0,
+						["NFP_fuze_type_nose"] = "M904E4",
+						["NFP_fuze_type_tail"] = "M905",
+					},
+				},
+				[2] = {
+					["CLSID"] = "{F8E-W-6-MK81}",
+					["num"] = 5,
+					["settings"] = {
+						["00_prfx_arm_delay_ctrl_M904E4"] = 4,
+						["00_prfx_function_delay_ctrl_M904E4"] = 0,
+						["01_prfx_arm_delay_ctrl_M905"] = 4,
+						["01_prfx_function_delay_ctrl_M905"] = 0,
+						["NFP_PRESID"] = "MDRN_B_A_GPLD",
+						["NFP_PRESVER"] = 2,
+						["NFP_VIS_DrawArgNo_57"] = 0,
+						["NFP_fuze_type_nose"] = "M904E4",
+						["NFP_fuze_type_tail"] = "M905",
+					},
+				},
+				[3] = {
+					["CLSID"] = "{AIM-9J}",
+					["num"] = 2,
+				},
+				[4] = {
+					["CLSID"] = "{AIM-9J}",
+					["num"] = 1,
+				},
+					},
+					fuel = 4158.08,
+					flare = 30,
+					chaff = 30,
+					gun = 100,
+				},
+			},
+			["NAM - Air to Ground - AIM-9J*2 - Mk-82*8"] = {
+				minscore = 0.3,
+				support = {
+					SEAD = true,
+					Escort = true,
+					["Escort Jammer"] = true,
+				},
+				attributes =  { "soft", "Parked Aircraft", "SAM" },
+				country = {
+					[1] = "USA",
+				},
+				code_loadout =  { "NAM" },
+				weaponType = "Bombs",
+				expend = "All",
+								night = false,
+				adverseWeather = false,
+				range = 1600000,
+				firepower = 0.5,
+				vCruise = 200,
+				vAttack = 350,
+				hCruise = 4500,
+				hAttack = 4500,
+				sortie_rate = 6,
+				stores = {
+					pylons = {
+				[1] = {
+					["CLSID"] = "{F8E-W-4-MK82}",
+					["num"] = 6,
+					["settings"] = {
+						["00_prfx_arm_delay_ctrl_M904E4"] = 4,
+						["00_prfx_function_delay_ctrl_M904E4"] = 0,
+						["01_prfx_arm_delay_ctrl_M905"] = 4,
+						["01_prfx_function_delay_ctrl_M905"] = 0,
+						["NFP_PRESID"] = "MDRN_B_A_GPLD",
+						["NFP_PRESVER"] = 2,
+						["NFP_VIS_DrawArgNo_57"] = 0,
+						["NFP_fuze_type_nose"] = "M904E4",
+						["NFP_fuze_type_tail"] = "M905",
+					},
+				},
+				[2] = {
+					["CLSID"] = "{F8E-W-4-MK82}",
+					["num"] = 5,
+					["settings"] = {
+						["00_prfx_arm_delay_ctrl_M904E4"] = 4,
+						["00_prfx_function_delay_ctrl_M904E4"] = 0,
+						["01_prfx_arm_delay_ctrl_M905"] = 4,
+						["01_prfx_function_delay_ctrl_M905"] = 0,
+						["NFP_PRESID"] = "MDRN_B_A_GPLD",
+						["NFP_PRESVER"] = 2,
+						["NFP_VIS_DrawArgNo_57"] = 0,
+						["NFP_fuze_type_nose"] = "M904E4",
+						["NFP_fuze_type_tail"] = "M905",
+					},
+				},
+				[3] = {
+					["CLSID"] = "{AIM-9J}",
+					["num"] = 2,
+				},
+				[4] = {
+					["CLSID"] = "{AIM-9J}",
+					["num"] = 1,
+				},
+					},
+					fuel = 4158.08,
+					flare = 30,
+					chaff = 30,
+					gun = 100,
+				},
+			},
+			["NAM - Air to Ground - AIM-9J*2 - Mk-81 Snakeye*12"] = {
+				minscore = 0.3,
+				support = {
+					SEAD = true,
+					Escort = true,
+					["Escort Jammer"] = true,
+				},
+				attributes =  { "soft", "Parked Aircraft", "SAM" },
+				country = {
+					[1] = "USA",
+				},
+				code_loadout =  { "NAM" },
+				weaponType = "Bombs",
+				expend = "All",
+								night = false,
+				adverseWeather = false,
+				range = 1600000,
+				firepower = 0.5,
+				vCruise = 200,
+				vAttack = 350,
+				hCruise = 4500,
+				hAttack = 100,
+				sortie_rate = 6,
+				stores = {
+					pylons = {
+				[1] = {
+					["CLSID"] = "{F8E-W-6-MK81SE}",
+					["num"] = 6,
+					["settings"] = {
+						["00_prfx_arm_delay_ctrl_M904E4"] = 4,
+						["00_prfx_function_delay_ctrl_M904E4"] = 0,
+						["01_prfx_arm_delay_ctrl_M905"] = 4,
+						["01_prfx_function_delay_ctrl_M905"] = 0,
+						["NFP_PRESID"] = "MDRN_B_A_GPHD",
+						["NFP_PRESVER"] = 2,
+						["NFP_VIS_DrawArgNo_57"] = 0,
+						["NFP_fuze_type_nose"] = "M904E4",
+						["NFP_fuze_type_tail"] = "M905",
+					},
+				},
+				[2] = {
+					["CLSID"] = "{F8E-W-6-MK81SE}",
+					["num"] = 5,
+					["settings"] = {
+						["00_prfx_arm_delay_ctrl_M904E4"] = 4,
+						["00_prfx_function_delay_ctrl_M904E4"] = 0,
+						["01_prfx_arm_delay_ctrl_M905"] = 4,
+						["01_prfx_function_delay_ctrl_M905"] = 0,
+						["NFP_PRESID"] = "MDRN_B_A_GPHD",
+						["NFP_PRESVER"] = 2,
+						["NFP_VIS_DrawArgNo_57"] = 0,
+						["NFP_fuze_type_nose"] = "M904E4",
+						["NFP_fuze_type_tail"] = "M905",
+					},
+				},
+				[3] = {
+					["CLSID"] = "{AIM-9J}",
+					["num"] = 2,
+				},
+				[4] = {
+					["CLSID"] = "{AIM-9J}",
+					["num"] = 1,
+				},
+					},
+					fuel = 4158.08,
+					flare = 30,
+					chaff = 30,
+					gun = 100,
+				},
+			},
+			["NAM - Air to Ground - AIM-9J*2 - Mk-82 Snakeye*8"] = {
+				minscore = 0.3,
+				support = {
+					SEAD = true,
+					Escort = true,
+					["Escort Jammer"] = true,
+				},
+				attributes =  { "soft", "Parked Aircraft", "SAM" },
+				country = {
+					[1] = "USA",
+				},
+				code_loadout =  { "NAM" },
+				weaponType = "Bombs",
+				expend = "All",
+								night = false,
+				adverseWeather = false,
+				range = 1600000,
+				firepower = 0.5,
+				vCruise = 200,
+				vAttack = 350,
+				hCruise = 4500,
+				hAttack = 100,
+				sortie_rate = 6,
+				stores = {
+					pylons = {
+				[1] = {
+					["CLSID"] = "{F8E-W-4-MK82SE}",
+					["num"] = 6,
+					["settings"] = {
+						["00_prfx_arm_delay_ctrl_M904E4"] = 4,
+						["00_prfx_function_delay_ctrl_M904E4"] = 0,
+						["01_prfx_arm_delay_ctrl_M905"] = 4,
+						["01_prfx_function_delay_ctrl_M905"] = 0,
+						["NFP_PRESID"] = "MDRN_B_A_GPHD",
+						["NFP_PRESVER"] = 2,
+						["NFP_VIS_DrawArgNo_57"] = 0,
+						["NFP_fuze_type_nose"] = "M904E4",
+						["NFP_fuze_type_tail"] = "M905",
+					},
+				},
+				[2] = {
+					["CLSID"] = "{F8E-W-4-MK82SE}",
+					["num"] = 5,
+					["settings"] = {
+						["00_prfx_arm_delay_ctrl_M904E4"] = 4,
+						["00_prfx_function_delay_ctrl_M904E4"] = 0,
+						["01_prfx_arm_delay_ctrl_M905"] = 4,
+						["01_prfx_function_delay_ctrl_M905"] = 0,
+						["NFP_PRESID"] = "MDRN_B_A_GPHD",
+						["NFP_PRESVER"] = 2,
+						["NFP_VIS_DrawArgNo_57"] = 0,
+						["NFP_fuze_type_nose"] = "M904E4",
+						["NFP_fuze_type_tail"] = "M905",
+					},
+				},
+				[3] = {
+					["CLSID"] = "{AIM-9J}",
+					["num"] = 2,
+				},
+				[4] = {
+					["CLSID"] = "{AIM-9J}",
+					["num"] = 1,
+				},
+					},
+					fuel = 4158.08,
+					flare = 30,
+					chaff = 30,
+					gun = 100,
+				},
+			},			
+		},
+		["Runway Attack"] = {
+			["RAttack NAM - Air to Ground - AIM-9J*2 - Mk-82 Snakeye*8"] = {
+				minscore = 0.3,
+				support = {
+					Escort = true,
+					SEAD = true,
+				},
+				attributes =  { "Runway" },
+				code_loadout =  { "All" },
+				weaponType = "Bombs",
+				expend = "All",
+				night = true,
+				adverseWeather = true,
+				range = 200000,
+				firepower = 1,
+				vCruise = 245,
+				vAttack = 277.5,
+				hCruise = 9100,
+				hAttack = 100,
+				LDSD = true,
+				sortie_rate = 6,
+				stores = {
+					pylons = {
+				[1] = {
+					["CLSID"] = "{F8E-W-4-MK82SE}",
+					["num"] = 6,
+					["settings"] = {
+						["00_prfx_arm_delay_ctrl_M904E4"] = 4,
+						["00_prfx_function_delay_ctrl_M904E4"] = 0,
+						["01_prfx_arm_delay_ctrl_M905"] = 4,
+						["01_prfx_function_delay_ctrl_M905"] = 0,
+						["NFP_PRESID"] = "MDRN_B_A_GPHD",
+						["NFP_PRESVER"] = 2,
+						["NFP_VIS_DrawArgNo_57"] = 0,
+						["NFP_fuze_type_nose"] = "M904E4",
+						["NFP_fuze_type_tail"] = "M905",
+					},
+				},
+				[2] = {
+					["CLSID"] = "{F8E-W-4-MK82SE}",
+					["num"] = 5,
+					["settings"] = {
+						["00_prfx_arm_delay_ctrl_M904E4"] = 4,
+						["00_prfx_function_delay_ctrl_M904E4"] = 0,
+						["01_prfx_arm_delay_ctrl_M905"] = 4,
+						["01_prfx_function_delay_ctrl_M905"] = 0,
+						["NFP_PRESID"] = "MDRN_B_A_GPHD",
+						["NFP_PRESVER"] = 2,
+						["NFP_VIS_DrawArgNo_57"] = 0,
+						["NFP_fuze_type_nose"] = "M904E4",
+						["NFP_fuze_type_tail"] = "M905",
+					},
+				},
+				[3] = {
+					["CLSID"] = "{AIM-9J}",
+					["num"] = 2,
+				},
+				[4] = {
+					["CLSID"] = "{AIM-9J}",
+					["num"] = 1,
+				},
+					},
+					fuel = 4158.08,
+					flare = 30,
+					chaff = 30,
 					gun = 100,
 				},
 			},
@@ -5647,14 +6382,10 @@ db_loadouts = {
 				stores = {
 					pylons = {
 				[1] = {
-					["CLSID"] = "{F111C_ELINT}",
-					["num"] = 12,
-				},
-				[2] = {
 					["CLSID"] = "{F111C_FLIR}",
 					["num"] = 11,
 				},
-				[3] = {
+				[2] = {
 					["CLSID"] = "{HB_F4E_MK-82_Snakeye_6x}",
 					["num"] = 9,
 					["settings"] = {
@@ -5669,7 +6400,7 @@ db_loadouts = {
 						["NFP_fuze_type_tail"] = "M905",
 					},
 				},
-				[4] = {
+				[3] = {
 					["CLSID"] = "{HB_F4E_MK-82_Snakeye_6x}",
 					["num"] = 8,
 					["settings"] = {
@@ -5684,7 +6415,7 @@ db_loadouts = {
 						["NFP_fuze_type_tail"] = "M905",
 					},
 				},
-				[5] = {
+				[4] = {
 					["CLSID"] = "{HB_F4E_MK-82_Snakeye_6x}",
 					["num"] = 5,
 					["settings"] = {
@@ -5699,7 +6430,7 @@ db_loadouts = {
 						["NFP_fuze_type_tail"] = "M905",
 					},
 				},
-				[6] = {
+				[5] = {
 					["CLSID"] = "{HB_F4E_MK-82_Snakeye_6x}",
 					["num"] = 4,
 					["settings"] = {
@@ -5714,36 +6445,20 @@ db_loadouts = {
 						["NFP_fuze_type_tail"] = "M905",
 					},
 				},
-				[7] = {
-					["CLSID"] = "{Mk_83AIR}",
+				[6] = {
+					["CLSID"] = "<CLEAN>",
 					["num"] = 7,
-					["settings"] = {
-						["00_prfx_arm_delay_ctrl_M904E4"] = 4,
-						["00_prfx_function_delay_ctrl_M904E4"] = 0,
-						["01_prfx_arm_delay_ctrl_M905"] = 4,
-						["01_prfx_function_delay_ctrl_M905"] = 0,
-						["NFP_PRESID"] = "MDRN_B_A_GPHD",
-						["NFP_PRESVER"] = 2,
-						["NFP_fuze_type_nose"] = "M904E4",
-						["NFP_fuze_type_tail"] = "M905",
-					},
+				},
+				[7] = {
+					["CLSID"] = "<CLEAN>",
+					["num"] = 6,
 				},
 				[8] = {
-					["CLSID"] = "{Mk_83AIR}",
-					["num"] = 6,
-					["settings"] = {
-						["00_prfx_arm_delay_ctrl_M904E4"] = 4,
-						["00_prfx_function_delay_ctrl_M904E4"] = 0,
-						["01_prfx_arm_delay_ctrl_M905"] = 4,
-						["01_prfx_function_delay_ctrl_M905"] = 0,
-						["NFP_PRESID"] = "MDRN_B_A_GPHD",
-						["NFP_PRESVER"] = 2,
-						["NFP_fuze_type_nose"] = "M904E4",
-						["NFP_fuze_type_tail"] = "M905",
-					},
+					["CLSID"] = "{F111C_ELINT}",
+					["num"] = 1,
 				},
 					},
-					fuel = 14860,
+					["fuel"] = 12631,
 					flare = 100,
 					chaff = 100,
 					gun = 100,
@@ -5772,14 +6487,10 @@ db_loadouts = {
 				stores = {
 					pylons = {
 				[1] = {
-					["CLSID"] = "{F111C_ELINT}",
-					["num"] = 12,
-				},
-				[2] = {
 					["CLSID"] = "{F111C_FLIR}",
 					["num"] = 11,
 				},
-				[3] = {
+				[2] = {
 					["CLSID"] = "{Mk_84AIR_GP}",
 					["num"] = 9,
 					["settings"] = {
@@ -5793,7 +6504,7 @@ db_loadouts = {
 						["NFP_fuze_type_tail"] = "M905",
 					},
 				},
-				[4] = {
+				[3] = {
 					["CLSID"] = "{Mk_84AIR_GP}",
 					["num"] = 8,
 					["settings"] = {
@@ -5807,7 +6518,7 @@ db_loadouts = {
 						["NFP_fuze_type_tail"] = "M905",
 					},
 				},
-				[5] = {
+				[4] = {
 					["CLSID"] = "{Mk_84AIR_GP}",
 					["num"] = 5,
 					["settings"] = {
@@ -5821,7 +6532,7 @@ db_loadouts = {
 						["NFP_fuze_type_tail"] = "M905",
 					},
 				},
-				[6] = {
+				[5] = {
 					["CLSID"] = "{Mk_84AIR_GP}",
 					["num"] = 4,
 					["settings"] = {
@@ -5835,7 +6546,7 @@ db_loadouts = {
 						["NFP_fuze_type_tail"] = "M905",
 					},
 				},
-				[7] = {
+				[6] = {
 					["CLSID"] = "{Mk_83AIR}",
 					["num"] = 7,
 					["settings"] = {
@@ -5849,7 +6560,7 @@ db_loadouts = {
 						["NFP_fuze_type_tail"] = "M905",
 					},
 				},
-				[8] = {
+				[7] = {
 					["CLSID"] = "{Mk_83AIR}",
 					["num"] = 6,
 					["settings"] = {
@@ -5863,8 +6574,26 @@ db_loadouts = {
 						["NFP_fuze_type_tail"] = "M905",
 					},
 				},
+				[8] = {
+					["CLSID"] = "{Mk_83AIR}",
+					["num"] = 2,
+					["settings"] = {
+						["00_prfx_arm_delay_ctrl_M904E4"] = 4,
+						["00_prfx_function_delay_ctrl_M904E4"] = 0,
+						["01_prfx_arm_delay_ctrl_M905"] = 4,
+						["01_prfx_function_delay_ctrl_M905"] = 0,
+						["NFP_PRESID"] = "MDRN_B_A_GPHD",
+						["NFP_PRESVER"] = 2,
+						["NFP_fuze_type_nose"] = "M904E4",
+						["NFP_fuze_type_tail"] = "M905",
 					},
-					fuel = 14860,
+				},
+				[9] = {
+					["CLSID"] = "{F111C_ELINT}",
+					["num"] = 1,
+				},
+					},
+					["fuel"] = 12631,
 					flare = 100,
 					chaff = 100,
 					gun = 100,
@@ -5891,14 +6620,10 @@ db_loadouts = {
 				stores = {
 					pylons = {
 				[1] = {
-					["CLSID"] = "{F111C_ELINT}",
-					["num"] = 12,
-				},
-				[2] = {
 					["CLSID"] = "{F111C_FLIR}",
 					["num"] = 11,
 				},
-				[3] = {
+				[2] = {
 					["CLSID"] = "{BRU41_6X_MK-82}",
 					["num"] = 9,
 					["settings"] = {
@@ -5913,7 +6638,7 @@ db_loadouts = {
 						["NFP_fuze_type_tail"] = "M905",
 					},
 				},
-				[4] = {
+				[3] = {
 					["CLSID"] = "{BRU41_6X_MK-82}",
 					["num"] = 8,
 					["settings"] = {
@@ -5928,7 +6653,7 @@ db_loadouts = {
 						["NFP_fuze_type_tail"] = "M905",
 					},
 				},
-				[5] = {
+				[4] = {
 					["CLSID"] = "{BRU41_6X_MK-82}",
 					["num"] = 5,
 					["settings"] = {
@@ -5943,7 +6668,7 @@ db_loadouts = {
 						["NFP_fuze_type_tail"] = "M905",
 					},
 				},
-				[6] = {
+				[5] = {
 					["CLSID"] = "{BRU41_6X_MK-82}",
 					["num"] = 4,
 					["settings"] = {
@@ -5958,7 +6683,7 @@ db_loadouts = {
 						["NFP_fuze_type_tail"] = "M905",
 					},
 				},
-				[7] = {
+				[6] = {
 					["CLSID"] = "{7A44FF09-527C-4B7E-B42B-3F111CFE50FB}",
 					["num"] = 7,
 					["settings"] = {
@@ -5973,7 +6698,7 @@ db_loadouts = {
 						["NFP_fuze_type_tail"] = "M905",
 					},
 				},
-				[8] = {
+				[7] = {
 					["CLSID"] = "{7A44FF09-527C-4B7E-B42B-3F111CFE50FB}",
 					["num"] = 6,
 					["settings"] = {
@@ -5988,8 +6713,27 @@ db_loadouts = {
 						["NFP_fuze_type_tail"] = "M905",
 					},
 				},
+				[8] = {
+					["CLSID"] = "{7A44FF09-527C-4B7E-B42B-3F111CFE50FB}",
+					["num"] = 2,
+					["settings"] = {
+						["00_prfx_arm_delay_ctrl_M904E4"] = 4,
+						["00_prfx_function_delay_ctrl_M904E4"] = 0,
+						["01_prfx_arm_delay_ctrl_M905"] = 4,
+						["01_prfx_function_delay_ctrl_M905"] = 0,
+						["NFP_PRESID"] = "MDRN_B_A_GPLD",
+						["NFP_PRESVER"] = 2,
+						["NFP_VIS_DrawArgNo_57"] = 0,
+						["NFP_fuze_type_nose"] = "M904E4",
+						["NFP_fuze_type_tail"] = "M905",
 					},
-					fuel = 14860,
+				},
+				[9] = {
+					["CLSID"] = "{F111C_ELINT}",
+					["num"] = 1,
+				},
+					},
+					["fuel"] = 12631,
 					flare = 100,
 					chaff = 100,
 					gun = 100,
@@ -6016,10 +6760,6 @@ db_loadouts = {
 				stores = {
 					pylons = {
 				[1] = {
-					["CLSID"] = "{F111C_ELINT}",
-					["num"] = 12,
-				},
-				[2] = {
 					["CLSID"] = "{AB8B8299-F1CC-4359-89B5-2172E0CF4A5A}",
 					["num"] = 9,
 					["settings"] = {
@@ -6034,7 +6774,7 @@ db_loadouts = {
 						["NFP_fuze_type_tail"] = "M905",
 					},
 				},
-				[3] = {
+				[2] = {
 					["CLSID"] = "{AB8B8299-F1CC-4359-89B5-2172E0CF4A5A}",
 					["num"] = 8,
 					["settings"] = {
@@ -6049,7 +6789,7 @@ db_loadouts = {
 						["NFP_fuze_type_tail"] = "M905",
 					},
 				},
-				[4] = {
+				[3] = {
 					["CLSID"] = "{AB8B8299-F1CC-4359-89B5-2172E0CF4A5A}",
 					["num"] = 5,
 					["settings"] = {
@@ -6064,7 +6804,7 @@ db_loadouts = {
 						["NFP_fuze_type_tail"] = "M905",
 					},
 				},
-				[5] = {
+				[4] = {
 					["CLSID"] = "{AB8B8299-F1CC-4359-89B5-2172E0CF4A5A}",
 					["num"] = 4,
 					["settings"] = {
@@ -6079,7 +6819,7 @@ db_loadouts = {
 						["NFP_fuze_type_tail"] = "M905",
 					},
 				},
-				[6] = {
+				[5] = {
 					["CLSID"] = "{7A44FF09-527C-4B7E-B42B-3F111CFE50FB}",
 					["num"] = 7,
 					["settings"] = {
@@ -6094,7 +6834,7 @@ db_loadouts = {
 						["NFP_fuze_type_tail"] = "M905",
 					},
 				},
-				[7] = {
+				[6] = {
 					["CLSID"] = "{7A44FF09-527C-4B7E-B42B-3F111CFE50FB}",
 					["num"] = 6,
 					["settings"] = {
@@ -6109,12 +6849,31 @@ db_loadouts = {
 						["NFP_fuze_type_tail"] = "M905",
 					},
 				},
-				[8] = {
+				[7] = {
 					["CLSID"] = "{F111C_FLIR}",
 					["num"] = 11,
 				},
+				[8] = {
+					["CLSID"] = "{7A44FF09-527C-4B7E-B42B-3F111CFE50FB}",
+					["num"] = 2,
+					["settings"] = {
+						["00_prfx_arm_delay_ctrl_M904E4"] = 4,
+						["00_prfx_function_delay_ctrl_M904E4"] = 0,
+						["01_prfx_arm_delay_ctrl_M905"] = 4,
+						["01_prfx_function_delay_ctrl_M905"] = 0,
+						["NFP_PRESID"] = "MDRN_B_A_GPLD",
+						["NFP_PRESVER"] = 2,
+						["NFP_VIS_DrawArgNo_57"] = 0,
+						["NFP_fuze_type_nose"] = "M904E4",
+						["NFP_fuze_type_tail"] = "M905",
 					},
-					fuel = 14860,
+				},
+				[9] = {
+					["CLSID"] = "{F111C_ELINT}",
+					["num"] = 1,
+				},
+					},
+					["fuel"] = 12631,
 					flare = 100,
 					chaff = 100,
 					gun = 100,

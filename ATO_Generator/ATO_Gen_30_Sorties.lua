@@ -135,6 +135,7 @@ end
 --(addSupportToDraft le decremente) ; ce n'est PAS le nombre demande. Le nombre demande est dans Multi.Group[k].NbPlane
 --(precis : une ligne par groupe et par tache), ou a defaut dans InitNbPlane (somme de toutes les taches du squad).
 --Retourne 0 si aucune demande MP ne correspond.
+--SAR_FALLBACK : un groupe demande en CSAR et remplace par un SAR (group.sarFallback) compte comme une demande SAR.
 function getMultiRequestedNb(sideName, squadName, planeType, task, mp_Data)
 
 	local total = 0
@@ -145,7 +146,8 @@ function getMultiRequestedNb(sideName, squadName, planeType, task, mp_Data)
 				and group.side == sideName
 				and (group.squad or group.unitName) == squadName
 				and (group.plane or group.PlaneType) == planeType
-				and group.task == task then
+				and (group.task == task
+					or (task == "SAR" and group.task == "CSAR" and group.sarFallback)) then
 
 				total = total + (group.NbPlane or 0)
 			end
@@ -157,6 +159,111 @@ function getMultiRequestedNb(sideName, squadName, planeType, task, mp_Data)
 	end
 
 	return total
+end
+
+-------------------------------------------------------------------------------------------------------
+--ESCALE DE RAVITAILLEMENT SUR FARP (helicopteres) + SAR_FALLBACK
+-------------------------------------------------------------------------------------------------------
+--HELI_CLIENT_RANGE_X2 : ancien comportement, la portee des helicos clients (MP) est doublee (FARP "occasionnels").
+--true = on garde (corrige : une seule fois par loadout, avant : x2 a chaque variante jour/nuit donc x4)
+--false = plus de bonus, seules les escales FARP allongent la portee.
+if HELI_CLIENT_RANGE_X2 == nil then HELI_CLIENT_RANGE_X2 = true end
+
+--SAR_FALLBACK : squads qui volent en SAR a la place du CSAR demande par un client. [side][squad] = true
+--(rempli par ATO_Gen_Main.lua a chaque passe, lu par processEligibleLoadout et AnnounceMpExtras)
+SarFallbackSquad = SarFallbackSquad or {}
+
+--true si le draft est celui d'un humain : MP = vol demande par un client (overideMP_A), solo = squad du joueur.
+--Un FARP humainOnly n'est utilisable que par un humain.
+function FarpHumainDraft(draftContext, unit)
+	if draftContext and draftContext.overideMP_A then return true end
+	if Multi and Multi.NbGroup and Multi.NbGroup >= 1 then return false end
+	return (unit and (unit.player or unit.client)) and true or false
+end
+
+--Cherche le FARP d'escale le plus proche de la cible : base -> FARP dans l'autonomie aller-retour (range * 2),
+--FARP -> cible dans la portee (range). Retourne le FARP et sa distance a la cible, ou nil et toTarget.
+--humain = false : les FARP humainOnly sont ignores.
+function FindStopoverFARP(sideName, basePoint, target, toTarget, range, humain)
+
+	local bestFarp = nil
+	local bestDist = toTarget
+
+	for farpN, farp in pairs((baseFARP and baseFARP[sideName]) or {}) do
+		if farp.x and farp.y and farp.inactive ~= true and (humain or not farp.humainOnly) then
+			if GetDistance(basePoint, farp) <= range * 2 then
+				local farpToTarget = GetDistance(farp, target)
+				if farpToTarget <= range and farpToTarget < bestDist then
+					bestFarp = farp
+					bestDist = farpToTarget
+				end
+			end
+		end
+	end
+
+	return bestFarp, bestDist
+end
+
+--Tronçons d'une route avec escale (waypoint LandRefuel). Un humain se pose au FARP a l'aller, et au retour si besoin :
+--  A = depart -> FARP, B = FARP -> cible -> retour jusqu'au point Split, puis Split -> FARP, C = FARP -> base.
+--Retourne A, B, C (m) ou nil si la route n'a pas d'escale.
+function RouteLegsViaFarp(route, farp)
+
+	local nbWp = #route
+	if nbWp < 4 then return nil end
+
+	local idx = nil
+	for n = 1, nbWp do
+		if route[n].id == "LandRefuel" then
+			idx = n
+			break
+		end
+	end
+
+	if not idx or idx >= nbWp - 1 then return nil end
+
+	local legA = 0
+	for n = 1, idx - 1 do
+		legA = legA + GetDistance(route[n], route[n + 1])
+	end
+
+	local legB = 0
+	for n = idx, nbWp - 2 do
+		legB = legB + GetDistance(route[n], route[n + 1])
+	end
+	legB = legB + GetDistance(route[nbWp - 1], farp)
+
+	local legC = GetDistance(farp, route[nbWp])
+
+	return legA, legB, legC
+end
+
+--Annonce dans le briefing (une seule fois par squad / tache / cible) : SAR a la place du CSAR, escale FARP.
+--A appeler quand le vol principal d'un client est ajoute a l'ATO (ATO_Gen_60_Package.lua).
+local mpExtraAnnounced = {}
+
+local function mpAddBriefing(line)
+	Briefing_text = Briefing_text or ""
+	if not string.find(Briefing_text, line, 1, true) then
+		Briefing_text = Briefing_text.."\n"..line.."\n \n"
+	end
+end
+
+function AnnounceMpExtras(draft)
+
+	if not draft or not draft.main_overideMP then return end
+
+	local key = tostring(draft.name).."|"..tostring(draft.task).."|"..tostring(draft.target_name)
+	if mpExtraAnnounced[key] then return end
+	mpExtraAnnounced[key] = true
+
+	if draft.task == "SAR" and SarFallbackSquad and SarFallbackSquad[draft.side] and SarFallbackSquad[draft.side][draft.name] then
+		mpAddBriefing("CSAR requested but no pilot can be reached: "..tostring(draft.name).." flies SAR instead.")
+	end
+
+	if draft.viaFARPName then
+		mpAddBriefing("Refuel stop for "..tostring(draft.name)..": land at "..tostring(draft.viaFARPName).." (waypoint LandRefuel) on the way out, and on the way back if needed.")
+	end
 end
 
 -- --packages collaboratifs
@@ -247,6 +354,7 @@ local function buildDraftSorties(
 			id = "DraftId"..draftId.."_id"..#draftSorties[sideName]+1,
 			rejected = {},
 			main_overideMP = draftContext.overideMP_A,
+			viaFARPName = draftContext.state.viaFARP and draftContext.state.viaFARP.name or nil,
 			remainingFirepower = draftContext.state.remainingFirepower,
 			firepowerContribution = firepowerContribution,
 			packageTarget = target.titleName,
@@ -476,6 +584,13 @@ function processEligibleLoadout(draftContext, sideName, task, target, target_nam
 				draftContext.overideMP_A = true
 			end
 
+			draftContext.clientPlayer = true
+		end
+
+		--SAR_FALLBACK : le client a demande un CSAR impossible (voir ATO_Gen_Main.lua) : ce squad vole en SAR pour lui.
+		--SarFallbackSquad n'est PAS dans multiPlaneSet : on ne touche donc ni a Multi.Target ni aux supports MP.
+		if task == "SAR" and SarFallbackSquad and SarFallbackSquad[sideName] and SarFallbackSquad[sideName][unit.name] then
+			draftContext.overideMP_A = true
 			draftContext.clientPlayer = true
 		end
 
@@ -741,26 +856,26 @@ function processEligibleLoadout(draftContext, sideName, task, target, target_nam
 						else
 							toTarget = GetDistance(airbasePoint, target)								--direct distance to target
 
-							if IsHelicopter[unit.type] and toTarget > currentLoadout.range then
-								for baseN, FARP in pairs(baseFARP[sideName]) do
-									local toFARP = GetDistance(airbasePoint, FARP)
+							draftContext.state.viaFARP = nil
 
-									if toFARP < (currentLoadout.range * 2) then
+							local rangeBase = currentLoadout.rangeOrig or currentLoadout.range		--portee d'origine du loadout (avant le x2 des helico client)
 
-										local farpToTarget = GetDistance(FARP, target)
-
-										if farpToTarget <= currentLoadout.range and farpToTarget < toTarget then
-											toTarget = farpToTarget
-											draftContext.state.viaFARP = FARP
-										end
-									end
+							if IsHelicopter[unit.type] and toTarget > rangeBase then
+								--escale de ravitaillement ; un FARP humainOnly n'est utilisable que par un humain (FarpHumainDraft)
+								local farpFound, farpDist = FindStopoverFARP(sideName, airbasePoint, target, toTarget, rangeBase, FarpHumainDraft(draftContext, unit))
+								if farpFound then
+									toTarget = farpDist
+									draftContext.state.viaFARP = farpFound
 								end
 							end
 						end
 
 						--augmente le rayon d'action pour les helico client (ils peuvent se ravitailler sur des FARP occasionel)
-						if draftContext.overideMP_A and IsHelicopter[unit.type] then
-							currentLoadout.range = currentLoadout.range *2
+						--HELI_CLIENT_RANGE_X2 : portee doublee des helicos clients (ancien comportement), appliquee UNE seule fois par loadout
+						if HELI_CLIENT_RANGE_X2 and draftContext.overideMP_A and IsHelicopter[unit.type] and not currentLoadout.rangeDoubled then
+							currentLoadout.rangeOrig = currentLoadout.range
+							currentLoadout.rangeDoubled = true
+							currentLoadout.range = currentLoadout.range * 2
 						end
 
 						if isDebugModeA3 then
@@ -855,7 +970,21 @@ function processEligibleLoadout(draftContext, sideName, task, target, target_nam
 					end
 
 					--if sortie route lenght is within range of aircraft-loadout
-					if draftContext.state.route and draftContext.state.route.lenght and draftContext.state.route.lenght <= currentLoadout.range * 2 and altiPass then
+					local routeLenOk = draftContext.state.route and draftContext.state.route.lenght and draftContext.state.route.lenght <= currentLoadout.range * 2
+
+					--escale FARP d'un humain : le ravitaillement coupe la route en troncons, chacun dans l'autonomie (aller-retour) du loadout
+					if not routeLenOk and draftContext.state.route and draftContext.state.route.lenght
+					and draftContext.state.viaFARP and FarpHumainDraft(draftContext, unit) then
+
+						local legA, legB, legC = RouteLegsViaFarp(draftContext.state.route, draftContext.state.viaFARP)
+						local budget = (currentLoadout.rangeOrig or currentLoadout.range) * 2
+
+						if legA and legA <= budget and legB <= budget and legC <= budget then
+							routeLenOk = true
+						end
+					end
+
+					if routeLenOk and altiPass then
 						if isDebugModeA3 then
 							debugLog("draftId"..draftId.." AtoG passe A_29_A After Range Condition | firepower.max: "..tostring(target.firepower.max).." / currentLoadout.firepower "..tostring(currentLoadout.firepower))
 						end

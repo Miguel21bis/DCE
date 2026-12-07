@@ -1020,6 +1020,7 @@ PayloadRestricted = makePayloadRestricted()
 -- dofile("../../../ScriptsMod."..VersionPackageICM.."/DC_UpdateOOBGround.lua")		-- add oob_ground in mission.coalition..... don't forget ^^
 Include("ATO_ThreatEvaluation.lua")
 Include("DC_UpdateOOBGround.lua")
+Include("DC_FixTacan.lua")
 
 
 if ArgTools == "KillTarget" then

@@ -2050,6 +2050,8 @@ local retreatMinRunway = 2400       -- m : longueur de piste mini pour une "gros
 local retreatAnnounceDist = 50000   -- m : joueur/client du même camp à moins de cette distance => reçoit les annonces
 local retreatPlayerDist = 5000      -- m : joueur très proche du tanker => préavis 10 s puis 5 s, manoeuvre retardée
 local retreatPlayerDelay = 10       -- s : retard de la manoeuvre si un joueur est proche
+local retreatInjectSpacing = 2      -- s : écart minimal entre deux injections de plan de vol (tous tankers/AWACS confondus)
+local retreatInjectMaxWait = 30     -- s : attente maximale dans la file d'injection
 local retreatOrbitSpeed = 160       -- m/s : vitesse de l'orbite au refuge (bornée par la vitesse max du type)
 local retreatFighterAttr = { "Fighters", "Multirole fighters", "Interceptors" }
 local retreatTestMenu = false       -- true : menu F10 "DCE test retreat" (repli simulé pour tous les tankers/AWACS du camp)
@@ -2067,6 +2069,7 @@ local retTrkState = {}      -- [camp|piste] = dernière raison logguée (log au 
 local retFighterByType = {} -- [typeName] = true/false
 local retRoleByType = {}    -- [typeName] = "TANKER" / "AWACS" / false
 local retRefugeLogged = {}  -- [camp] = true : liste des refuges déjà logguée une fois
+local retNextInject = 0     -- temps du prochain créneau libre pour injecter un plan de vol (file d'attente)
 
 local function retLog(txt)
 	env.info(retTag .. txt)
@@ -2892,6 +2895,19 @@ end
 
 --==================== ACTIONS (mode ON) ====================
 
+-- file d'attente des injections : réserve un créneau d'injection pas avant "want" (temps absolu) et au moins
+-- retreatInjectSpacing après la précédente injection réservée ; retourne le temps d'injection
+-- (priorite = true : on ne fait pas attendre cet avion, les suivants sont décalés après lui)
+local function retReserve(want, priorite)
+	local at = want
+	if not priorite then
+		if retNextInject > at then at = retNextInject end
+		if at - want > retreatInjectMaxWait then at = want + retreatInjectMaxWait end
+	end
+	if at + retreatInjectSpacing > retNextInject then retNextInject = at + retreatInjectSpacing end
+	return at
+end
+
 -- envoie un texte aux joueurs/clients du camp à moins de maxDist du tanker/AWACS ; retourne la liste des noms
 local function retTellNear(sideNum, gp, text, maxDist)
 	local names = {}
@@ -3059,7 +3075,8 @@ local function retExecRetreatBody(arg)
 
 	Controller.setTask(ctr, mission)
 	retLog("REPLI POSE '" .. gpName .. "' : route de repli envoyee a l'IA" ..
-		((st and st.execTries > 1) and (" (essai " .. st.execTries .. ")") or ""))
+		((st and st.execTries > 1) and (" (essai " .. st.execTries .. ")") or "") ..
+		((st and st.queued and st.queued > 0) and (" | file d'attente +" .. retFmt(st.queued) .. " s") or ""))
 	if st then
 		st.posed = true
 		st.leg1End = timer.getTime() + retreatLeg1Time -- la fuite compte à partir de la pose réelle
@@ -3192,18 +3209,67 @@ local function retStartRetreat(gp, unit, role, best, now, forcedUntil)
 		end
 	end
 
+	-- file d'attente : jamais deux plans de vol injectés au même instant (joueur proche = prioritaire, il a son préavis)
+	local nowT = timer.getTime()
+	local want = nowT + delay
+	local at = retReserve(want, #near > 0)
+	local queued = at - want
+	delay = at - nowT
+
 	local text = callsign .. ": enemy fighters inbound, retreating" .. ((not onStation) and ", RTB" or "")
 	local arg = { gpName, mission, sideNum, text, info.wp1x, info.wp1y, gid }
 	local st = retState[gid]
 	st.execArg = arg
-	st.execAt = timer.getTime() + delay
+	st.execAt = at
+	st.queued = queued
 	if delay <= 0 then
 		-- pose IMMEDIATE (essai du 04/12 : une pose planifiée "à l'instant même" n'a jamais été exécutée par DCS)
 		retExecRetreat(arg)
 	else
-		retLog("REPLI PROGRAMME '" .. gpName .. "' dans " .. delay .. " s (joueur proche)")
-		timer.scheduleFunction(retExecRetreat, arg, timer.getTime() + delay)
+		retLog("REPLI PROGRAMME '" .. gpName .. "' dans " .. retFmt(delay) .. " s (" ..
+			(#near > 0 and "joueur proche" or "") .. ((#near > 0 and queued > 0) and ", " or "") ..
+			(queued > 0 and ("file d'attente +" .. retFmt(queued) .. " s") or "") .. ")")
+		timer.scheduleFunction(retExecRetreat, arg, at)
 	end
+end
+
+-- injection du plan de retour (au poste ou à la base), éventuellement différée par la file d'attente
+local function retExecReturnBody(arg)
+	local gpName, mission, sideNum, callsign, onStation = arg[1], arg[2], arg[3], arg[4], arg[5]
+	local postX, postY, post2X, post2Y, gid, queued = arg[6], arg[7], arg[8], arg[9], arg[10], arg[11]
+	if gid and retState[gid] then
+		retLog("RESTORE '" .. gpName .. "' annule : une nouvelle menace a relance un repli entre-temps")
+		return
+	end
+	local gp = Group.getByName(gpName)
+	local u = gp and gp:isExist() and retLeader(gp)
+	local ctr = gp and gp:isExist() and gp:getController()
+	if not u or not ctr then
+		retLog("ERROR RESTORE '" .. gpName .. "' : " .. (u and "pas de controleur" or "groupe disparu avant l'injection"))
+		return
+	end
+	-- la route part de la position au moment de l'injection (la file d'attente a pu retarder)
+	local p = u:getPoint()
+	local pts = mission.params.route.points
+	pts[1].x, pts[1].y = p.x, p.z
+
+	Controller.setTask(ctr, mission)
+	retLog("RESTORE POSE '" .. gpName .. "' : route de retour envoyee a l'IA" ..
+		((queued and queued > 0) and (" | file d'attente +" .. retFmt(queued) .. " s") or ""))
+	retAnnounce(sideNum, gp, callsign .. (onStation and ": threat gone, back on station" or ": threat gone, RTB"))
+	-- contrôle du retour : l'avion doit se rapprocher de son poste et avoir une tâche en cours
+	if postX and postY then
+		local d0 = retDist(p.x, p.z, postX, postY)
+		timer.scheduleFunction(retCheck, { gpName, postX, postY, d0, "retour +90s",
+			onStation and "du poste" or "de la route vers la base", post2X,
+			post2Y, mission, false }, timer.getTime() + 90)
+	end
+end
+
+local function retExecReturn(arg)
+	local ok, err = xpcall(function() retExecReturnBody(arg) end, retErrorHandler)
+	if not ok then retLog("ERROR RESTORE injection : " .. tostring(err)) end
+	return nil
 end
 
 -- en repli : attend qu'il n'y ait plus de menace (ou qu'elles soient toutes COLD) autour de l'avion et de son poste
@@ -3298,20 +3364,15 @@ local function retWatchClear(gp, unit, st, threats, now)
 		return
 	end
 
-	local ctr = gp:getController()
-	if ctr then
-		Controller.setTask(ctr, mission)
-		retAnnounce(st.sideNum, gp,
-			st.callsign .. (onStation and ": threat gone, back on station" or ": threat gone, RTB"))
-		-- contrôle du retour : l'avion doit se rapprocher de son poste et avoir une tâche en cours
-		if st.postX and st.postY then
-			local d0 = retDist(p.x, p.z, st.postX, st.postY)
-			timer.scheduleFunction(retCheck, { st.name, st.postX, st.postY, d0, "retour +90s",
-				onStation and "du poste" or "de la route vers la base", st.post2X,
-				st.post2Y, mission, false }, timer.getTime() + 90)
-		end
+	-- file d'attente : jamais deux plans de vol injectés au même instant
+	local at = retReserve(now, false)
+	local arg = { st.name, mission, st.sideNum, st.callsign, onStation, st.postX, st.postY, st.post2X, st.post2Y, gid, at -
+	now }
+	if at - now <= 0 then
+		retExecReturn(arg)
 	else
-		retLog("ERROR RESTORE '" .. st.name .. "' : pas de controleur")
+		retLog("RESTORE PROGRAMME '" .. st.name .. "' dans " .. retFmt(at - now) .. " s (file d'attente)")
+		timer.scheduleFunction(retExecReturn, arg, at)
 	end
 end
 

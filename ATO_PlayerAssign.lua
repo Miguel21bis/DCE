@@ -30,6 +30,12 @@ local playable = {}
 PlayerAssignFailure = {}
 local tab_doublon = {}
 
+--SAR_FALLBACK : un slot SAR remplit une demande CSAR quand l'escadrille a ete basculee en SAR (group.sarFallback, voir ATO_Gen_Main.lua)
+local function taskMatches(slotTask, requestedTask, sarFallback)
+	if slotTask == requestedTask then return true end
+	return sarFallback == true and requestedTask == "CSAR" and slotTask == "SAR"
+end
+
 -- Tronque une chaine au milieu avec ".."
 local function truncateMiddle(str, maxLen)
 	if #str <= maxLen then return str end
@@ -127,22 +133,13 @@ for side, pack in pairs(ATO) do															--iterate through sides in ATO
 								end
 							end
 
-						elseif flight[f].task == "SAR" then							--if the task is intercept, check if there is an enemy strike with target in range of player interceptor
-							
-							local enemy = "blue"
-							if side == "blue" then
-								enemy = "red"
-							end
+						elseif flight[f].task == "SAR" then							--vol SAR : jouable par un client (MP), SAR_FALLBACK ou demande SAR directe
 
-							-- if not tab_doublon[flight[f].groupName] then
 							local uniqueFlightId = side .. "_" .. p .. "_" .. role .. "_" .. f
 
 							if not tab_doublon[uniqueFlightId] then
 
 								TrackPlayability(flight[f].playable, "playerAssign_SAR")			--track playabilty criterium has been met
-
-								
-								local existingIndex = tab_doublon[flight[f].groupName]
 
 								local newEntry = {
 									side = side,
@@ -158,7 +155,14 @@ for side, pack in pairs(ATO) do															--iterate through sides in ATO
 									task = flight[f].task or role,
 									id = flight[f].id,
 								}
+
 								tab_doublon[uniqueFlightId] = true
+
+								--AVANT : newEntry etait construit mais jamais insere dans playable -> un vol SAR n'etait jamais jouable.
+								--SAR_PLAYABLE_SOLO = true pour l'offrir aussi en solo (non teste, desactive par defaut).
+								if (Multi.NbGroup or 0) >= 1 or SAR_PLAYABLE_SOLO then
+									table.insert(playable, newEntry)
+								end
 							end
 
 						elseif flight[f].task == "CAP" then													--if the task is CAP, check if enemy aircraft will enter the CAP area when player is on station
@@ -274,11 +278,20 @@ TaskRefused = false
 if Multi.Group then
 	for i = 1, #Multi.Group do
 		Multi.Group[i].counted = nil
-		
+
 		PlayerAssignFailure[i] = {
+		id = i,
 		requestedPlane = Multi.Group[i].PlaneType,
 		requestedTask = Multi.Group[i].task,
 		requestedNb = Multi.Group[i].NbPlane,
+
+		--lus par PrintPlayerRejectionMP (ATO_Gen_00_Debug.lua)
+		side = Multi.Group[i].side,
+		unitName = Multi.Group[i].unitName,
+		baseShort = (AliasBaseName and AliasBaseName(Multi.Group[i].base or "")) or Multi.Group[i].base,
+		squadronShort = Multi.Group[i].unitName,
+		generatedTasksShort = Multi.Group[i].task,
+		sarFallback = Multi.Group[i].sarFallback,
 
 		foundFlights = 0,
 		foundAircraft = 0,
@@ -287,7 +300,7 @@ if Multi.Group then
 		bestAircraft = 0,
 
 		reason = nil,
-	}
+		}
 	end
 elseif SinglePlayer then
 
@@ -344,15 +357,14 @@ for _, slot in ipairs(playable) do
 						failData.bestFlight = slot.groupName
 					end
 
-					if slot.task == failData.requestedTask then
+					if taskMatches(slot.task, failData.requestedTask, failData.sarFallback) then
 						failData.foundAircraft = failData.foundAircraft + slot.number
 					end
 				end
 			end
 
-			-- if slot.type == requestGroup.PlaneType and not requestGroup.counted then
 			if slot.type == requestGroup.PlaneType
-				and slot.task == requestGroup.task
+				and taskMatches(slot.task, requestGroup.task, requestGroup.sarFallback)
 				and not requestGroup.counted then
                 
                 -- Initialise le quota restant si nécessaire
@@ -417,10 +429,19 @@ if multiBIS.NbGroup then
 	if multiBIS.Group then
 		AllCoopPossible = true
 		for k=1, #multiBIS.Group do
-			-- if multiBIS.Group[k].counted and multiBIS.Group[k].NotAssigned then
 			if multiBIS.Group[k].counted and multiBIS.Group[k].NotAssigned ~= nil and multiBIS.Group[k].NotAssigned <= 0 then
+				if PlayerAssignFailure[k] then
+					PlayerAssignFailure[k].satisfied = true		--groupe servi : PrintPlayerRejectionMP n'affiche que "OK"
+				end
 			else
 				AllCoopPossible = false
+
+				--SAR_FALLBACK : compte les passes ou ce groupe CSAR n'a pas ete servi (lu par ATO_Gen_Main.lua)
+				if multiBIS.Group[k].task == "CSAR" then
+					SarFallbackFails = SarFallbackFails or {}
+					local failKey = tostring(multiBIS.Group[k].side).."|"..tostring(multiBIS.Group[k].squad or multiBIS.Group[k].unitName)
+					SarFallbackFails[failKey] = (SarFallbackFails[failKey] or 0) + 1
+				end
 				if PlayerAssignFailure[k] then
 					PlayerAssignFailure[k].remaining = multiBIS.Group[k].NotAssigned or 0
 
@@ -434,7 +455,7 @@ if multiBIS.NbGroup then
 							if slot.type == multiBIS.Group[k].PlaneType then
 								foundPlane = true
 
-								if slot.task == multiBIS.Group[k].task then
+								if taskMatches(slot.task, multiBIS.Group[k].task, multiBIS.Group[k].sarFallback) then
 									foundTask = true
 								end
 							end
@@ -689,7 +710,7 @@ if #playable > 0 and AllCoopPossible then																--there are playable fl
 						print("##DCEM_PROMPT##flightoption")
 					end
 					
-					print(" -------------------------------------------------------> "..creaClientFlight[k].NbPlane.." "..creaClientFlight[k].PlaneType.." ("..creaClientFlight[k].side..") "..creaClientFlight[k].task)
+					print(" -------------------------------------------------------> "..creaClientFlight[k].NbPlane.." "..creaClientFlight[k].PlaneType.." ("..creaClientFlight[k].side..") "..creaClientFlight[k].task..(creaClientFlight[k].sarFallback and " -> SAR (no CSAR possible)" or ""))
 					if DCEM_MachineMode then
 						print("##DCEM_FLIGHTWISH##"..creaClientFlight[k].NbPlane.."|"..creaClientFlight[k].PlaneType.."|"..creaClientFlight[k].side.."|"..creaClientFlight[k].task)
 					end

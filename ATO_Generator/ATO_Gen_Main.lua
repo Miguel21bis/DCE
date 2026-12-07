@@ -919,12 +919,14 @@ for baseName, base in pairs(db_airbases) do
 
 	if (base.type and base.type == "FARP") or (type(baseName) == "string" and string.find(baseName, "FARP")) then
 		--get airbase position
-		local farpData = {																				--get the x-y coordinates of the airbase where the unit is located
+		local farpData = {
 			x = base.x,
 			y = base.y,
 			h = base.elevation,
 			BaseAirStart = base.BaseAirStart,
 			name = baseName,
+			humainOnly = base.humainOnly,		--FARP reserve aux humains (FindStopoverFARP) : jamais utilise comme escale par une IA
+			inactive = base.inactive,
 		}
 		-- ensure BaseFARP[side] exists before inserting (avoid nil when base.side missing or unexpected)
 		if base and base.side then
@@ -1184,6 +1186,159 @@ end
 
 RecomputeSelectedUnitSAR()
 
+-- ============================================================================
+-- SAR_FALLBACK : un client MP demande un CSAR impossible -> son escadrille vole en SAR
+-- ============================================================================
+--Quand : des la 1re passe si aucun CSAR n'est faisable pour l'escadrille (aucun pilote ejecte actif, hors de portee
+--meme avec une escale sur un FARP, au-dessus du plafond...), ou apres SAR_FALLBACK_AFTER_FAILS passes ou ce groupe CSAR n'a pas ete servi
+--(compteur SarFallbackFails, incremente par ATO_PlayerAssign.lua).
+--Conditions : l'escadrille a la tache SAR (et un loadout SAR) et il existe une cible SAR active sur SA base.
+--Effet : group.sarFallback = true + SarFallbackSquad[side][squad] = true ; lu par processEligibleLoadout (ATO_Gen_30_Sorties.lua),
+--getMultiRequestedNb, ATO_PlayerAssign.lua (le slot SAR remplit la demande CSAR) et AnnounceMpExtras (briefing).
+--SAR_FALLBACK = false : desactive tout (comportement d'avant).
+if SAR_FALLBACK == nil then SAR_FALLBACK = true end
+if SAR_FALLBACK_AFTER_FAILS == nil then SAR_FALLBACK_AFTER_FAILS = 2 end
+SarFallbackFails = SarFallbackFails or {}		--[side|squad] = nombre de passes ou le groupe CSAR n'a pas ete servi
+SarFallbackSquad = {}							--[side][squad] = true (remis a zero a chaque passe)
+
+local function sarLoadoutCountryOk(ltable, unit)
+	if ltable.country == nil then return true end
+	local unitCountry = string.lower(tostring(unit.country))
+	if type(ltable.country) == "string" then
+		return string.lower(ltable.country) == unitCountry or string.lower(ltable.country) == "all"
+	end
+	if type(ltable.country) == "table" then
+		for _, countryLabel in pairs(ltable.country) do
+			if string.lower(countryLabel) == unitCountry or string.lower(countryLabel) == "all" then return true end
+		end
+	end
+	return false
+end
+
+--true si l'escadrille peut atteindre au moins un pilote ejecte (meme regles de portee que processEligibleLoadout, en ligne droite)
+local function csarGroupPossible(sideName, unit)
+
+	local base = db_airbases[unit.base]
+	if not (base and base.inactive ~= true and base.x and base.y) then
+		return false, "home base invalid or inactive"
+	end
+
+	local list = LoadoutsList[unit.type] and LoadoutsList[unit.type]["CSAR"]
+	if type(list) ~= "table" then
+		return false, "no CSAR loadout for this aircraft"
+	end
+
+	--cible MP deja choisie (menu T) : si c'est un pilote, c'est le seul qui compte
+	local targets = tgtList_Gen[sideName] or {}
+	local onlyName = nil
+	if Multi and Multi.Target and Multi.Target[sideName] then
+		for _, target in ipairs(targets) do
+			if type(target) == "table" and target.titleName == Multi.Target[sideName] and target.task == "CSAR" then
+				onlyName = target.titleName
+				break
+			end
+		end
+	end
+
+	local nbPilot = 0
+	local nearestKm = nil
+
+	for _, target in ipairs(targets) do
+		if type(target) == "table" and target.task == "CSAR" and not target.inactive and target.ATO and target.x and target.y
+			and (not onlyName or target.titleName == onlyName) then
+
+			nbPilot = nbPilot + 1
+			local toTarget = GetDistance(base, target)
+			if not nearestKm or toTarget / 1000 < nearestKm then nearestKm = toTarget / 1000 end
+
+			if HeliSquadCanReach(unit, "CSAR", target) then
+				for _, l in pairs(list) do
+					if type(l) == "table" and l.range and sarLoadoutCountryOk(l, unit) then
+
+						local factor = 1
+						if HELI_CLIENT_RANGE_X2 and IsHelicopter[unit.type] then factor = 2 end
+
+						if toTarget <= l.range * factor then
+							return true, "pilot in range"
+						end
+
+						if IsHelicopter[unit.type] and FindStopoverFARP(sideName, base, target, toTarget, l.range, true) then
+							return true, "pilot reachable via a FARP stop"
+						end
+					end
+				end
+			end
+		end
+	end
+
+	if nbPilot == 0 then
+		return false, "no active pilot to rescue on this side"
+	end
+
+	return false, nbPilot.." pilot(s), nearest "..math.floor(nearestKm or 0).." km: out of range or above ceiling"
+end
+
+--une cible SAR active sur la base de l'escadrille ?
+local function sarTargetOnBase(sideName, baseName)
+	for _, target in ipairs(tgtList_Gen[sideName] or {}) do
+		if type(target) == "table" and target.task == "SAR" and not target.inactive and target.ATO and target.base == baseName then
+			return true
+		end
+	end
+	return false
+end
+
+local function sarFallbackInit()
+
+	if not (Multi and Multi.Group and Multi.NbGroup and Multi.NbGroup >= 1) then return end
+
+	for k = 1, Multi.NbGroup do
+
+		local group = Multi.Group[k]
+
+		if group then
+			group.sarFallback = nil		--recalcule a chaque passe
+		end
+
+		if SAR_FALLBACK and group and group.task == "CSAR" then
+
+			local sideName = group.side
+			local squadName = group.squad or group.unitName
+			local unit = HoUnit(squadName)
+
+			if unit and unit.tasks and unit.tasks["SAR"] and LoadoutsList[unit.type] and LoadoutsList[unit.type]["SAR"] then
+
+				local possible, why = csarGroupPossible(sideName, unit)
+				local fails = SarFallbackFails[tostring(sideName).."|"..tostring(squadName)] or 0
+
+				if not possible or fails >= SAR_FALLBACK_AFTER_FAILS then
+
+					if sarTargetOnBase(sideName, unit.base) then
+						group.sarFallback = true
+						SarFallbackSquad[sideName] = SarFallbackSquad[sideName] or {}
+						SarFallbackSquad[sideName][squadName] = true
+
+						local txt = "AtoG SAR_FALLBACK groupe "..k.." "..tostring(squadName).." : CSAR remplace par SAR ("..(possible and ("CSAR non servi "..fails.." passe(s)") or why)..")"
+						AddLog(txt)
+						MpTrace(txt)
+						if Debug.debug then print(txt) end
+					else
+						local txt = "AtoG SAR_FALLBACK groupe "..k.." "..tostring(squadName).." : CSAR impossible ("..tostring(why)..") mais aucune cible SAR active sur la base "..tostring(unit.base)
+						AddLog(txt)
+						MpTrace(txt)
+					end
+				end
+
+			elseif unit then
+				local txt = "AtoG SAR_FALLBACK groupe "..k.." "..tostring(squadName).." : pas de repli SAR (tache ou loadout SAR absent)"
+				AddLog(txt)
+				MpTrace(txt)
+			end
+		end
+	end
+end
+
+sarFallbackInit()
 
 HoHeader()		--trace humainOnly : entete de passe
 

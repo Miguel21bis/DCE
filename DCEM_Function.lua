@@ -1,7 +1,7 @@
 
 -------------------------------------------------------------------------------------------------------
 if not versionDCE then versionDCE = {} end
-versionDCE["DCEM_Function.lua"] = "1.2.9"
+versionDCE["DCEM_Function.lua"] = "1.4.2"
 -------------------------------------------------------------------------------------------------------
 
 
@@ -167,41 +167,8 @@ end
 
 local taskByPlane = {}
 
--- Tâches possibles de TOUS les types d'avion/hélico connus (et plus seulement ceux déjà présents dans oob_air) :
--- l'éditeur de squad de DCE_Manager en a besoin quand on change le type d'un squad.
-for planeType, _ in pairs(Data_divers) do
-    for task, data in pairs(TaskByPlane) do
-        if data[planeType] and task ~= "Nothing" then
-
-            -- Initialise la liste si nécessaire
-            local list = taskByPlane[planeType]
-            if not list then
-                list = {}
-                taskByPlane[planeType] = list
-            end
-
-            -- Normalisation Strike
-            local name = task
-            if name == "CAS" or name == "Ground Attack" or name == "Pinpoint Strike" then
-                name = "Strike"
-            end
-
-            -- Cas spécial Transport hélico -> SAR + CSAR
-            if name == "Transport" and IsHelicopter[planeType] then
-                list[#list+1] = "SAR"
-                list[#list+1] = "CSAR"
-            end
-
-            -- Ajout de la tâche
-            list[#list+1] = name
-        end
-    end
-end
-
--- Tri final des tâches pour chaque avion
-for planeType, list in pairs(taskByPlane) do
-    table.sort(list)
-end
+-- taskByPlane est rempli plus bas (après la lecture des entry.lua, qui sert aussi aux radios) :
+-- tâches de TOUS les types connus, noms de squad ("Strike", "Anti-ship Strike" ...), avec avertissements.
 
 
 --******************************************************************--
@@ -579,6 +546,7 @@ end
 
 local radioData = {}
 local radioDetail = {}
+local entryTasks = {}	-- Tasks lues dans les entry.lua (sans toucher à Data_divers), exploitées plus bas
 local radioRanges = {}
 local radioInfo = { modules = 0, withData = 0 }
 local radioClock = os.clock()
@@ -604,6 +572,7 @@ local okRadio, errRadio = pcall(function()
         pathDCS        = dcsRoot,
         stats          = radioInfo,
         detail         = radioDetail,
+        tasksInfo      = entryTasks,
     })
 
     for planeType, m in pairs(Data_divers) do
@@ -710,6 +679,766 @@ radioInfo.seconds = os.clock() - radioClock
 
 debugTab["radioSeconds"] = radioInfo.seconds
 
+--******************************************************************--
+--******************************************************************--
+--********* taskByPlane[planeType] = liste des tâches possibles, avec les noms de SQUAD
+--          (ceux de oob_air / TabTask : "Strike", "Anti-ship Strike", "CAP", ...)
+--
+--  Pour chaque type de Data_divers, l'union de :
+--    1) TaskByPlane statique (UTIL_Data.lua)
+--    2) les Tasks lues dans l'entry.lua du module (DataDiscoveryA2, opts.tasksInfo) ; à défaut,
+--       les Tasks écrites à la main dans Data_divers[type].Tasks
+--    3) Data_divers[type].addTasks
+--  = ce que DataCompilation_TaskByPlane() fournit à Check_TaskPossibleByPlane() à la génération.
+--  Aucune table du scriptsMod n'est modifiée (Data_divers, TaskByPlane restent intacts).
+--
+--  Noms : CAS / Ground Attack / Pinpoint Strike -> "Strike" ; "Antiship Strike" -> "Anti-ship Strike" ;
+--  Transport d'un hélico -> SAR + CSAR + Transport. Nom inconnu -> ignoré et listé dans tasksInfo.unknownTasks.
+--
+--  tasksInfo : { error, seconds, types, entryTypes, dataTypes, noneTypes,
+--                source[type] = "entry" | "data" | "none",
+--                warnings = { { type, level, kind, playable, parentOnly, message } },
+--                   level "ACTION" = aucune tâche : ajouter Tasks / addTasks à la main dans Data_divers
+--                   level "CHECK"  = entry.lua non lu (module absent ?), tâches issues de Data uniquement
+--                unknownTasks = { "type | tâche" },
+--                mixedSupport[type] = { tâches } : types qui cumulent AWACS / Refueling et d'autres tâches }
+--******************************************************************--
+--******************************************************************--
+
+local tasksInfo = { types = 0, entryTypes = 0, dataTypes = 0, noneTypes = 0, source = {}, entryStatus = {}, warnings = {}, unknownTasks = {}, mixedSupport = {} }
+-- où DCS a été cherché / trouvé (même source que les radios) : pour comprendre un module "non lu"
+tasksInfo.dcsRoot = radioInfo.dcsRoot
+tasksInfo.dcsRootSource = radioInfo.dcsRootSource
+tasksInfo.savedGames = radioInfo.savedGames
+tasksInfo.entryScanned = radioInfo.scanned
+tasksInfo.entryFilesRead = radioInfo.files
+tasksInfo.entryFilesMissing = radioInfo.missing
+local tasksClock = os.clock()
+
+local squadNameOfTask = {
+    ["CAS"] = "Strike",
+    ["Ground Attack"] = "Strike",
+    ["Pinpoint Strike"] = "Strike",
+    ["Antiship Strike"] = "Anti-ship Strike",
+}
+
+local okTasks, errTasks = pcall(function()
+    local result = {}
+    local unknownSeen = {}
+    local isParent = {}
+
+    local function noteUnknown(planeType, name)
+        local key = tostring(planeType) .. " | " .. tostring(name)
+        if not unknownSeen[key] then
+            unknownSeen[key] = true
+            tasksInfo.unknownTasks[#tasksInfo.unknownTasks + 1] = key
+        end
+    end
+
+    -- ajoute une tâche (nom DCS ou nom de squad) à la liste, sans doublon
+    local function addTask(list, seen, planeType, name)
+        if type(name) ~= "string" then
+            noteUnknown(planeType, "<" .. type(name) .. ">")
+            return
+        end
+        if name == "Nothing" then return end
+        if not (TaskByPlane[name] or (type(TabTask) == "table" and TabTask[name])) then
+            noteUnknown(planeType, name)
+            return
+        end
+        local squad = squadNameOfTask[name] or name
+        if squad == "Transport" and IsHelicopter[planeType] then
+            if not seen["SAR"] then seen["SAR"] = true list[#list + 1] = "SAR" end
+            if not seen["CSAR"] then seen["CSAR"] = true list[#list + 1] = "CSAR" end
+        end
+        if not seen[squad] then
+            seen[squad] = true
+            list[#list + 1] = squad
+        end
+    end
+
+    for _, m in pairs(Data_divers) do
+        if type(m) == "table" then
+            for _, key in ipairs({ "inheritedFrom", "inherited_APA_From", "inherited_All_Mod_From" }) do
+                if m[key] then isParent[m[key]] = true end
+            end
+        end
+    end
+
+    local names = {}
+    for planeType in pairs(Data_divers) do names[#names + 1] = planeType end
+    table.sort(names)
+
+    local function warn(planeType, m, level, kind, message)
+        tasksInfo.warnings[#tasksInfo.warnings + 1] = {
+            type = planeType,
+            level = level,
+            kind = kind,
+            playable = (m.playable == true),
+            parentOnly = (isParent[planeType] == true and m.playable ~= true),
+            message = message,
+        }
+    end
+
+    if not tasksInfo.dcsRoot then
+        tasksInfo.warnings[#tasksInfo.warnings + 1] = {
+            type = "(all)", level = "ACTION", kind = "DCS_NOT_FOUND", playable = false, parentOnly = false,
+            message = "DCS install folder not found (pathDCS, registry, usual folders): no entry.lua could be read, tasks come from Data only. Set pathDCS."
+        }
+    end
+
+    for _, planeType in ipairs(names) do
+        local m = Data_divers[planeType]
+        if type(m) == "table" then
+            local list, seen = {}, {}
+
+            -- 1) TaskByPlane statique
+            for task, data in pairs(TaskByPlane) do
+                if type(data) == "table" and data[planeType] then
+                    addTask(list, seen, planeType, task)
+                end
+            end
+
+            -- 2) Tasks de l'entry.lua, sinon Tasks manuelles de Data_divers
+            local info = entryTasks[planeType]
+            local fromEntry = (info ~= nil and type(info.tasks) == "table" and #info.tasks > 0)
+            local main = fromEntry and info.tasks or m.Tasks
+            if type(main) == "table" then
+                for _, task in ipairs(main) do addTask(list, seen, planeType, task) end
+            end
+
+            -- 3) addTasks
+            if type(m.addTasks) == "table" then
+                for _, task in ipairs(m.addTasks) do addTask(list, seen, planeType, task) end
+            end
+
+            table.sort(list)
+
+            -- pourquoi l'entry.lua n'a rien donné (seulement si le module en a un)
+            local reason = nil
+            if m.folderModName and not fromEntry then
+                if info == nil then
+                    reason = "entry.lua not scanned (DCS path unknown?)"
+                elseif not info.fileRead then
+                    reason = "entry.lua missing or unreadable (" .. tostring(info.err) .. ")"
+                elseif not info.found then
+                    reason = "aircraft '" .. tostring(m.inherited_All_Mod_From or planeType) .. "' not found in entry.lua"
+                end
+            end
+
+            -- journal : ce qui s'est passé pour ce module
+            if fromEntry then
+                tasksInfo.entryStatus[planeType] = "entry.lua read, " .. #info.tasks .. " tasks"
+            elseif reason then
+                tasksInfo.entryStatus[planeType] = reason
+            elseif m.folderModName then
+                tasksInfo.entryStatus[planeType] = "entry.lua read, no Tasks declared"
+            else
+                tasksInfo.entryStatus[planeType] = "no folderModName (not read)"
+            end
+
+            local source
+            if fromEntry then
+                source = "entry"
+                tasksInfo.entryTypes = tasksInfo.entryTypes + 1
+            elseif #list > 0 then
+                source = "data"
+                tasksInfo.dataTypes = tasksInfo.dataTypes + 1
+            else
+                source = "none"
+                tasksInfo.noneTypes = tasksInfo.noneTypes + 1
+            end
+            tasksInfo.source[planeType] = source
+
+            if #list == 0 then
+                warn(planeType, m, "ACTION", "NO_TASKS",
+                    "No task found" .. (reason and (" - " .. reason) or (m.folderModName and " - entry.lua has no Tasks" or " - no folderModName"))
+                    .. ". Add Tasks = { aircraft_task(CAP), ... } or addTasks in Data_divers[\"" .. planeType .. "\"] (UTIL_Data.lua).")
+            elseif reason then
+                warn(planeType, m, "CHECK", "ENTRY_NOT_READ",
+                    "Tasks come from Data only (static TaskByPlane / Tasks / addTasks): " .. reason
+                    .. ". Check them, or add Tasks in Data_divers[\"" .. planeType .. "\"] (UTIL_Data.lua).")
+            end
+
+            if #list > 0 then
+                result[planeType] = list
+                tasksInfo.types = tasksInfo.types + 1
+                if seen["AWACS"] or seen["Refueling"] then
+                    if #list > 1 then tasksInfo.mixedSupport[planeType] = list end
+                end
+            end
+        end
+    end
+
+    -- tout est prêt : on publie d'un seul coup (jamais de résultat partiel)
+    for planeType, list in pairs(result) do taskByPlane[planeType] = list end
+end)
+
+if not okTasks then
+    tasksInfo.error = tostring(errTasks)
+    -- repli : seulement le TaskByPlane statique, mêmes noms de squad (comportement d'avant)
+    pcall(function()
+        for planeType in pairs(Data_divers) do
+            local list, seen = {}, {}
+            for task, data in pairs(TaskByPlane) do
+                if type(data) == "table" and data[planeType] and task ~= "Nothing" then
+                    local name = squadNameOfTask[task] or task
+                    if name == "Transport" and IsHelicopter[planeType] then
+                        if not seen["SAR"] then seen["SAR"] = true list[#list + 1] = "SAR" end
+                        if not seen["CSAR"] then seen["CSAR"] = true list[#list + 1] = "CSAR" end
+                    end
+                    if not seen[name] then seen[name] = true list[#list + 1] = name end
+                end
+            end
+            if #list > 0 then
+                table.sort(list)
+                taskByPlane[planeType] = list
+            end
+        end
+    end)
+end
+
+tasksInfo.seconds = os.clock() - tasksClock
+debugTab["tasksSeconds"] = tasksInfo.seconds
+
+--******************************************************************--
+--******************************************************************--
+--********* LoadoutTasks[planeType][task] : les tâches qui ont au moins un
+--          loadout utilisable dans CETTE campagne (l'éditeur de squad grise les autres)
+--
+--  true             : au moins un loadout, ouvert à tous les pays
+--  { "USA", ... }   : loadouts réservés à ces pays (noms comme DataCountry, triés)
+--  nil              : aucun loadout utilisable -> tâche à griser
+--  Les tâches de loadoutFreeTasks (aucun loadout dans DCE) sont toujours true.
+--
+--  Mêmes règles que BuildLoadout() / ATO_Gen_Main (FUNC_Loadout.lua), SANS ses effets de bord :
+--    - base : ScriptsMod\db_loadouts\*.lua fusionnés (MergeTablesDeep), puis le dossier Mods de la
+--      campagne qui a le dernier mot (un loadout de même nom est remplacé EN ENTIER)
+--      ... ou Init/db_loadouts.lua seul si conf_mod a campMod.selectLoadout = "init"
+--    - filtre code_loadout (codes_match) avec le code de la campagne : camp_status, sinon
+--      Init/camp_init.lua, sinon détection par le titre (campaigns_code_loadout), SANS rien écrire
+--    - filtre pays : même règle que ATO_Gen_Main (pas de champ country = tous ; "all" = tous)
+--    - PAS de filtre restrictedCondition (un loadout débloqué par AuthorizedLoadout compte comme disponible)
+--    - PAS de plane_match sur oob_air : on veut TOUS les types, pas seulement ceux déjà dans la campagne
+--    - aucun filtre de date n'existe dans BuildLoadout / ATO_Gen_Main (seul le jour/nuit est testé
+--      à la génération) : rien à reproduire ici
+--  Les fichiers lus (db_loadouts, Mods, conf_mod, camp_status...) sont exécutés dans un environnement
+--  isolé : aucune globale n'est posée, Data_divers / TaskByPlane / oob_air ne sont jamais modifiés.
+--
+--  CallsignFamily[planeType] = "AWACS" | "tanker" | "generic" : valeur PAR DEFAUT d'un type : AWACS / tanker
+--  seulement si c'est sa SEULE tâche (type dédié), sinon generic. La vraie famille dépend
+--  des tâches COCHÉES du squad (UTIL_Functions) puis de la tâche du vol (ATO_FP_30_Identity), pas du type.
+--
+--  loadoutInfo : diagnostic { error, seconds, types, tasks, selectLoadout, codeLoadout, codeSource,
+--  dbFiles, modFiles, loadoutsTotal, loadoutsKept, unmatched, ambiguous, warnings }.
+--  En cas d'échec : loadoutTasks = nil et loadoutInfo.error rempli (le C# ne grise rien).
+--******************************************************************--
+--******************************************************************--
+
+-- Tâches qui n'utilisent aucun loadout dans DCE : ATO_Gen_Main teste LoadoutsList pour TOUTES les tâches de
+-- MAIN_TASKS (y compris AWACS, Refueling, Transport, SAR, CSAR, AFAC : leurs loadouts portent tStation, etc.)
+-- et ignore seulement "Spotter" (AtoG error_B / FUNC_Loadout.findLoadoutProblem).
+local loadoutFreeTasks = { ["Spotter"] = true }
+
+local loadoutTasks = nil
+local callsignFamily = nil
+local loadoutInfo = { types = 0, tasks = 0 }
+local loadoutClock = os.clock()
+
+--BEGIN LOADOUTTASKS
+local okLoadout, errLoadout = pcall(function()
+
+    if type(pathCampaign) ~= "string" or pathCampaign == "" then
+        error("pathCampaign is not set")
+    end
+
+    local campPath = (pathCampaign:gsub("[/\\]+$", ""))
+    local isLua51 = (_VERSION == "Lua 5.1")
+    local warnings = {}
+
+    local function warn(msg)
+        if #warnings < 30 then warnings[#warnings + 1] = tostring(msg) end
+    end
+
+    -- Copie profonde (cycles gérés) : sert uniquement à isoler les tables globales que les fichiers Mods
+    -- pourraient modifier (Data_divers, TaskByPlane, oob_air...)
+    local function deepCopyTable(v, seen)
+        if type(v) ~= "table" then return v end
+        if seen[v] then return seen[v] end
+        local c = {}
+        seen[v] = c
+        for k, x in pairs(v) do c[deepCopyTable(k, seen)] = deepCopyTable(x, seen) end
+        return c
+    end
+
+    local protectedNames = {
+        Data_divers = true, TaskByPlane = true, oob_air = true, IsHelicopter = true,
+        DataCountry = true, Callsign_west = true, SpecificCallnames = true,
+    }
+    local protectedCopies = {}
+
+    -- Exécute un fichier .lua dans un environnement isolé. Lecture : shared (tables des fichiers précédents,
+    -- comme LoadModData(acceptNewTables)), puis _G (les tables protégées sont lues en COPIE).
+    -- Écriture : dans l'environnement seulement. Renvoie env, ou nil + raison ("missing" si absent).
+    local function loadInEnv(path, shared)
+        local f = io.open(path, "r")
+        if not f then return nil, "missing" end
+        f:close()
+
+        local env = setmetatable({}, { __index = function(_, k)
+            if shared then
+                local s = shared[k]
+                if s ~= nil then return s end
+            end
+            if protectedNames[k] then
+                local c = protectedCopies[k]
+                if c == nil then
+                    c = deepCopyTable(_G[k], {})
+                    protectedCopies[k] = c
+                end
+                return c
+            end
+            return _G[k]
+        end })
+
+        local chunk, err
+        if isLua51 then
+            chunk, err = loadfile(path)
+            if chunk then setfenv(chunk, env) end
+        else
+            chunk, err = loadfile(path, "t", env)
+        end
+        if not chunk then return nil, tostring(err) end
+
+        local ok, execErr = pcall(chunk)
+        if not ok then return nil, tostring(execErr) end
+
+        -- comme LoadModData : si la table existe déjà (fichier Mods précédent), on FUSIONNE (MergeTablesDeep),
+        -- sinon elle est posée telle quelle. Deux fichiers Mods qui définissent db_loadouts se complètent.
+        if shared then
+            local function mergeShared(target, source)
+                for k, v in pairs(source) do
+                    if type(v) == "table" then
+                        if type(target[k]) ~= "table" then target[k] = {} end
+                        mergeShared(target[k], v)
+                    else
+                        target[k] = v
+                    end
+                end
+            end
+            for k, v in pairs(env) do
+                if type(k) == "string" and type(v) == "table" then
+                    if type(shared[k]) == "table" then
+                        mergeShared(shared[k], v)
+                    else
+                        shared[k] = v
+                    end
+                end
+            end
+        end
+        return env
+    end
+
+    -- Liste des .lua d'un dossier (même méthode que ListLuaFiles : dir /b, Windows)
+    local function listLuaFiles(folder)
+        local files = {}
+        if not io.popen then return files, "io.popen unavailable" end
+        local clean = folder:gsub("[/\\]+$", "")
+        local winPath = clean:gsub("/", "\\")
+        local p = io.popen('dir "' .. winPath .. '\\*.lua" /b 2>nul')
+        if not p then return files, "io.popen failed" end
+        for name in p:lines() do
+            if name:match("%.lua$") then files[#files + 1] = clean .. "/" .. name end
+        end
+        p:close()
+        return files
+    end
+
+    -- Identique à MergeTablesDeep (FUNC_Loadout.lua)
+    local function deepMerge(target, source)
+        for k, v in pairs(source) do
+            if type(v) == "table" then
+                if type(target[k]) ~= "table" then target[k] = {} end
+                deepMerge(target[k], v)
+            else
+                target[k] = v
+            end
+        end
+    end
+
+    -- Fusion de deux fichiers db : comme MergeTablesDeep(final, db), mais sans copier les loadouts qui n'existent
+    -- pas encore (stores, pylônes... inutiles ici) : on garde la référence. Résultat identique.
+    local function mergeDb(final, db)
+        for plane, tasks in pairs(db) do
+            if type(tasks) == "table" then
+                local fp = final[plane]
+                if type(fp) ~= "table" then fp = {} final[plane] = fp end
+                for task, loadouts in pairs(tasks) do
+                    if type(loadouts) == "table" then
+                        local ft = fp[task]
+                        if type(ft) ~= "table" then ft = {} fp[task] = ft end
+                        for name, l in pairs(loadouts) do
+                            if type(l) == "table" and type(ft[name]) == "table" then
+                                deepMerge(ft[name], l)
+                            else
+                                ft[name] = l
+                            end
+                        end
+                    end
+                end
+            end
+        end
+    end
+
+    -- Les loadouts des Mods ont le dernier mot : à nom identique, remplacés EN ENTIER (LoadAllLoadouts)
+    local function applyMods(final, mods)
+        for plane, tasks in pairs(mods) do
+            if type(tasks) == "table" then
+                if type(final[plane]) ~= "table" then final[plane] = {} end
+                for task, loadouts in pairs(tasks) do
+                    if type(loadouts) == "table" then
+                        if type(final[plane][task]) ~= "table" then final[plane][task] = {} end
+                        for name, l in pairs(loadouts) do
+                            if type(l) == "table" then final[plane][task][name] = l end
+                        end
+                    end
+                end
+            end
+        end
+    end
+
+    -- Identique à codes_match (BuildLoadout)
+    local function codesMatch(value, campaignCode)
+        if not value.code_loadout or value.code_loadout == "" then return true end
+        if not campaignCode or campaignCode == "" then return true end
+        if type(value.code_loadout) == "string" then
+            return string.lower(value.code_loadout) == string.lower(campaignCode) or string.lower(value.code_loadout) == "all"
+        end
+        if type(value.code_loadout) == "table" then
+            for _, code in pairs(value.code_loadout) do
+                if string.lower(tostring(code)) == string.lower(campaignCode) or string.lower(tostring(code)) == "all" then
+                    return true
+                end
+            end
+        end
+        return false
+    end
+
+    -- Identique à ReadCodeLoadoutFromCampInit (FUNC_Loadout.lua), mais avec le chemin de la campagne
+    local function readCodeFromCampInit()
+        local f = io.open(campPath .. "/Init/camp_init.lua", "r")
+        if not f then return nil end
+        local code = nil
+        for line in f:lines() do
+            if line:match("^%s*code_loadout%s*=") then
+                code = line:match('^%s*code_loadout%s*=%s*"([^"]*)"')
+                break
+            end
+        end
+        f:close()
+        if code and code ~= "" then return code end
+        return nil
+    end
+
+    -- Identique à la détection par le titre de BuildLoadout (campaigns_code_loadout), SANS SaveCodeLoadoutToCampInit
+    local function detectCodeFromTitle(title, codes)
+        local function wordCount(input)
+            local count = 0
+            for _ in string.gmatch(input, "%S+") do count = count + 1 end
+            return count
+        end
+
+        local bestMatch = nil
+        local bestMatchCount = 0
+        local lowTitle = string.lower(title)
+
+        for codeName, prefixS in pairs(codes) do
+            if type(prefixS) == "table" then
+                local matchCount = 0
+                for _, prefix in ipairs(prefixS) do
+                    if string.find(lowTitle, string.lower(prefix)) then
+                        matchCount = matchCount + 1
+                    end
+                end
+                if matchCount > bestMatchCount then
+                    bestMatch = codeName
+                    bestMatchCount = matchCount
+                end
+            else
+                if string.find(lowTitle, string.lower(prefixS)) then
+                    local numberOfWords = wordCount(prefixS)
+                    if numberOfWords > bestMatchCount then
+                        bestMatch = codeName
+                        bestMatchCount = 1
+                    elseif prefixS == title then
+                        bestMatch = codeName
+                        bestMatchCount = 100
+                    end
+
+                    if bestMatchCount < 1 then
+                        bestMatch = codeName
+                        bestMatchCount = 1
+                    end
+                end
+            end
+        end
+        return bestMatch
+    end
+
+    ---------------------------------------------------------------------------
+    -- 1) réglages de la campagne : selectLoadout (conf_mod), camp (camp_status)
+    ---------------------------------------------------------------------------
+    local selectLoadout = nil
+    local confEnv, confErr = loadInEnv(campPath .. "/Init/conf_mod.lua")
+    if confEnv then
+        local campMod = rawget(confEnv, "campMod")
+        if type(campMod) == "table" then selectLoadout = campMod.selectLoadout end
+    elseif confErr ~= "missing" then
+        warn("conf_mod.lua not read: " .. tostring(confErr))
+    end
+    loadoutInfo.selectLoadout = tostring(selectLoadout)
+
+    local campStatus = nil
+    local statusEnv, statusErr = loadInEnv(campPath .. "/Active/camp_status.lua")
+    if statusEnv then
+        local c = rawget(statusEnv, "camp")
+        if type(c) == "table" then campStatus = c end
+    elseif statusErr ~= "missing" then
+        warn("camp_status.lua not read: " .. tostring(statusErr))
+    end
+
+    ---------------------------------------------------------------------------
+    -- 2) la base de loadouts
+    ---------------------------------------------------------------------------
+    local final = {}
+    local campaignsCode = nil
+
+    if selectLoadout == "init" then
+        -- require("Init/db_loadouts") : la base de la campagne remplace tout (ni base centrale, ni Mods)
+        local e, err = loadInEnv(campPath .. "/Init/db_loadouts.lua")
+        local db = e and rawget(e, "db_loadouts")
+        if type(db) ~= "table" then
+            error("Init/db_loadouts.lua unusable: " .. tostring(err))
+        end
+        final = db
+        campaignsCode = rawget(e, "campaigns_code_loadout")
+        loadoutInfo.dbFiles = 1
+        loadoutInfo.modFiles = 0
+    else
+        local root = MOD_PATH or ((pathScriptsMod:gsub("[/\\]+$", "")) .. "/")
+        local files, listErr = listLuaFiles(root .. "db_loadouts")
+        if #files == 0 then
+            error("no .lua file found in " .. root .. "db_loadouts" .. (listErr and (" (" .. listErr .. ")") or ""))
+        end
+
+        local dbFiles = 0
+        for _, path in ipairs(files) do
+            local e, err = loadInEnv(path)
+            if not e then
+                warn("db file skipped: " .. path .. " : " .. tostring(err))
+            else
+                local db = rawget(e, "db_loadouts")
+                if type(db) == "table" then
+                    mergeDb(final, db)
+                    dbFiles = dbFiles + 1
+                end
+                local codes = rawget(e, "campaigns_code_loadout")
+                if type(codes) == "table" then campaignsCode = codes end
+            end
+        end
+        loadoutInfo.dbFiles = dbFiles
+
+        -- dossier Mods de la campagne : chaque fichier voit les tables des précédents (acceptNewTables)
+        local modFiles, modErr = listLuaFiles(campPath .. "/Mods")
+        if modErr then warn("Mods folder not listed: " .. modErr) end
+        local shared = {}
+        local nbMods = 0
+        for _, path in ipairs(modFiles) do
+            local e, err = loadInEnv(path, shared)
+            if not e then
+                warn("mod file skipped: " .. path .. " : " .. tostring(err))
+            else
+                nbMods = nbMods + 1
+            end
+        end
+        loadoutInfo.modFiles = nbMods
+        if type(shared.db_loadouts) == "table" then applyMods(final, shared.db_loadouts) end
+    end
+
+    if campaignsCode == nil and type(_G.campaigns_code_loadout) == "table" then
+        campaignsCode = _G.campaigns_code_loadout
+    end
+
+    ---------------------------------------------------------------------------
+    -- 3) code_loadout de la campagne (même ordre de priorité que BuildLoadout, sans écriture)
+    ---------------------------------------------------------------------------
+    local code, codeSource = nil, "none"
+    if campStatus and campStatus.code_loadout and campStatus.code_loadout ~= "" then
+        code, codeSource = campStatus.code_loadout, "camp_status"
+    else
+        local initCode = readCodeFromCampInit()
+        if initCode then
+            code, codeSource = initCode, "camp_init"
+        elseif campaignsCode then
+            local title = campStatus and campStatus.title
+            if type(title) ~= "string" or title == "" then
+                title = campPath:match("([^/\\]+)$") or campPath
+            end
+            code = detectCodeFromTitle(title, campaignsCode)
+            if code then codeSource = "title" end
+        end
+    end
+    loadoutInfo.codeLoadout = tostring(code)
+    loadoutInfo.codeSource = codeSource
+
+    ---------------------------------------------------------------------------
+    -- 4) UN seul passage sur la base : agg[plane][task] = { all = bool, set = { pays = true } }
+    ---------------------------------------------------------------------------
+    local canonCountry = {}
+    for _, c in pairs(DataCountry) do
+        if type(c) == "table" and type(c.name) == "string" then canonCountry[string.lower(c.name)] = c.name end
+    end
+
+    local agg = {}
+    local total, kept = 0, 0
+
+    for plane, tasks in pairs(final) do
+        if type(tasks) == "table" then
+            for task, loadouts in pairs(tasks) do
+                if type(loadouts) == "table" then
+                    for _, l in pairs(loadouts) do
+                        if type(l) == "table" then
+                            total = total + 1
+                            if codesMatch(l, code) then
+                                kept = kept + 1
+
+                                local byTask = agg[plane]
+                                if not byTask then byTask = {} agg[plane] = byTask end
+                                local a = byTask[task]
+                                if not a then a = { all = false, set = {} } byTask[task] = a end
+
+                                -- règle de pays d'ATO_Gen_Main : pas de champ = tous ; "all" = tous ; table vide = personne
+                                local country = l.country
+                                if country == nil then
+                                    a.all = true
+                                else
+                                    if type(country) ~= "table" then country = { country } end
+                                    for _, label in pairs(country) do
+                                        local s = tostring(label)
+                                        local low = string.lower(s)
+                                        if low == "all" then
+                                            a.all = true
+                                        else
+                                            a.set[canonCountry[low] or s] = true
+                                        end
+                                    end
+                                end
+                            end
+                        end
+                    end
+                end
+            end
+        end
+    end
+    loadoutInfo.loadoutsTotal = total
+    loadoutInfo.loadoutsKept = kept
+
+    ---------------------------------------------------------------------------
+    -- 5) résultat, avec les noms de tâches EXACTS de taskByPlane
+    ---------------------------------------------------------------------------
+    local result = {}
+    local family = {}
+    local ambiguous = {}
+    local unmatched = {}
+    local nbTypes, nbTasks = 0, 0
+
+    for planeType, list in pairs(taskByPlane) do
+        local entry = {}
+        local byTask = agg[planeType]
+        local known = {}
+        local distinct = {}
+        local hasAwacs, hasTanker = false, false
+
+        for _, task in ipairs(list) do
+            known[task] = true
+            if not distinct[task] then
+                distinct[task] = true
+                distinct[#distinct + 1] = task
+            end
+            if task == "AWACS" then hasAwacs = true end
+            if task == "Refueling" then hasTanker = true end
+
+            if loadoutFreeTasks[task] then
+                entry[task] = true
+            else
+                local a = byTask and byTask[task]
+                if a then
+                    if a.all then
+                        entry[task] = true
+                    else
+                        local names = {}
+                        for name in pairs(a.set) do names[#names + 1] = name end
+                        if #names > 0 then
+                            table.sort(names)
+                            entry[task] = names
+                        end
+                    end
+                end
+            end
+        end
+
+        for _ in pairs(entry) do nbTasks = nbTasks + 1 end
+        nbTypes = nbTypes + 1
+        result[planeType] = entry
+
+        -- famille d'indicatifs par défaut (priorité de AssignCallnameSquad : AWACS, puis Refueling)
+        -- AWACS / tanker seulement pour un type DÉDIÉ (cette seule tâche) : un A-4 qui peut porter une nacelle
+        -- Refueling reste "generic" (pas de Shell / Texaco pour un avion de combat)
+        if hasAwacs and #distinct == 1 then family[planeType] = "AWACS"
+        elseif hasTanker and #distinct == 1 then family[planeType] = "tanker"
+        else family[planeType] = "generic" end
+
+        -- types qui cumulent AWACS / Refueling et d'autres tâches (famille ambiguë)
+        if (hasAwacs or hasTanker) and #distinct > 1 then
+            ambiguous[#ambiguous + 1] = planeType .. " : " .. table.concat(distinct, ", ")
+        end
+
+        -- clés de tâche présentes dans la base mais absentes de taskByPlane (faute de nom ?)
+        if byTask then
+            for task in pairs(byTask) do
+                if not known[task] then unmatched[#unmatched + 1] = planeType .. " | " .. tostring(task) end
+            end
+        end
+    end
+
+    table.sort(ambiguous)
+    table.sort(unmatched)
+    local unmatchedCount = #unmatched
+    while #unmatched > 40 do unmatched[#unmatched] = nil end
+
+    loadoutInfo.types = nbTypes
+    loadoutInfo.tasks = nbTasks
+    loadoutInfo.ambiguous = ambiguous
+    loadoutInfo.unmatched = unmatched
+    loadoutInfo.unmatchedCount = unmatchedCount
+    loadoutInfo.warnings = warnings
+
+    -- tout est prêt : on publie d'un seul coup (jamais de résultat partiel)
+    loadoutTasks = result
+    callsignFamily = family
+end)
+--END LOADOUTTASKS
+
+if not okLoadout then
+    loadoutTasks = nil
+    callsignFamily = nil
+    loadoutInfo.error = tostring(errLoadout)
+end
+
+loadoutInfo.seconds = os.clock() - loadoutClock
+
+debugTab["loadoutSeconds"] = loadoutInfo.seconds
+
 local camp_str = "debugTab = " .. TableSerialization(debugTab, 0)						--make a string
 local campFile = io.open(pathCampaign.."/".."Debug/DCEM_debugTab.lua", "w")	 or error("Failed to open debug file")
 campFile:write(camp_str)																--save new data
@@ -730,6 +1459,28 @@ campFile = io.open(pathCampaign.."/".."Debug/DCEM_RadioRanges.lua", "w")	 or err
 campFile:write(camp_str)																--save new data
 campFile:close()
 
+-- Debug/DCEM_Tasks.lua : tâches par type, source (entry / data / none) et avertissements. Un échec d'écriture ne doit jamais bloquer DCE_Manager.
+pcall(function()
+	local text = "taskByPlane = " .. TableSerialization(taskByPlane, 0) .. "\nTasksInfo = " .. TableSerialization(tasksInfo, 0)
+	local f = io.open(pathCampaign.."/".."Debug/DCEM_Tasks.lua", "w")
+	if f then
+		f:write(text)
+		f:close()
+	end
+end)
+
+-- Debug/DCEM_LoadoutTasks.lua : pour comprendre un grisage inattendu. Un échec d'écriture ne doit jamais bloquer DCE_Manager.
+pcall(function()
+	local text = "LoadoutTasks = " .. (loadoutTasks and TableSerialization(loadoutTasks, 0) or "nil\n")
+		.. "\nCallsignFamily = " .. (callsignFamily and TableSerialization(callsignFamily, 0) or "nil\n")
+		.. "\nLoadoutInfo = " .. TableSerialization(loadoutInfo, 0)
+	local f = io.open(pathCampaign.."/".."Debug/DCEM_LoadoutTasks.lua", "w")
+	if f then
+		f:write(text)
+		f:close()
+	end
+end)
+
 --******************************************************************--
 --******************************************************************--
 --*********
@@ -738,6 +1489,7 @@ campFile:close()
 
 return {
     taskByPlane = taskByPlane,
+    TasksInfo = tasksInfo,
     Playable_m = Playable_Num,
 	TabSquad = tabSquad,
 	all_PlaneHeli = all_PlaneHeli,
@@ -747,4 +1499,7 @@ return {
     RadioRanges = radioRanges,
     RadioData = radioData,
     RadioRangesInfo = radioInfo,
+    LoadoutTasks = loadoutTasks,
+    LoadoutInfo = loadoutInfo,
+    CallsignFamily = callsignFamily,
 }

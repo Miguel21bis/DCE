@@ -1371,6 +1371,8 @@ function createATO_table(draftPriority)
 											--hook au niveau du 1er circuit, processEligibleLoadout / buildDraftSorties).
 											AnnounceRelaxedLimits(draft.name, draft.target_name, draft.loadout.name)
 
+											AnnounceMpExtras(draft)		--briefing MP : SAR a la place du CSAR, escale FARP
+
 											--MP_SERVED + MP_COMPLEMENT : le vol client est en place. On compte ce qui est servi, puis, si le nombre demande
 											--ne couvre pas le besoin de la cible, des avions IA completent le package (meme squad d'abord, puis les autres).
 											--MP_COMPLEMENT = false (en tete de fichier) : aucun complement IA, le package garde uniquement les clients sur cette tache.

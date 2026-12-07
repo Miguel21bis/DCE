@@ -1772,6 +1772,11 @@ Data_divers = {
 		folderModName = "MiG-21bis",
 		vCruise = 225,
 		hCruise = 7548,
+		addTasks = {                     -- defined in db_units_planes.lua
+			-- aircraft_task(Transport), --31
+			-- aircraft_task(Reconnaissance),
+			aircraft_task(FighterSweep),
+		},
 	},
 	["MiG-23MLD"] = {
 		instrumentUnits = "russian",
@@ -3940,6 +3945,10 @@ end
 --   opts.pathSavedGames  = "C:/.../Saved Games/DCS/" (sinon pathSavedGames env, camp.path)
 --   opts.stats           = {}    -> rempli : dcsRoot, savedGames, scanned, files, missing
 --   opts.detail          = {}    -> rempli : detail[planeType] = texte de diagnostic (chemin, fichier lu, avions trouvés)
+--   opts.tasksInfo       = {}    -> rempli : tasksInfo[planeType] = { fileRead, found, err, tasks }
+--                                   tasks = copie de la liste Tasks de l'entry.lua (nil si l'avion n'en déclare pas).
+--                                   Ne modifie JAMAIS Data_divers.Tasks (contrairement à l'appel sans radioOnly) :
+--                                   permet à DCEM_Function de lire les Tasks de tous les modules sans effet de bord.
 function DataCompilation_DataDiscoveryA2(opts)
 
 	opts = opts or {}
@@ -3947,6 +3956,7 @@ function DataCompilation_DataDiscoveryA2(opts)
 	local radioOnly  = (opts.radioOnly == true)
 	local stats      = opts.stats
 	local detail     = opts.detail
+	local tasksInfo  = opts.tasksInfo
 
 	local function log(msg)
 		if type(AddLog) == "function" then AddLog(msg) end
@@ -4083,7 +4093,7 @@ function DataCompilation_DataDiscoveryA2(opts)
 				local v = make_stub()
 				rawset(t, k, v)
 				return v
-			end
+			end,
 		})
 
 		-- chargement entry.lua
@@ -4143,6 +4153,9 @@ function DataCompilation_DataDiscoveryA2(opts)
 				if allModules then
 					log("DataDiscoveryA2: aucun chemin pour "..tostring(planeType).." (path_dcs/path_camp absents)")
 					if stats then stats.missing = stats.missing + 1 end
+					if tasksInfo then
+						tasksInfo[planeType] = { fileRead = false, found = false, err = "no DCS path (path_dcs/path_camp missing)" }
+					end
 					return
 				end
 				error(string.format(
@@ -4165,6 +4178,7 @@ function DataCompilation_DataDiscoveryA2(opts)
 		--  collected contient TOUS les avions du module
 		local collected = loadEntry(fullPath, modRoot, planeType)
 		local matched = false
+		local foundTasks = nil
 
 		for _, aircraft in ipairs(collected) do
 
@@ -4177,6 +4191,14 @@ function DataCompilation_DataDiscoveryA2(opts)
 
 					if aircraft.Tasks and not radioOnly then
 						dst.Tasks = aircraft.Tasks
+					end
+
+					-- copie à plat de la liste (sans toucher à Data_divers), pour DCEM_Function
+					if tasksInfo and type(aircraft.Tasks) == "table" then
+						foundTasks = {}
+						for _, t in ipairs(aircraft.Tasks) do
+							foundTasks[#foundTasks + 1] = t
+						end
 					end
 
 					if aircraft.HumanRadio then
@@ -4200,6 +4222,16 @@ function DataCompilation_DataDiscoveryA2(opts)
 			else
 				log("WARNING: collected aircraft "..tostring(aircraft.Name or aircraft.self_ID).." does not match wanted "..tostring(wanted).." for planeType "..tostring(planeType))
 			end
+		end
+
+		if tasksInfo then
+			local infoT = cacheInfo[fullPath] or {}
+			tasksInfo[planeType] = {
+				fileRead = (infoT.loaded == true),
+				found    = matched,
+				err      = infoT.err,
+				tasks    = foundTasks,
+			}
 		end
 
 		if detail then
@@ -4228,6 +4260,9 @@ function DataCompilation_DataDiscoveryA2(opts)
 					if not ok then
 						log("DataDiscoveryA2 erreur sur "..tostring(planeType)..": "..tostring(err))
 						if detail then detail[planeType] = "ERREUR: " .. tostring(err) end
+						if tasksInfo then
+							tasksInfo[planeType] = { fileRead = false, found = false, err = tostring(err) }
+						end
 					end
 				else
 					discoverPlane(planeType, planeData)
@@ -4236,6 +4271,7 @@ function DataCompilation_DataDiscoveryA2(opts)
 		end
 	end
 end
+
 
 
 

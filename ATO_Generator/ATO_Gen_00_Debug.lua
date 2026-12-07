@@ -1231,6 +1231,71 @@ function PrintPlayerRejectionSP()
 	LogPlayerNoFlight(squadName)
 end
 
+--Nombre de cibles actives d'une tache (CSAR / SAR) pour un camp, d'apres la targetlist du generateur
+local function countActiveTargets(sideName, task)
+	local n = 0
+	local list = targetlist and targetlist[sideName]
+	if type(list) == "table" then
+		for _, t in pairs(list) do
+			if type(t) == "table" and t.task == task and not t.inactive and t.ATO then
+				n = n + 1
+			end
+		end
+	end
+	return n
+end
+
+--Lignes d'explication pour UN groupe MP non servi (cause comptee par ATO_PlayerAssign + cause reelle du squad)
+local function explainGroupFailureMP(failData)
+
+	local lines = {}
+
+	if failData.reason == "insufficient_aircraft" then
+		lines[#lines + 1] = "Generated "..tostring(failData.foundAircraft or 0).." / "..tostring(failData.requestedNb or "?").." aircraft."
+	else
+		local info = RejectReasonInfo[failData.reason]
+		if info then
+			lines[#lines + 1] = info.texte
+		elseif failData.reason then
+			lines[#lines + 1] = "Unmapped reason code: "..tostring(failData.reason)
+		else
+			lines[#lines + 1] = "Cause undetermined."
+		end
+	end
+
+	local task = failData.requestedTask
+	if (task == "CSAR" or task == "SAR") and failData.side and countActiveTargets(failData.side, task) == 0 then
+		lines[#lines + 1] = "No active "..task.." target on this side (nobody to rescue)."
+	end
+
+	--cause reelle du squad : meilleur rejet retenu par le generateur (SquadGenerationStatus)
+	local status = failData.unitName and SquadGenerationStatus and SquadGenerationStatus[failData.unitName]
+	local best = status and status.bestReject
+
+	if best and best.dominantReason then
+
+		local info = RejectReasonInfo[best.dominantReason]
+		local txt = "Squadron "..tostring(failData.unitName)..": "..(info and info.texte or tostring(best.dominantReason))
+
+		local fr = best.finalReject
+		if fr and fr.reason == best.dominantReason and type(fr.data) == "table" then
+			if fr.data.toTarget and fr.data.range then
+				txt = txt.." (target "..tostring(fr.data.target)..": "..math.floor(fr.data.toTarget / 1000).." km, loadout range "..math.floor(fr.data.range / 1000).." km)"
+			elseif fr.data.required and fr.data.maxPossible then
+				txt = txt.." (firepower "..math.floor(fr.data.maxPossible).." for "..math.floor(fr.data.required).." required)"
+			end
+		end
+
+		lines[#lines + 1] = txt
+	end
+
+	if failData.sarFallback then
+		lines[#lines + 1] = "CSAR was replaced by SAR for this squadron, and the SAR flight was not served either."
+	end
+
+	return lines
+end
+
 --A appeler depuis les lanceurs en multijoueur.
 function PrintPlayerRejectionMP()
 
@@ -1248,8 +1313,6 @@ function PrintPlayerRejectionMP()
 
 	for _, failData in pairs(PlayerAssignFailure) do
 
-		local shortTasks = failData.generatedTasksShort or "---"
-
 		local line =
 			string.format(
 				"%-3s %-12s %-19s %-15s %s",
@@ -1257,31 +1320,21 @@ function PrintPlayerRejectionMP()
 				tostring(failData.requestedPlane or "---"),
 				tostring(failData.baseShort or "---"),
 				tostring(failData.squadronShort or "---"),
-				shortTasks
+				tostring(failData.generatedTasksShort or "---")
 			)
 
 		print(line)
 
-		local info = RejectReasonInfo[failData.reason]
-
-		if failData.reason == "insufficient_aircraft" then
-			print(
-				" -> Generated "
-				..tostring(failData.foundAircraft or 0)
-				.." / "
-				..tostring(failData.requestedNb or "?")
-				.." aircraft."
-			)
-		elseif info then
-			print(" -> "..info.texte)
-		elseif failData.reason then
-			print(" -> Unmapped reason code: "..tostring(failData.reason))
+		if failData.satisfied then
+			print(" -> OK")
 		else
-			print(" -> Cause undetermined.")
-		end
+			for _, text in ipairs(explainGroupFailureMP(failData)) do
+				print(" -> "..text)
+			end
 
-		if failData.debugReason then
-			print("    -> "..tostring(failData.debugReason))
+			if failData.debugReason then
+				print("    -> "..tostring(failData.debugReason))
+			end
 		end
 
 		print()
