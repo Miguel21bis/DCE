@@ -259,7 +259,7 @@ local function getCloudState()
 	for _, l in ipairs(cloudState.layers) do
 		txt = txt .. " [" .. math.floor(l.min) .. "-" .. math.floor(l.max) .. " m, cover " .. string.format("%.2f", l.coverage) .. "]"
 	end
-	tankerLog(txt, true)
+	-- tankerLog(txt, true)
 
 	return cloudState
 end
@@ -485,7 +485,7 @@ local function tankerStationAlt(target, sideName, defaultAlt)
 			cache[names[i]] = res[i]
 			txt = txt .. " | " .. names[i] .. " " .. math.floor(wantedList[i]) .. " -> " .. res[i] .. " m (" .. reason[i] .. ")"
 		end
-		tankerLog(txt, true)
+		-- tankerLog(txt, true)
 		tankerGroupCache[key] = cache
 	end
 

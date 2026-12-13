@@ -3138,6 +3138,19 @@ LogSquadStock()
 
 if Debug.debug then
 
+	--le rapport est aussi ecrit dans Debug/FinalSquadReport.log (print remplace le temps du rapport)
+	local reportPrintOrig = print
+	local reportFile = io.open("Debug/FinalSquadReport.log", "a")
+	if reportFile then
+		reportFile:write("\n######## PASSE "..tostring(GeneratorPass).." ########\n")
+		print = function(...)
+			reportPrintOrig(...)
+			local parts = {}
+			for i = 1, select("#", ...) do parts[i] = tostring((select(i, ...))) end
+			reportFile:write(table.concat(parts, "\t").."\n")
+		end
+	end
+
 	print("\n========== FINAL SQUAD REPORT ==========\n")
 
 	local inactiveSquads = {}
@@ -3259,6 +3272,9 @@ if Debug.debug then
 	end
 
 	print("\n========================================\n")
+
+		print = reportPrintOrig
+	if reportFile then reportFile:close() end
 end
 
 local allFlightName_AtoG = {}
