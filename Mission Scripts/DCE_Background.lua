@@ -121,45 +121,47 @@ end
 
 -- vitesse relative avion / carrier
 function CarrierDeckMonitor.getRelativeSpeed(unit, carrier)
+	local v1 = unit:getVelocity()
+	local v2 = carrier:getVelocity()
 
-    local v1 = unit:getVelocity()
-    local v2 = carrier:getVelocity()
+	local dx = v1.x - v2.x
+	local dy = v1.y - v2.y
+	local dz = v1.z - v2.z
 
-    local dx = v1.x - v2.x
-    local dy = v1.y - v2.y
-    local dz = v1.z - v2.z
+	local result = math.sqrt(dx * dx + dy * dy + dz * dz)
 
-	local result = math.sqrt(dx*dx + dy*dy + dz*dz)
+	-- trace seulement en debug (1 ligne toutes les 5 s par avion sur le pont)
+	if campL and campL.debug then
+		env.info("DCE_CarrierDeckMonitor.getRelativeSpeed() " ..
+		unit:getName() .. " carrier=" .. carrier:getName() .. " relSpeed=" .. string.format("%.2f", result))
+	end
 
-	env.info("DCE_CarrierDeckMonitor.getRelativeSpeed() "..unit:getName().." carrier="..carrier:getName().." relSpeed="..string.format("%.2f", result))
-
-    return result
-
+	return result
 end
-
 
 -- vérification
 function CarrierDeckMonitor.check()
+	local dbg = campL and campL.debug
 
-    for name,data in pairs(CarrierDeckMonitor.watch) do
-
-        if data.unit:isExist() and data.carrier:isExist() then
-
-            local relSpeed = CarrierDeckMonitor.getRelativeSpeed(data.unit, data.carrier)
+	for name, data in pairs(CarrierDeckMonitor.watch) do
+		if data.unit:isExist() and data.carrier:isExist() then
+			local relSpeed = CarrierDeckMonitor.getRelativeSpeed(data.unit, data.carrier)
 
 			-- détection début roulage
 			if not data.taxiStarted then
-
 				if relSpeed > CarrierDeckMonitor.minRelSpeed then
 					data.taxiStarted = true
-					env.info("CarrierDeckMonitor taxi started "..name)
+					env.info("CarrierDeckMonitor taxi started " .. name)
 				end
 
 				-- tant que l'avion ne roule pas, on ne surveille rien
 				-- on passe simplement à l'unité suivante
 			else
-
-				env.info("DCE_CarrierDeckMonitor.check() A "..name.." relSpeed="..string.format("%.2f", relSpeed).." idle="..data.idle.." slow="..data.slow)
+				if dbg then
+					env.info("DCE_CarrierDeckMonitor.check() A " ..
+					name .. " relSpeed=" .. string.format("%.2f", relSpeed) .. " idle=" .. data.idle ..
+					" slow=" .. data.slow)
+				end
 
 				if relSpeed < CarrierDeckMonitor.minRelSpeed then
 					data.idle = data.idle + CarrierDeckMonitor.checkInterval
@@ -174,51 +176,50 @@ function CarrierDeckMonitor.check()
 					data.slow = 0
 				end
 
-				env.info("DCE_CarrierDeckMonitor.check() B "..name.." relSpeed="..string.format("%.2f", relSpeed).." idle="..data.idle.." slow="..data.slow)
-				
+				if dbg then
+					env.info("DCE_CarrierDeckMonitor.check() B " ..
+					name .. " relSpeed=" .. string.format("%.2f", relSpeed) .. " idle=" .. data.idle ..
+					" slow=" .. data.slow)
+				end
+
 				if data.idle > CarrierDeckMonitor.maxIdleTime or data.slow > CarrierDeckMonitor.maxSlowTime then
-					env.info("DCE_CarrierDeckMonitor.check() C "..name.." relSpeed="..string.format("%.2f", relSpeed).." idle="..data.idle.." slow="..data.slow.." => BLOCKED")
-					
+					env.info("DCE_CarrierDeckMonitor.check() C " ..
+					name ..
+					" relSpeed=" ..
+					string.format("%.2f", relSpeed) .. " idle=" .. data.idle .. " slow=" .. data.slow .. " => BLOCKED")
+
 					local unit = data.unit
 
 					if unit and unit:isExist() then
-
 						local uName = unit:getName()
 
 						trigger.action.outText(
-							"Carrier ops: aircraft "..uName.." removed (deck blockage)",
+							"Carrier ops: aircraft " .. uName .. " removed (deck blockage)",
 							10
 						)
 
-						env.info("CarrierDeckMonitor removed blocked aircraft "..uName)
+						env.info("CarrierDeckMonitor removed blocked aircraft " .. uName)
 
 						unit:destroy()
-
 					end
 
 					-- CarrierDeckMonitor.watch[name] = nil
 					CarrierDeckMonitor.watch[data.unit:getName()] = nil
-
 				end
 			end
-
-        else
-            -- CarrierDeckMonitor.watch[name] = nil
+		else
+			-- CarrierDeckMonitor.watch[name] = nil
 			CarrierDeckMonitor.watch[data.unit:getName()] = nil
-        end
+		end
+	end
 
-    end
 
-
-    timer.scheduleFunction(
-        CarrierDeckMonitor.check,
-        nil,
-        timer.getTime() + CarrierDeckMonitor.checkInterval
-    )
-
+	timer.scheduleFunction(
+		CarrierDeckMonitor.check,
+		nil,
+		timer.getTime() + CarrierDeckMonitor.checkInterval
+	)
 end
-
-
 
 CarrierDeckMonitor.handler = {}
 

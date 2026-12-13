@@ -3239,7 +3239,7 @@ function CustomDesignationAFAC(afac_Name, refX, refY, laserCode)
 									["params"] =
 									{
 										-- ["command"] = "env.info(\"DCE_AFAC_Mission WPT2 C \")",
-										["command"] = "AFAC_DebugTick('"..afac_Name.."','"..targetDestroyed_Flag.."')",
+										["command"] = string.format("AFAC_DebugTick(%q, %q)", tostring(afac_Name), tostring(targetDestroyed_Flag)), -- %q : nom protege
 
 									}, -- end of ["params"]
 								}, -- end of ["action"]
@@ -3393,7 +3393,7 @@ function CustomDesignationAFAC(afac_Name, refX, refY, laserCode)
 									["params"] =
 									{
 										--afacFlightName, refX, refY
-										["command"] = "CustomDesignationAFAC('" .. afac_Name .. "', '" .. refX .. "', '" .. refY .. "',  'nil')",
+										["command"] = string.format("CustomDesignationAFAC(%q, %q, %q, 'nil')", tostring(afac_Name), tostring(refX), tostring(refY)), -- %q : nom protege
 									},
 								},
 							},
@@ -4516,6 +4516,7 @@ end	--Custom_RTB_2_Base
 
 --ajoute des wpt lorsqu'il trouve un EjectedPilot en plus
 --04/12/2026 : retour CSAR sans repasser par la zone de ramassage d'origine (voir le bloc "CSAR" plus bas)
+--13/12/2026 : les commandes de waypoint sont construites avec string.format("%q") : un nom avec apostrophe (base Tha'lah, groupe...) ne casse plus la commande
 function Custom_AddWptSAR(grpname, baseName, mgrsChute, speed, alt)
 	local current_time = timer.getTime()
 	env.info("current_time: " ..
@@ -4701,7 +4702,7 @@ function Custom_AddWptSAR(grpname, baseName, mgrsChute, speed, alt)
 								["tasks"] =
 								{
 									[1] = scriptTask(1,
-										"Custom_Altitude('" .. grpname .. "',  '  nil  ', '" .. "1" .. "')"),
+										string.format("Custom_Altitude(%q, '  nil  ', '1')", tostring(grpname))), -- %q : nom protege
 								}, -- end of ["tasks"]
 							}, -- end of ["params"]
 						}, -- end of ["task"]
@@ -4751,14 +4752,9 @@ function Custom_AddWptSAR(grpname, baseName, mgrsChute, speed, alt)
 								["tasks"] =
 								{
 									[1] = scriptTask(1,
-										"Custom_SAR('" ..
-										grpname ..
-										"', '" ..
-										baseName ..
-										"', '" ..
-										pt_landing.x ..
-										"', '" ..
-										pt_landing.y .. "', '" .. mgrsChute .. "', '" .. speed .. "', '" .. alt .. "')"),
+										-- %q : un nom de base avec apostrophe (ex. Tha'lah) cassait la commande (log du 12/12)
+										string.format("Custom_SAR(%q, %q, %q, %q, %q, %q, %q)", tostring(grpname), tostring(baseName),
+											tostring(pt_landing.x), tostring(pt_landing.y), tostring(mgrsChute), tostring(speed), tostring(alt))),
 								}, -- end of ["tasks"]
 							}, -- end of ["params"]
 						}, -- end of ["task"]
@@ -4785,7 +4781,7 @@ function Custom_AddWptSAR(grpname, baseName, mgrsChute, speed, alt)
 								["tasks"] =
 								{
 									[1] = scriptTask(2,
-										"Custom_Altitude('" .. grpname .. "',  '  nil  ', '" .. "4" .. "')"),
+										string.format("Custom_Altitude(%q, '  nil  ', '4')", tostring(grpname))), -- %q : nom protege
 								}, -- end of ["tasks"]
 							}, -- end of ["params"]
 						}, -- end of ["task"]
@@ -4912,7 +4908,7 @@ function Custom_AddWptSAR(grpname, baseName, mgrsChute, speed, alt)
 										["tasks"] =
 										{
 											[1] = scriptTask(1,
-												"Custom_Altitude('" .. grpname .. "',  '  nil  ', '" .. "1" .. "')"),
+												string.format("Custom_Altitude(%q, '  nil  ', '1')", tostring(grpname))), -- %q : nom protege
 										}, -- end of ["tasks"]
 									}, -- end of ["params"]
 								}, -- end of ["task"]
@@ -4950,7 +4946,7 @@ function Custom_AddWptSAR(grpname, baseName, mgrsChute, speed, alt)
 									["tasks"] =
 									{
 										[1] = scriptTask(1,
-											"Custom_Altitude('" .. grpname .. "',  '  nil  ', '" .. "1" .. "')"),
+											string.format("Custom_Altitude(%q, '  nil  ', '1')", tostring(grpname))), -- %q : nom protege
 									}, -- end of ["tasks"]
 								}, -- end of ["params"]
 							}, -- end of ["task"]
@@ -5222,7 +5218,7 @@ function Custom_SAR(grpname, baseName, baseNameX, baseNameY, mgrsChute, speed, a
 										["action"] = {
 											["id"] = "Script",
 											["params"] = {
-												["command"] = "Custom_Altitude('" .. grpname .. "',  '  nil  ', '1')" }
+												["command"] = string.format("Custom_Altitude(%q, '  nil  ', '1')", tostring(grpname)) } -- %q : nom protege
 										}
 									},
 								},
@@ -5313,7 +5309,7 @@ function Custom_SAR(grpname, baseName, baseNameX, baseNameY, mgrsChute, speed, a
 										["id"] = "Script",
 										["params"] =
 										{
-											["command"] = "Custom_Altitude('" .. grpname .. "',  '  nil  ', '" .. "4" .. "')",
+											["command"] = string.format("Custom_Altitude(%q, '  nil  ', '4')", tostring(grpname)), -- %q : nom protege
 										},
 									},
 								},
@@ -5409,7 +5405,7 @@ function Custom_SAR(grpname, baseName, baseNameX, baseNameY, mgrsChute, speed, a
 									["id"] = "Script",
 									["params"] =
 									{
-										["command"] = "Custom_AddWptSAR('" .. grpname .. "', '" .. baseName .. "', '" .. mgrsChute .. "', '" .. speed .. "', '" .. alt ..  "')",
+										["command"] = string.format("Custom_AddWptSAR(%q, %q, %q, %q, %q)", tostring(grpname), tostring(baseName), tostring(mgrsChute), tostring(speed), tostring(alt)) -- %q : noms avec apostrophe acceptes,
 									}, -- end of ["params"]
 								}, -- end of ["action"]
 							}, -- end of ["params"]
@@ -5495,7 +5491,7 @@ function Custom_SAR(grpname, baseName, baseNameX, baseNameY, mgrsChute, speed, a
 									["params"] =
 									{
 										-- ["command"] = "DespawnSoldierAliasPilot('" .. pt_dest.uPilotName .. "')",
-										["command"] = "DespawnSoldierAliasPilot({'" .. pt_dest.uPilotName .. "', true, nil, Unit.getName(Group.getByName('" .. grpname .. "'):getUnit(1))})",
+										["command"] = string.format("DespawnSoldierAliasPilot({%q, true, nil, Unit.getName(Group.getByName(%q):getUnit(1))})", tostring(pt_dest.uPilotName), tostring(grpname)), -- %q : noms proteges
 									},
 								},
 							},
@@ -5514,7 +5510,7 @@ function Custom_SAR(grpname, baseName, baseNameX, baseNameY, mgrsChute, speed, a
 									["id"] = "Script",
 									["params"] =
 									{
-																				["command"] = "Custom_AddWptSAR('" .. grpname .. "', '" .. baseName .. "', '" .. mgrsChute .. "', '" .. speed .. "', '" .. alt .. "')",
+																				["command"] = string.format("Custom_AddWptSAR(%q, %q, %q, %q, %q)", tostring(grpname), tostring(baseName), tostring(mgrsChute), tostring(speed), tostring(alt)) -- %q : noms avec apostrophe acceptes,
 									}, -- end of ["params"]
 								}, -- end of ["action"]
 							}, -- end of ["params"]
@@ -5600,7 +5596,7 @@ function Custom_SAR(grpname, baseName, baseNameX, baseNameY, mgrsChute, speed, a
 									["params"] =
 									{
 										-- ["command"] = "DespawnSoldierAliasPilot('" .. pt_dest.uPilotName .. "')",
-										["command"] = "DespawnSoldierAliasPilot({'" .. pt_dest.uPilotName .. "', false, nil, Unit.getName(Group.getByName('" .. grpname .. "'):getUnit(1))})",
+										["command"] = string.format("DespawnSoldierAliasPilot({%q, false, nil, Unit.getName(Group.getByName(%q):getUnit(1))})", tostring(pt_dest.uPilotName), tostring(grpname)), -- %q : noms proteges
 									},
 								},
 							},
@@ -5619,7 +5615,7 @@ function Custom_SAR(grpname, baseName, baseNameX, baseNameY, mgrsChute, speed, a
 									["id"] = "Script",
 									["params"] =
 									{
-										["command"] = "Custom_AddWptSAR('" .. grpname .. "', '" .. baseName .. "', '" .. mgrsChute ..  "', '" .. speed ..  "', '" .. alt ..  "')",
+										["command"] = string.format("Custom_AddWptSAR(%q, %q, %q, %q, %q)", tostring(grpname), tostring(baseName), tostring(mgrsChute), tostring(speed), tostring(alt)) -- %q : noms avec apostrophe acceptes,
 									}, -- end of ["params"]
 								}, -- end of ["action"]
 							}, -- end of ["params"]

@@ -22,6 +22,7 @@
 --   parking : plus aucun numero de parking impose a la recreation, la base place les avions (seul le nombre de places libres est teste)
 --   lancement d'un vol regroupe dans GCI_Launch (utilise aussi par la relance de test)
 --   vol avec un joueur : jamais recycle
+-- 13/12/2026 : commandes de waypoint construites avec string.format("%q") (noms avec apostrophe) ; traces interceptPlanDeVol en debug seulement
 -------------------------------------------------------------------------------------------------------
 
 ControlTime = 0
@@ -688,7 +689,7 @@ local function GCI_Launch(friendSideName, base_name, base, flight_n, flightInter
 													["id"] = "Script",
 													["params"] =
 													{
-														["command"] = "env.info('DCE_interceptPlanDeVol W1 A " .. tostring(selectInterName) .. "')",
+														["command"] = string.format("if campL and campL.debug then env.info(%q) end", "DCE_interceptPlanDeVol W1 A " .. tostring(selectInterName)), -- %q + debug seulement
 													},
 												},
 											},
@@ -773,7 +774,7 @@ local function GCI_Launch(friendSideName, base_name, base, flight_n, flightInter
 													["id"] = "Script",
 													["params"] =
 													{
-														["command"] = "env.info('DCE_interceptPlanDeVol W2 A " .. tostring(selectInterName) .. "')",
+														["command"] = string.format("if campL and campL.debug then env.info(%q) end", "DCE_interceptPlanDeVol W2 A " .. tostring(selectInterName)), -- %q + debug seulement
 													},
 												},
 											},
@@ -790,10 +791,10 @@ local function GCI_Launch(friendSideName, base_name, base, flight_n, flightInter
 													["id"] = "Script",
 													["params"] = {
 														["command"] = string.format(
-															"CustomIntercept('%s', '%s', '%s', %s, %s, %s)",
-															target_name,
-															selectInterName,
-															friendSideName,
+															"CustomIntercept(%q, %q, %q, %s, %s, %s)", -- %q : noms avec apostrophe acceptes
+															tostring(target_name),
+															tostring(selectInterName),
+															tostring(friendSideName),
 															tostring(speed or 0),
 															tostring(pointC.x or 0),
 															tostring(pointC.y or 0)
@@ -816,7 +817,7 @@ local function GCI_Launch(friendSideName, base_name, base, flight_n, flightInter
 													["id"] = "Script",
 													["params"] =
 													{
-														["command"] = "env.info('DCE_interceptPlanDeVol W2 C " .. tostring(selectInterName) .. "')",
+														["command"] = string.format("if campL and campL.debug then env.info(%q) end", "DCE_interceptPlanDeVol W2 C " .. tostring(selectInterName)), -- %q + debug seulement
 													},
 												},
 											},
@@ -856,7 +857,7 @@ local function GCI_Launch(friendSideName, base_name, base, flight_n, flightInter
 													["id"] = "Script",
 													["params"] =
 													{
-														["command"] = "env.info('DCE_interceptPlanDeVol W3 D " .. tostring(selectInterName) .. "')",
+														["command"] = string.format("if campL and campL.debug then env.info(%q) end", "DCE_interceptPlanDeVol W3 D " .. tostring(selectInterName)), -- %q + debug seulement
 
 													},
 												},

@@ -48,9 +48,20 @@
 --         derriere l'helico, ou sans numero de tag, il est remplace comme avant. Ligne ROUTE_IN : champ depart=insere/remplace.
 --         (b) DCE_ALTI_Prepare : la route lue dans MissGroupByName est maintenant COPIEE (Deepcopy). Avant, elle etait modifiee sur place
 --         (points retires) : au 2e appel du meme groupe, les numeros de tag tombaient sur la mauvaise route (Join saute, log du 03/12).
+-- 1.5.6 : evitement des menaces sol-air. La recherche de chemin (A*) ajoute un COUT aux cellules couvertes par les SAM et AAA ennemis
+--         (campL.groundthreats[camp ennemi], classes SAM et AAA, portee x MENACE_FACTOR plafonnee a MENACE_RMAX). Un cout, pas une
+--         interdiction : le pilote a recuperer peut etre dans une zone, il reste atteignable. Les AvoidanceZone (avions) sont ignorees.
+--         Coupe par DCE_ALTI.MENACES = false. Si campL.groundthreats est absent ou invalide : comportement identique a la 1.5.5.
+--         Ligne de journal NEW_MENACES (mode debug seulement).
+-- 1.5.7 : tout SAM est une zone dangereuse pour un helico (un site SAM est presque toujours escorte par de l'AAA ou des MANPADS), quel que
+--         soit son type. Rayon d'un SAM = sa portee x MENACE_FACTOR, ramenee entre MENACE_SAM_RMIN et MENACE_SAM_RMAX (un Strela court est
+--         agrandi, un SA-5 ou un S-300 est reduit). Une entree SAM sans portee compte quand meme (rayon minimum). Les AAA gardent leur
+--         portee (plafond MENACE_RMAX). Poids plus fort (MENACE_W 4 -> 10, MENACE_CAP 8 -> 25) : avec l'ancien poids le detour coutait plus
+--         cher que la traversee et la route restait quasi droite (log SAR 1 du 12/12 : helico abattu par un Osa a 7 km du pilote).
+--         Lignes de suivi CustomAlti F / F2 / G5 / G6 / G7 : ecrites seulement en mode debug (campL.debug).
 -------------------------------------------------------------------------------------------------------
 if not versionDCE then versionDCE = {} end
-versionDCE["Mission Scripts/DCE_Altitude.lua"] = "1.5.5"
+versionDCE["Mission Scripts/DCE_Altitude.lua"] = "1.5.7"
 -------------------------------------------------------------------------------------------------------
 
 env.info("DCE START LOADING DCE_Altitude.lua " .. tostring(versionDCE["Mission Scripts/DCE_Altitude.lua"]))
@@ -142,6 +153,7 @@ AltiMaxHeli = {}
 --   NEW_INJ   injection d'un morceau (nb de waypoints, position)
 --   NEW_REPLI plan impossible : route en cours conservee (cause)
 --   NEW_COUT  cout du calcul (ticks, ms CPU, duree en jeu)
+--   NEW_MENACES (1.5.6) menaces SAM/AAA prises en compte : camp ennemi, nombre, cellules touchees, cout max
 --   DIAG      (1.5.2-diag) mesures de temps : etapes de reliefInit, getHeight, decodage, ticks, phases
 --   TLM       telemetrie de vol : t;groupe;type;x;z;sol;alt;vit.verticale;vit.sol;nb unites vivantes
 --
@@ -191,6 +203,14 @@ dflt("BILAN_PERIOD", 300)   -- secondes entre deux lignes BILAN (0 = aucune)
 dflt("ALERT_AGL", 20)       -- hauteur sol (m) sous laquelle une ALERTE_SOL est journalisee
 dflt("PERF_DIAG", false)     -- v1.5.2-diag : lignes DIAG (mesures de temps) dans dcs.log ; false = aucune mesure
 dflt("DEPART_DIST", 1000)   -- v1.5.5 : 1er waypoint restant a plus de cette distance (m) et devant l'helico : position ajoutee en tete
+-- v1.5.6 : evitement des menaces sol-air (SAM, AAA ennemis de campL.groundthreats)
+dflt("MENACES", true)           -- false = aucun evitement (comportement de la 1.5.5)
+dflt("MENACE_W", 10)            -- cout ajoute a une cellule au centre d'une menace (une cellule libre coute environ 1 a 2) ; decroit lineairement jusqu'au bord
+dflt("MENACE_CAP", 25)          -- cout maximal ajoute a une cellule (plusieurs menaces qui se recouvrent)
+dflt("MENACE_FACTOR", 1.0)      -- coefficient applique a la portee de chaque menace
+dflt("MENACE_RMAX", 15000)      -- AAA : portee maximale prise en compte (m)
+dflt("MENACE_SAM_RMIN", 6000)   -- v1.5.7 SAM : rayon minimal (m) = zone de l'escorte (AAA, MANPADS) meme pour un SAM de courte portee
+dflt("MENACE_SAM_RMAX", 12000)  -- v1.5.7 SAM : rayon maximal (m) : un helico bas n'est pas vu par un radar a 35 km
 
 -- v1.5.3 : mode production / debug.
 -- DCE_ALTI.PROD non renseigne : automatique, PROD = (not campL.debug), decide une seule fois quand campL existe.
@@ -546,6 +566,104 @@ local function cellAlt(d, i, j)
 end
 
 -------------------------------------------------------------------------------------------------------
+-- v1.5.6 : menaces sol-air (SAM et AAA ennemis). Carte de COUT par cellule de la grille (identifiant i * nz + j),
+-- construite une seule fois par camp ennemi puis gardee. Source : campL.groundthreats[camp ennemi], entrees
+-- { class = "SAM" ou "AAA", x = nord, y = est, range = portee en m }, memes axes que les routes.
+-- Cout d'une cellule = MENACE_W x (1 - distance / rayon) par menace, somme plafonnee a MENACE_CAP.
+-- v1.5.7 : rayon d'un SAM = portee bornee entre MENACE_SAM_RMIN et MENACE_SAM_RMAX ; rayon d'une AAA = portee plafonnee a MENACE_RMAX.
+-- Un COUT, jamais une interdiction (le pilote a recuperer peut se trouver dans une zone).
+-- Pas de pcall autour d'un yield : la construction ne cede pas la main (quelques dizaines de milliers d'operations au plus).
+-------------------------------------------------------------------------------------------------------
+local menaceCache = {}      -- [camp ennemi] = { cells = { [id] = cout }, n = nb de menaces, nCells = , max = }
+
+local function menaceBuild(d, side)
+	local out = { cells = {}, n = 0, nCells = 0, max = 0 }
+	local gt = type(campL) == "table" and type(campL.groundthreats) == "table" and campL.groundthreats[side]
+	if type(gt) ~= "table" then return out end
+
+	local cell, nx, nz = d.cell, d.nx, d.nz
+	local W = tonumber(DCE_ALTI.MENACE_W) or 10
+	local CAP = tonumber(DCE_ALTI.MENACE_CAP) or 25
+	local FACT = tonumber(DCE_ALTI.MENACE_FACTOR) or 1
+	local RMAX = tonumber(DCE_ALTI.MENACE_RMAX) or 15000
+	local SAMMIN = tonumber(DCE_ALTI.MENACE_SAM_RMIN) or 6000
+	local SAMMAX = tonumber(DCE_ALTI.MENACE_SAM_RMAX) or 12000
+	if SAMMAX < SAMMIN then SAMMAX = SAMMIN end
+	local cells = out.cells
+
+	for _, t in ipairs(gt) do
+		if type(t) == "table" and (t.class == "SAM" or t.class == "AAA") then
+			local tx, ty, tr = tonumber(t.x), tonumber(t.y), tonumber(t.range)
+			local R
+			if t.class == "SAM" then
+				-- v1.5.7 : tout SAM compte (escorte). Sans portee valide : rayon minimum.
+				R = SAMMIN
+				if tr and tr > 0 then R = math.max(SAMMIN, math.min(tr * FACT, SAMMAX)) end
+			elseif tr and tr > 0 then
+				R = math.min(tr * FACT, RMAX)
+			end
+			if tx and ty and R then
+				local ci, cj = (tx - d.x0) / cell, (ty - d.z0) / cell
+				local rc = R / cell
+				local i0, i1 = math.max(0, math.floor(ci - rc)), math.min(nx - 1, math.floor(ci + rc))
+				local j0, j1 = math.max(0, math.floor(cj - rc)), math.min(nz - 1, math.floor(cj + rc))
+				for i = i0, i1 do
+					local dx = d.x0 + (i + 0.5) * cell - tx
+					for j = j0, j1 do
+						local dz = d.z0 + (j + 0.5) * cell - ty
+						local dist = math.sqrt(dx * dx + dz * dz)
+						if dist < R then
+							local id = i * nz + j
+							local c = (cells[id] or 0) + W * (1 - dist / R)
+							if c > CAP then c = CAP end
+							cells[id] = c
+						end
+					end
+				end
+				out.n = out.n + 1
+			end
+		end
+	end
+
+	for _, c in pairs(cells) do
+		out.nCells = out.nCells + 1
+		if c > out.max then out.max = c end
+	end
+	return out
+end
+
+-- camp ennemi d'une coalition DCS (1 = rouge, 2 = bleu). nil si inconnue.
+local function menaceEnemySide(coalId)
+	local own
+	if coalId == 1 then own = "red" elseif coalId == 2 then own = "blue" else return nil end
+	local e = type(DCS_ENI_Side) == "table" and DCS_ENI_Side[own]
+	if type(e) ~= "string" then e = (own == "red") and "blue" or "red" end
+	return e
+end
+
+-- retourne la carte de cout (table id -> cout) ou nil si rien a eviter. Ne leve jamais d'erreur.
+local function menaceGet(d, coalId, grpName)
+	if not DCE_ALTI.MENACES then return nil end
+	local side = menaceEnemySide(coalId)
+	if not side then return nil end
+	local m = menaceCache[side]
+	if not m then
+		local t0 = os.clock()
+		local ok, res = pcall(menaceBuild, d, side)
+		if not ok then
+			dlog("ERREUR", "menaces " .. tostring(res))
+			res = { cells = {}, n = 0, nCells = 0, max = 0 }
+		end
+		m = res
+		menaceCache[side] = m
+		dlog("NEW_MENACES", string.format("%s|camp_ennemi=%s|menaces=%d|cellules=%d|coutMax=%.1f|ms=%.0f", tostring(grpName), side, m.n, m.nCells,
+			m.max, (os.clock() - t0) * 1000))
+	end
+	if m.nCells == 0 then return nil end
+	return m.cells
+end
+
+-------------------------------------------------------------------------------------------------------
 -- calcul etale sur plusieurs ticks (coroutine) : jamais plus de BUDGET secondes d'un coup
 -------------------------------------------------------------------------------------------------------
 local yieldT0 = 0
@@ -610,13 +728,14 @@ end
 -------------------------------------------------------------------------------------------------------
 -- A* sur la grille de 1 km : plus court chemin pondere par l'exposition, cellules > plafond-marge interdites.
 -- Recherche limitee a un couloir elliptique autour de la ligne depart-arrivee et a maxExp cellules.
+-- v1.5.6 : menace (facultatif) = table id de cellule -> cout ajoute au pas (menaces sol-air).
 -- Retour : chemin, cellules explorees, statut, distance restante a l'objectif (m)
 --   "ok"       objectif atteint
 --   "approche" objectif inatteignable : chemin jusqu'a la cellule accessible la plus proche
 --   "echec"    aucun progres possible (chemin = nil)
 --   "hors grille" / "hors donnees" : depart ou arrivee hors grille ou en zone masquee (chemin = nil, pas un echec)
 -------------------------------------------------------------------------------------------------------
-local function astar(d, sx, sz, gx, gz, lim, w, maxExp, corr)
+local function astar(d, sx, sz, gx, gz, lim, w, maxExp, corr, menace)
 	local cell = d.cell
 	local nzc = d.nz
 	local si, sj = math.floor((sx - d.x0) / cell), math.floor((sz - d.z0) / cell)
@@ -703,6 +822,10 @@ local function astar(d, sx, sz, gx, gz, lim, w, maxExp, corr)
 								local hnew = math.sqrt((ni - gi) ^ 2 + (nj - gj) ^ 2)
 								if math.sqrt((ni - si) ^ 2 + (nj - sj) ^ 2) + hnew <= maxSum then
 									local step = ((di ~= 0 and dj ~= 0) and 1.41421 or 1) * (1 + w * (a / 1000) ^ 2)
+									if menace then
+										local mc = menace[nid]
+										if mc then step = step + mc end
+									end
 									local ng = gcur + step
 									local old = g[nid]
 									if not old or ng < old then
@@ -909,11 +1032,12 @@ end
 -- v1.5.5 : point de depart. Si le 1er point restant est loin (> DCE_ALTI.DEPART_DIST) et devant l'helico, la position
 -- est AJOUTEE en tete (le point est garde) ; sinon (proche, deja derriere, ou appel sans numero de tag) il est remplace comme avant.
 -- "Derriere" : l'helico est deja plus pres du 2e point que ne l'est le 1er.
+-- v1.5.6 : coalId (1 rouge, 2 bleu) memorise pour trouver le camp ennemi (menaces).
 -------------------------------------------------------------------------------------------------------
-function DCE_ALTI_Hook1(grpName, wptTag, nNext, route, pos, typeName)
+function DCE_ALTI_Hook1(grpName, wptTag, nNext, route, pos, typeName, coalId)
 	if not DCE_ALTI.LOG and DCE_ALTI.MODE ~= "NEW" then return end
 	local ok, err = pcall(function()
-		local last = { tag = wptTag, nNext = nNext, typeName = typeName, pts = {}, route = route, t = timer.getTime() }
+		local last = { tag = wptTag, nNext = nNext, typeName = typeName, coalId = coalId, pts = {}, route = route, t = timer.getTime() }
 		local items = {}
 		local nmax = math.min(nNext, #route)
 		for i = 1, #route do
@@ -986,6 +1110,7 @@ local function planNew(grpName, info, d)
 	local calls = 0
 	local st = { astar = 0, fail = 0, approach = 0, exp = 0, turns = 0 }
 	local tStart = os.clock()
+	local menace = menaceGet(d, info.coalId, grpName)     -- v1.5.6 : nil = rien a eviter
 
 	local function gh(x, z)
 		calls = calls + 1
@@ -1022,7 +1147,7 @@ local function planNew(grpName, info, d)
 			local t1 = os.clock()
 			phaseSet("astar")
 			local path, expanded, why, rest = astar(d, ax, az, bx, bz, lim, DCE_ALTI.W_EXPO, DCE_ALTI.ASTAR_MAX_EXP,
-				DCE_ALTI.ASTAR_CORR)
+				DCE_ALTI.ASTAR_CORR, menace)
 			phaseSet("geometrie")
 			st.exp = st.exp + expanded
 			if why ~= "hors grille" and why ~= "hors donnees" then st.astar = st.astar + 1 end
@@ -1591,8 +1716,8 @@ function DCE_ALTI_Start()
 		types = ""
 		for k in pairs(DCE_ALTI.NEW_TYPES) do types = types .. k .. "," end
 	end
-	dlog("START", string.format("version=%s|mode=%s|theatre=%s|types=%s|tlm=%s|journal_dedie=%s|prod=%s|campL.debug=%s", ver, mode, th, types,
-		tostring(DCE_ALTI.TLM), tostring(logFh ~= nil), tostring(DCE_ALTI.PROD), tostring(campL and campL.debug)))
+	dlog("START", string.format("version=%s|mode=%s|theatre=%s|types=%s|tlm=%s|journal_dedie=%s|prod=%s|campL.debug=%s|menaces=%s", ver, mode, th, types,
+		tostring(DCE_ALTI.TLM), tostring(logFh ~= nil), tostring(DCE_ALTI.PROD), tostring(campL and campL.debug), tostring(DCE_ALTI.MENACES)))
 
 	local msg
 	if DCE_ALTI.MODE == "OFF" then
@@ -1682,6 +1807,10 @@ function DCE_ALTI_Prepare(grpName, wptAlti, wptTag)
 			return
 		end
 
+		-- v1.5.6 : coalition de l'helico (1 rouge, 2 bleu) pour retrouver le camp ennemi (menaces)
+		local okCoal, coalId = pcall(selectedMember.getCoalition, selectedMember)
+		if not okCoal then coalId = nil end
+
 
 		if ctr then
 			local gpGid = Group.getID(flight)
@@ -1744,7 +1873,7 @@ function DCE_ALTI_Prepare(grpName, wptAlti, wptTag)
 				for i = #copyRoute, 1, -1 do
 					if i <= wptTag then
 						table.remove(copyRoute, i)
-						env.info("CustomAlti F removing wpt Npoint: " .. tostring(i) .. " wptTag: " .. tostring(wptTag))
+						if campL and campL.debug then env.info("CustomAlti F removing wpt Npoint: " .. tostring(i) .. " wptTag: " .. tostring(wptTag)) end
 					end
 				end
 			end
@@ -1758,7 +1887,7 @@ function DCE_ALTI_Prepare(grpName, wptAlti, wptTag)
 				dep.task = { id = "ComboTask", params = { tasks = {} } }
 				dep.name = ""
 				table.insert(copyRoute, 1, dep)
-				env.info("DCE Custom_Altitude F2 point de depart ajoute (v1.4.2)")
+				if campL and campL.debug then env.info("DCE Custom_Altitude F2 point de depart ajoute (v1.4.2)") end
 			end
 
 			--cherche la prochaine action pour ne pas trop calculer de wpt intermedaire
@@ -1769,16 +1898,16 @@ function DCE_ALTI_Prepare(grpName, wptAlti, wptTag)
 					for taskN, taskFinal in ipairs(point.task.params.tasks) do
 						if taskFinal and taskFinal.params and taskFinal.params.action and taskFinal.params.action.id == "Script" then
 							if taskFinal.params.action.params and taskFinal.params.action.params.command then
-                                print("DCE Custom_Altitude G5 pointN: "..pointN.." command: "..tostring(taskFinal.params.action.params.command))
+                                if campL and campL.debug then print("DCE Custom_Altitude G5 pointN: "..pointN.." command: "..tostring(taskFinal.params.action.params.command)) end
 								if (string.find(taskFinal.params.action.params.command, "Custom_SAR")
                                     or string.find(taskFinal.params.action.params.command, "Custom_AddWptSAR")
 									or string.find(taskFinal.params.action.params.command, "Custom_Altitude"))
                                 then
-									env.info("DCE Custom_Altitude G6 " )
+									if campL and campL.debug then env.info("DCE Custom_Altitude G6 " ) end
 									local convertedNpoint = tonumber(pointN) -- Conversion sécurisée
 									if convertedNpoint then
                                         nWptNextCustom = convertedNpoint
-										env.info("DCE Custom_Altitude G7 nWptNextCustom: " .. nWptNextCustom)
+										if campL and campL.debug then env.info("DCE Custom_Altitude G7 nWptNextCustom: " .. nWptNextCustom) end
 									end
 								end
 							end
@@ -1788,7 +1917,7 @@ function DCE_ALTI_Prepare(grpName, wptAlti, wptTag)
 			end
 
 
-			DCE_ALTI_Hook1(grpName, wptTag, nWptNextCustom, copyRoute, actualPositionXY, str_selectedMember)--mesure
+			DCE_ALTI_Hook1(grpName, wptTag, nWptNextCustom, copyRoute, actualPositionXY, str_selectedMember, coalId)--mesure
 			if DCE_ALTI_TryNew(grpName, wptAlti, wptTag) then return end--NEW (v1.2.0)
 			-- (plus rien apres : route inchangee si le nouvel algo n'a pas pris la main)
 		end

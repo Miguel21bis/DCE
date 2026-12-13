@@ -677,7 +677,14 @@ local function bingo(gpId, gpObj)
 							end
 						end
 					else
-						env.info("DCE_Bug Bingo D5 unitDesc invalid or missing fuelMassMax/range")
+						local d5key = "BingoD5_" .. tostring(unit:getTypeName())
+						if not AnnonceOneOunce[d5key] then
+							AnnonceOneOunce[d5key] = true
+							env.info("DCE_Bug Bingo D5 type=" ..
+								tostring(unit:getTypeName()) .. " unit=" .. tostring(callSign)
+								.. " fuel=" .. tostring(cache.fuel) .. " fuelMassMax=" .. tostring(cache.fuelMassMax)
+								.. " range=" .. tostring(cache.range))
+						end
 					end
 				end
 
