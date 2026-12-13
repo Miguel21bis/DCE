@@ -1098,6 +1098,15 @@ Data_divers = {
 		vCruise = 215,
 		hCruise = 9000,
 	},
+	-- D:\_DCS\Server2\CoreMods\aircraft\F-104
+	["F-104G"] = 	{
+		instrumentUnits = "imperial",
+		moduleName = "F-104G",	--if the aircraft type name does not match the requested module name
+		folderModName = "F-104",
+		playable = true,
+		vCruise = 215,
+		hCruise = 9000,
+	},
 	["F111C"] = 	{
 		instrumentUnits = "imperial",
 		requiredModules = true,						--itsModule
@@ -1156,6 +1165,13 @@ Data_divers = {
 		folderModName = "F-5E", -- marche pas sur ce mod
 		vCruise = 230,
 		hCruise = 5112,
+	},
+	["F-8E-Crusader"] = 	{
+		instrumentUnits = "imperial",
+		EPLRS_Capacity = false,
+		playable = true,
+		folderModName = "F-8E-Crusader",
+		add_aircraftFileName = "Aircraft.lua",
 	},
 	["F-14"] = 	{--Common aircraft definitions
 		instrumentUnits = "imperial",
