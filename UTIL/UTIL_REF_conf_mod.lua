@@ -58,10 +58,10 @@ mission_ini_check = {
 	
 		--***current date during this campaign***
 	current_date = {
-		setDateInNextMission = false,   -- @ui checkbox group="Date" label="Apply this date to next mission" help=If enabled, the date below is applied at the start of the next mission. [default: false]
-		day             = 7,             -- @ui numeric min=1 max=31 group="Date" label="Day"
-		year            = 1996,          -- @ui numeric min=1936 max=2100 group="Date" label="Year"
-		month           = 7,             -- @ui numeric min=1 max=12 group="Date" label="Month"
+		setDateInNextMission = false,   
+		day             = 7, 
+		year            = 1996,
+		month           = 7,
 	},
 	
 		--***difficulty option***
