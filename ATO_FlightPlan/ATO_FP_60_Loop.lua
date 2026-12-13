@@ -5655,3 +5655,207 @@ AtoFP.FlightInsertInMission = function(...)											-- hélicos : Custom_Altit
 end
 AtoFP.FlightTriggersAndDebug = FlightTriggersAndDebug
 AtoFP.heliInfo = heliInfo														-- lu par spawnOn (ATO_FP_40_Spawn.lua)
+
+
+
+--= = = = = = = =  = = = = = = = = = =  = = = = = = = = = =  ==  = = =
+-- AJOUT : noms avec apostrophe dans les commandes + Custom_SAR au WP2 (vols CSAR IA)
+-- Ne modifie aucune fonction existante : corrige le groupe juste avant / après son insertion dans la mission.
+-- Pour revenir en arrière : supprimer tout ce bloc (jusqu'à la fin du fichier).
+do
+
+local DIST_WP2 = 700		-- m entre le WP1 et le nouveau WP2
+
+-- texte -> chaîne Lua. %q en temps normal ; [==[ ]==] si le texte contient " ou \ ou un retour ligne
+-- (%q ajouterait des \ que TableSerialization ne sait pas écrire)
+local function quote(s)
+	s = tostring(s)
+	if s:find('["\\\r\n]') then
+		return "[==[" .. s .. "]==]"
+	end
+	return string.format("%q", s)
+end
+
+-- remplace un texte par un autre, sans motifs Lua
+local function replacePlain(text, old, new)
+	local out, start = {}, 1
+	while true do
+		local i, j = text:find(old, start, true)
+		if not i then break end
+		out[#out + 1] = text:sub(start, i - 1) .. new
+		start = j + 1
+	end
+	out[#out + 1] = text:sub(start)
+	return table.concat(out)
+end
+
+-- appelle action(commande_params, numéro_wp) pour chaque tâche Script du groupe
+local function forEachCommand(group, action)
+	for w, wp in ipairs(group.route.points) do
+		local tasks = wp.task and wp.task.params and wp.task.params.tasks
+		for _, t in ipairs(tasks or {}) do
+			local a = t.params and t.params.action
+			if a and a.id == "Script" and a.params and a.params.command then
+				action(a.params, w)
+			end
+		end
+	end
+end
+
+-- entoure correctement les noms à risque, partout où ils étaient écrits entre apostrophes
+local function fixQuotes(group, fl, groupName)
+	local names = { groupName, fl.base, fl.target_name }
+	local laserList = ""
+	if fl.target then
+		names[#names + 1] = fl.target.name
+		for _, e in ipairs(fl.target.elements or {}) do
+			if e.name then
+				names[#names + 1] = e.name
+				laserList = laserList .. '"' .. e.name .. '", '	-- même texte que CustomLaserDesignation (cible static)
+			end
+		end
+	end
+
+	forEachCommand(group, function(params)
+		local cmd = params.command
+
+		if laserList:find("'", 1, true) and cmd:find("^CustomLaserDesignation%(") then
+			cmd = replacePlain(cmd, "'" .. laserList .. "'", quote(laserList))
+		end
+
+		for _, name in pairs(names) do
+			if type(name) == "string" and name:find("['\"]") then
+				cmd = replacePlain(cmd, "'" .. name .. "'", quote(name))
+			end
+		end
+
+		-- apostrophe fermante oubliée sur le dernier argument de CustomFlareAttack
+		if cmd:find("^CustomFlareAttack%(") then
+			cmd = cmd:gsub("(, '[%d%.%-]+)%)$", "%1')")
+		end
+
+		params.command = cmd
+	end)
+end
+
+-- en debug : chaque commande doit compiler
+local function checkCommands(group)
+	if not (Debug and Debug.debug) then return end
+	forEachCommand(group, function(params, w)
+		local ok, err = loadstring(params.command)
+		if not ok then
+			AddLog("AtoFP commande invalide | " .. tostring(group.name) .. " | wp " .. w .. " | " .. tostring(err) .. " | " .. params.command)
+		elseif params.command:find("\\", 1, true) then
+			AddLog("AtoFP commande avec \\ (abimée à l'écriture du .miz) | " .. tostring(group.name) .. " | wp " .. w .. " | " .. params.command)
+		end
+	end)
+end
+
+-- retire Custom_SAR du WP "Attack" ; rend true si elle y était
+local function removeCustomSar(points)
+	local found = false
+	for _, wp in ipairs(points) do
+		local tasks = wp.task.params.tasks
+		for i = #tasks, 1, -1 do
+			local a = tasks[i].params and tasks[i].params.action
+			local cmd = a and a.params and a.params.command
+			if cmd and cmd:find("^Custom_SAR%(") then
+				table.remove(tasks, i)
+				for n = 1, #tasks do tasks[n].number = n end
+				found = true
+			end
+		end
+	end
+	return found
+end
+
+-- un WP est inséré en position 2 : les numéros de WP >= 2 utilisés par les tâches avancent de 1
+local function shiftIndexes(points)
+	for _, wp in ipairs(points) do
+		for _, t in ipairs(wp.task.params.tasks) do
+			local p = t.params
+			if p and p.stopCondition and p.stopCondition.lastWaypoint and p.stopCondition.lastWaypoint >= 2 then
+				p.stopCondition.lastWaypoint = p.stopCondition.lastWaypoint + 1
+			end
+			if p and p.action and p.action.id == "SwitchWaypoint" then
+				for _, key in ipairs({ "fromWaypointIndex", "goToWaypointIndex" }) do
+					if p.action.params[key] >= 2 then p.action.params[key] = p.action.params[key] + 1 end
+				end
+			end
+		end
+	end
+end
+
+local function moveCustomSar(group, fl, groupName)
+	local points = group.route.points
+	local wp1, nextWp = points[1], points[2]
+	if not wp1 or not nextWp then return end			-- pas de WP suivant : Custom_SAR reste sur "Attack"
+
+	local dist = GetDistance(wp1, nextWp)
+	if dist < 1 then return end
+	if not removeCustomSar(points) then return end
+
+	local step = math.min(DIST_WP2, dist / 2)
+	local onGround = wp1.type ~= "Turning Point"
+	local base = db_airbases[fl.base]
+
+	local speed = fl.loadout.vCruise or nextWp.speed or wp1.speed
+	local alt, altType = wp1.alt, wp1.alt_type
+	if onGround then
+		alt, altType = (base.elevation or 0) + 100, "BARO"
+	end
+
+	local eta = wp1.ETA + step / speed
+	if onGround then eta = eta + (wp1.baseStartup or 0) end
+	if nextWp.ETA and eta > nextWp.ETA then eta = math.max(wp1.ETA, nextWp.ETA) end
+
+	local altCruise = ((base.elevation or 0) + fl.target.z + 100) / 2
+
+	-- Custom_SAR(grpname, airdrome, airdromeX, airdromeY, mgrsChute, speed, alt)
+	local command = string.format("Custom_SAR(%s, %s, %s, %s, %s, %s, %s)",
+		quote(groupName), quote(fl.base), quote(base.x), quote(base.y),
+		quote(fl.target_name), quote(fl.loadout.vCruise), quote(altCruise))
+
+	shiftIndexes(points)
+
+	table.insert(points, 2, {
+		["name"] = "SAR Departure",
+		["briefing_name"] = "SAR Departure",
+		["type"] = "Turning Point",
+		["action"] = "Turning Point",
+		["x"] = wp1.x + (nextWp.x - wp1.x) * step / dist,
+		["y"] = wp1.y + (nextWp.y - wp1.y) * step / dist,
+		["alt"] = alt,
+		["alt_type"] = altType,
+		["speed"] = speed,
+		["speed_locked"] = true,
+		["ETA"] = eta,
+		["ETA_locked"] = false,
+		["formation_template"] = "",
+		["task"] = {
+			["id"] = "ComboTask",
+			["params"] = { ["tasks"] = { AtoFP.Task_Script({}, command, "Custom_SAR") } },
+		},
+	})
+end
+
+local insertInMission = AtoFP.FlightInsertInMission
+
+AtoFP.FlightInsertInMission = function(flight, f, p, sideName, group, groupName, groupRTB, isHumain, ...)
+	local fl = flight[f]
+
+	if fl.task == "CSAR" and not isHumain then
+		moveCustomSar(group, fl, groupName)
+	end
+
+	insertInMission(flight, f, p, sideName, group, groupName, groupRTB, isHumain, ...)
+
+	local groups = { group }
+	if groupRTB.groupId then groups[2] = groupRTB end
+	for _, g in ipairs(groups) do
+		fixQuotes(g, fl, groupName)
+		checkCommands(g)
+	end
+end
+
+end
