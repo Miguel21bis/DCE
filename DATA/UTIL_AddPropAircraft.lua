@@ -132,6 +132,9 @@ Data_AddPropAircraft = {
 		["LaserCode10"] = 8,
 		["ChaffBurst"] = 0,
 	},
+	["F-8E-Crusader"] = {							--Crusader
+		["F8E_RWR_RETROFIT"] = false,
+	},
 	["F-14"] = {							--Tomcat A/B
 		["LGB100"] = 6,
 		["M61BURST"] = 0,
