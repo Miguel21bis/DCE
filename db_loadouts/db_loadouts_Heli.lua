@@ -3,8 +3,9 @@
 -------------------------------------------------------------------------------------------------------
 
 if not versionDCE then versionDCE = {} end
-versionDCE["db_loadouts/db_loadouts_Heli.lua"] = "1.1.7"
+versionDCE["db_loadouts/db_loadouts_Heli.lua"] = "1.1.8"
 
+-- 1.1.8 - Minor fixes
 -- 1.1.7 - AH-64 Modern Strike (Radar Hellfire)
 -- 1.1.6 - OH58D and UH-1H strike range to 150000
 -- 1.1.5 - No Mods
@@ -345,7 +346,7 @@ db_loadouts = {
 					gun = 100,
 				},
 			},
-			Strike = {
+			["Strike - AGM-114K*8 - Rockets"] = {
 				minscore = 0.3,
 				support = {
 					Escort = false,
@@ -539,7 +540,7 @@ db_loadouts = {
 				night = true,
 				adverseWeather = true,
 				range = 80000,
-				firepower = 4,
+				firepower = 1,
 				vCruise = 60,
 				vAttack = 80,
 				hCruise = 70,
@@ -1253,7 +1254,7 @@ db_loadouts = {
 				stores = {
 					pylons = {
 					},
-					fuel = "1100",
+					fuel = 1100,
 					flare = 30,
 					chaff = 30,
 					gun = 100,
@@ -2108,7 +2109,7 @@ db_loadouts = {
 					SEAD = false,
 				},
 				attributes =  { },
-				code_loadout =  { "all" },
+				code_loadout =  { "All" },
 				night = true,
 				adverseWeather = true,
 				range = 500000,

@@ -491,7 +491,7 @@ db_loadouts = {
 	},	
 	["Bronco-OV-10A"] = {
 		AFAC = {
-			["AFAC NAM Smoke rockets - FT"] = {
+			["AFAC NAM Smoke Rockets - FT"] = {
 				-- minscore = 0.3,
 				support = {
 					SEAD = false,
@@ -682,7 +682,7 @@ db_loadouts = {
 	},
 	["vwv_a1_skyraider"] = {
 		AFAC = {
-			["AFAC NAM- Flares - Smoke rockets - FT*3"] = {
+			["AFAC NAM- Flares - Smoke Rockets - FT*3"] = {
 				minscore = 0.3,
 				support = {
 					SEAD = false,
@@ -945,7 +945,7 @@ db_loadouts = {
 				},
 				attributes =  { "" },
 				code_loadout =  { "NAM" },
-				weaponType = "rockets",
+				weaponType = "Rockets",
 				expend = "Auto",
 				night = true,
 				adverseWeather = true,
@@ -1107,7 +1107,7 @@ db_loadouts = {
 					[1] = "USA",
 				},
 				code_loadout =  { "NAM" },
-				weaponType = "rockets",
+				weaponType = "Rockets",
 				expend = "All",
 								night = false,
 				adverseWeather = false,
@@ -2527,6 +2527,7 @@ db_loadouts = {
 					flare = 30,
 					chaff = 30,
 					gun = 100,
+				},
 			},
 		},
 		Intercept = {
@@ -2575,7 +2576,7 @@ db_loadouts = {
 					[1] = "USA",
 				},
 				code_loadout =  { "NAM" },
-				weaponType = "rockets",
+				weaponType = "Rockets",
 				expend = "All",
 								night = false,
 				adverseWeather = false,
@@ -2624,7 +2625,7 @@ db_loadouts = {
 					[1] = "USA",
 				},
 				code_loadout =  { "NAM" },
-				weaponType = "rockets",
+				weaponType = "Rockets",
 				expend = "All",
 								night = false,
 				adverseWeather = false,
@@ -3280,12 +3281,12 @@ db_loadouts = {
 					["CLSID"] = "{AIM-9J}",
 					["num"] = 3,
 					},
-				},
-				},
+					},
 					fuel = 4096,
 					flare = 120,
 					chaff = 120,
 					gun = 100,
+				},
 			},
 		},
 		Intercept = {
@@ -4052,7 +4053,7 @@ db_loadouts = {
 					[1] = "Argentina",
 				},
 				code_loadout =  { "Revenge" },
-				weaponType = "rockets",
+				weaponType = "Rockets",
 				expend = "All",
 				night = true,
 				range = 600000,
@@ -4734,7 +4735,7 @@ db_loadouts = {
 					[1] = "USA",
 				},
 				code_loadout =  { "NAM" },
-				weaponType = "rockets",
+				weaponType = "Rockets",
 				expend = "All",
 				night = true,
 				range = 600000,
@@ -4787,7 +4788,7 @@ db_loadouts = {
 					[1] = "USA",
 				},
 				code_loadout =  { "NAM" },
-				weaponType = "rockets",
+				weaponType = "Rockets",
 				expend = "All",
 				night = true,
 				range = 600000,
@@ -5188,7 +5189,7 @@ db_loadouts = {
 					["num"] = 8,
 				},
 			},
-				["fuel"] = "25000",
+				["fuel"] = 25000,
 				["flare"] = 1000,
 				["chaff"] = 1000,
 				["gun"] = 100,
@@ -5245,7 +5246,7 @@ db_loadouts = {
 					["num"] = 1,
 				},
 			},
-				["fuel"] = "25000",
+				["fuel"] = 25000,
 				["flare"] = 1000,
 				["chaff"] = 1000,
 				["gun"] = 100,
@@ -5275,7 +5276,7 @@ db_loadouts = {
 				stores = {
 			["pylons"] = {
 			},
-				["fuel"] = "25000",
+				["fuel"] = 25000,
 				["flare"] = 1000,
 				["chaff"] = 1000,
 				["gun"] = 100,
@@ -5956,7 +5957,7 @@ db_loadouts = {
 				stores = {
 					pylons = {
 					},
-					uel = 1157,
+					fuel = 1157,
 					flare = 30,
 					chaff = 30,
 					gun = 100,
@@ -8649,7 +8650,7 @@ db_loadouts = {
 				stores = {
 					pylons = {
 					},
-					fuel = "15000",
+					fuel = 15000,
 					flare = 0,
 					chaff = 0,
 					gun = 100,

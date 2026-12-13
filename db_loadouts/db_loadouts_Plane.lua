@@ -4,8 +4,10 @@
 
 
 if not versionDCE then versionDCE = {} end
-versionDCE["db_loadouts/db_loadouts_Plane.lua"] = "1.3.210"
+versionDCE["db_loadouts/db_loadouts_Plane.lua"] = "1.3.212"
 
+-- V212 - F-104G official and fixes
+-- V211 - Fixed fuel values  
 -- V210 - add HWITC runway attack for MiG-21 and Su-25
 -- V209 - add Fuel tank to MiG-21Bis and extend range for NAM - Sweep to MiG-19P
 -- V208 - add Fuel tanks to Mig-15bis for NAM
@@ -43,7 +45,7 @@ day = ...,
 			code_loadout =  {"Crisis", "Cyprus"},						--String, need to build campaign db_loadout with camp_init code_loadout
 			weaponType = "Bombs",										--String, type of ordinance of loadout. Only used by A-G taks. Options: "Cannon", "Rockets", "Bombs", "Guided bombs", "ASM". A-G weapon types cannot be mixed.
 			expend = "All",												--String, quantity of wapons expended per attack. Only used by A-G tasks. Options: "Auto", "All", "Half", "Two".
-			***day = false,***											--false, by default, all loadouts are daytime; to specify that it is only nighttime, you must also set day = false
+			***day = false,***											--false, by default, All loadouts are daytime; to specify that it is only nighttime, you must also set day = false
 			night = true,												--Boolean, loadout is night capable
 			adverseWeather = true,										--Boolean, loadout is adverse weather capable
 			range = 900000,												--Number, range radius in meters
@@ -168,7 +170,7 @@ db_loadouts = {
 				stores = {
 					pylons = {
 					},
-					fuel = "65000",
+					fuel = 65000,
 					flare = 60,
 					chaff = 120,
 					gun = 100,
@@ -211,7 +213,7 @@ db_loadouts = {
 							CLSID = "{APU-60-1_R_60M}",
 						},
 					},
-					fuel = "980",
+					fuel = 980,
 					flare = 0,
 					chaff = 0,
 					gun = 100,
@@ -250,7 +252,7 @@ db_loadouts = {
 							CLSID = "{FAB_250_M62}",
 						},
 					},
-					fuel = "980",
+					fuel = 980,
 					flare = 0,
 					chaff = 0,
 					gun = 100,
@@ -289,7 +291,7 @@ db_loadouts = {
 							CLSID = "{UB-16-57UMP}",
 						},
 					},
-					fuel = "980",
+					fuel = 980,
 					flare = 0,
 					chaff = 0,
 					gun = 100,
@@ -328,7 +330,7 @@ db_loadouts = {
 							CLSID = "{APU-60-1_R_60M}",
 						},
 					},
-					fuel = "980",
+					fuel = 980,
 					flare = 0,
 					chaff = 0,
 					gun = 100,
@@ -407,7 +409,7 @@ db_loadouts = {
 				stores = {
 					pylons = {
 					},
-					fuel = "1100",
+					fuel = 1100,
 					flare = 30,
 					chaff = 30,
 					gun = 100,
@@ -488,7 +490,7 @@ db_loadouts = {
 				vAttack = 213.86666666667,
 				hCruise = 3000,
 				hAttack = 3000,
-				standoff = false,
+				standoff = 1000,
 				tStation = 1200,
 				sortie_rate = 6,
 				stores = {
@@ -2147,7 +2149,7 @@ db_loadouts = {
 				range = 900000,
 				firepower = 1,
 				vCruise = 250,
-				vAttack = 300,
+				vAttack = 400,
 				hCruise = 6096,
 				hAttack = 6096,
 				sortie_rate = 2,
@@ -2178,9 +2180,9 @@ db_loadouts = {
 				range = 900000,
 				firepower = 1,
 				vCruise = 250,
-				vAttack = 300,
+				vAttack = 400,
 				hCruise = 4096,
-				hAttack = 4000,
+				hAttack = 500,
 				sortie_rate = 2,
 				stores = {
 					pylons = {
@@ -2207,9 +2209,9 @@ db_loadouts = {
 								range = 900000,
 				firepower = 1,
 				vCruise = 250,
-				vAttack = 300,
+				vAttack = 400,
 				hCruise = 4096,
-				hAttack = 1000,
+				hAttack = 500,
 				sortie_rate = 2,
 				stores = {
 					pylons = {
@@ -2236,7 +2238,7 @@ db_loadouts = {
 								range = 900000,
 				firepower = 1,
 				vCruise = 250,
-				vAttack = 500,
+				vAttack = 400,
 				hCruise = 6096,
 				hAttack = 6096,
 				sortie_rate = 2,
@@ -2347,6 +2349,7 @@ db_loadouts = {
 					SEAD = true,
 				},
 				attributes =  { "Runway" },
+				code_loadout =  { "Caucasus", "WOC80" },
 				weaponType = "Bombs",
 				expend = "All",
 				night = true,
@@ -2377,6 +2380,7 @@ db_loadouts = {
 					SEAD = true,
 				},
 				attributes =  { "Runway" },
+				code_loadout =  { "Caucasus", "WOC80" },
 				weaponType = "Bombs",
 				expend = "All",
 				night = true,
@@ -2617,8 +2621,8 @@ db_loadouts = {
 				},
 			},
 		},
-		["Runway attack"] = {
-			["Runway attack  AG - HD bomb *2"] = {
+		["Runway Attack"] = {
+			["Runway Attack  AG - HD bomb *2"] = {
 				minscore = 0.3,
 				support = {
 					Escort = true,
@@ -2851,7 +2855,7 @@ db_loadouts = {
 					gun = 100,
 				},
 			},
-			["R-60*4, R-3R*2, Fuel_450*1"] = {
+			["R-60*4, R-3R*2, Fuel_800*1"] = {
 				attributes =  { },
 				code_loadout =  { "IIW", "WOB" },
 				night = true,
@@ -4159,7 +4163,7 @@ db_loadouts = {
 					gun = 100,
 				},
 			},
-			["NAM - Strike - FT*2 - Snackeye*3 - AIM-9J*2 - RKT*38"] = {
+			["NAM - Strike - FT*2 - Snakeye*3 - AIM-9J*2 - RKT*38"] = {
 				minscore = 0.3,
 				support = {
 					SEAD = true,
@@ -4316,7 +4320,7 @@ db_loadouts = {
 					Escort = true,
 					["Escort Jammer"] = true,
 				},
-				attributes =  { "Bridges", "Structure" },
+				attributes =  { "Bridge", "Structure" },
 				country = {
 					[1] = "USA",
 				},
@@ -4495,6 +4499,405 @@ db_loadouts = {
 			},
 		},
 	},
+	["F-104G"] = {
+		CAP = {
+			["NAM AA CAP 4*AIM-9J, Tip 2*Fuel Tank"] = {
+				country = {
+					[1] = "USA",
+				},
+				attributes =  {  },
+				code_loadout =  { "NAM" },
+				night = true,
+				adverseWeather = true,
+				range = 200000,
+				firepower = 1.5,
+				vCruise = 245,
+				vAttack = 246.66666666667,
+				hCruise = 6096,
+				hAttack = 6096,
+				standoff = 2000,
+				tStation = 1800,
+				LDSD = true,
+				sortie_rate = 6,
+				stores = {
+					pylons = {
+				[1] = {
+					["CLSID"] = "LEFT_TIP_TANK_F104",
+					["num"] = 1,
+				},
+				[2] = {
+					["CLSID"] = "{AIM-9J}",
+					["num"] = 2,
+				},
+				[3] = {
+					["CLSID"] = "{AIM-9J}",
+					["num"] = 3,
+				},
+				[4] = {
+					["CLSID"] = "{AIM-9J}",
+					["num"] = 5,
+				},
+				[5] = {
+					["CLSID"] = "{AIM-9J}",
+					["num"] = 6,
+				},
+				[6] = {
+					["CLSID"] = "RIGHT_TIP_TANK_F104",
+					["num"] = 7,
+				},
+					},
+					fuel = 2709,
+					flare = 0,
+					chaff = 0,
+					gun = 100,
+				},
+			},
+		},	
+		Escort = {	
+			["NAM AA Escort 4*AIM-9J, Tip 2*Fuel Tank"] = {
+				country = {
+					[1] = "USA",
+				},
+				attributes =  { },
+				code_loadout =  { "NAM" },
+				night = true,
+				adverseWeather = true,
+				range = 800000,
+				firepower = 2,
+				vCruise = 255,
+				standoff = 46300,
+				LDSD = true,
+				sortie_rate = 6,
+				stores = {
+					pylons = {
+				[1] = {
+					["CLSID"] = "LEFT_TIP_TANK_F104",
+					["num"] = 1,
+				},
+				[2] = {
+					["CLSID"] = "{AIM-9J}",
+					["num"] = 2,
+				},
+				[3] = {
+					["CLSID"] = "{AIM-9J}",
+					["num"] = 3,
+				},
+				[4] = {
+					["CLSID"] = "{AIM-9J}",
+					["num"] = 5,
+				},
+				[5] = {
+					["CLSID"] = "{AIM-9J}",
+					["num"] = 6,
+				},
+				[6] = {
+					["CLSID"] = "RIGHT_TIP_TANK_F104",
+					["num"] = 7,
+				},
+					},
+					fuel = 2709,
+					flare = 0,
+					chaff = 0,
+					gun = 100,
+				},
+			},
+		},
+		Intercept = {
+			["NAM AA Intercept 4*AIM-9J, Tip 2*Fuel Tank"] = {
+				country = {
+					[1] = "USA",
+				},
+				attributes =  { },
+				code_loadout =  { "NAM" },
+				night = true,
+				adverseWeather = true,
+				range = 400000,
+				firepower = 1,
+				LDSD = true,
+				sortie_rate = 6,
+				stores = {
+					pylons = {
+				[1] = {
+					["CLSID"] = "LEFT_TIP_TANK_F104",
+					["num"] = 1,
+				},
+				[2] = {
+					["CLSID"] = "{AIM-9J}",
+					["num"] = 2,
+				},
+				[3] = {
+					["CLSID"] = "{AIM-9J}",
+					["num"] = 3,
+				},
+				[4] = {
+					["CLSID"] = "{AIM-9J}",
+					["num"] = 5,
+				},
+				[5] = {
+					["CLSID"] = "{AIM-9J}",
+					["num"] = 6,
+				},
+				[6] = {
+					["CLSID"] = "RIGHT_TIP_TANK_F104",
+					["num"] = 7,
+				},
+					},
+					fuel = 2709,
+					flare = 0,
+					chaff = 0,
+					gun = 100,
+				},
+			},
+		},
+		Strike = {
+			["NAM AG  High 2*AIM-9J, Tip 2*Fuel Tank 2*Mk82LD"] = {
+				minscore = 0.3,
+				support = {
+					Escort = true,
+					SEAD = true,
+					["Escort Jammer"] = true,
+				},
+				country = {
+					[1] = "USA",
+				},
+				attributes =  { "Bridge", "soft", "Parked Aircraft", "SAM" },
+				code_loadout =  { "NAM" },
+				weaponType = "Bombs",
+				expend = "All",
+				attackType = "Dive",
+				range = 500000,
+				firepower = 1,
+				vCruise = 245,
+				vAttack = 277.5,
+				hCruise = 5486.4,
+				hAttack = 4572,
+				LDSD = true,
+				sortie_rate = 6,
+				stores = {
+					pylons = {
+				[1] = {
+					["CLSID"] = "LEFT_TIP_TANK_F104",
+					["num"] = 1,
+				},
+				[2] = {
+					["CLSID"] = "{BCE4E030-38E9-423E-98ED-24BE3DA87C32}",
+					["num"] = 2,
+					["settings"] = {
+						["00_prfx_arm_delay_ctrl_M904E4"] = 4,
+						["00_prfx_function_delay_ctrl_M904E4"] = 0,
+						["01_prfx_arm_delay_ctrl_M905"] = 4,
+						["01_prfx_function_delay_ctrl_M905"] = 0,
+						["NFP_PRESID"] = "MDRN_B_A_GPLD",
+						["NFP_PRESVER"] = 2,
+						["NFP_VIS_DrawArgNo_57"] = 0,
+						["NFP_fuze_type_nose"] = "M904E4",
+						["NFP_fuze_type_tail"] = "M905",
+					},
+				},
+				[3] = {
+					["CLSID"] = "{AIM-9J}",
+					["num"] = 3,
+				},
+				[4] = {
+					["CLSID"] = "{AIM-9J}",
+					["num"] = 5,
+				},
+				[5] = {
+					["CLSID"] = "{BCE4E030-38E9-423E-98ED-24BE3DA87C32}",
+					["num"] = 6,
+					["settings"] = {
+						["00_prfx_arm_delay_ctrl_M904E4"] = 4,
+						["00_prfx_function_delay_ctrl_M904E4"] = 0,
+						["01_prfx_arm_delay_ctrl_M905"] = 4,
+						["01_prfx_function_delay_ctrl_M905"] = 0,
+						["NFP_PRESID"] = "MDRN_B_A_GPLD",
+						["NFP_PRESVER"] = 2,
+						["NFP_VIS_DrawArgNo_57"] = 0,
+						["NFP_fuze_type_nose"] = "M904E4",
+						["NFP_fuze_type_tail"] = "M905",
+					},
+				},
+				[6] = {
+					["CLSID"] = "RIGHT_TIP_TANK_F104",
+					["num"] = 7,
+				},
+				[7] = {
+					["CLSID"] = "<CLEAN>",
+					["num"] = 4,
+				},
+					},
+					fuel = 2644,
+					flare = 0,
+					chaff = 0,
+					gun = 100,
+				},
+			},
+			["NAM AG  Low 2*AIM-9J, Tip 2*Fuel Tank 2*Mk82HD"] = {
+				minscore = 0.3,
+				support = {
+					Escort = true,
+					SEAD = true,
+					["Escort Jammer"] = true,
+				},
+				country = {
+					[1] = "USA",
+				},
+				attributes =  { "Bridge", "soft", "Parked Aircraft", "SAM" },
+				code_loadout =  { "NAM" },
+				weaponType = "Bombs",
+				expend = "All",
+				attackType = "Dive",
+				range = 500000,
+				firepower = 1,
+				vCruise = 245,
+				vAttack = 277.5,
+				hCruise = 5486.4,
+				hAttack = 100,
+				LDSD = true,
+				sortie_rate = 6,
+				stores = {
+					pylons = {
+				[1] = {
+					["CLSID"] = "LEFT_TIP_TANK_F104",
+					["num"] = 1,
+				},
+				[2] = {
+					["CLSID"] = "{Mk82SNAKEYE}",
+					["num"] = 2,
+					["settings"] = {
+						["00_prfx_arm_delay_ctrl_M904E4"] = 4,
+						["00_prfx_function_delay_ctrl_M904E4"] = 0,
+						["01_prfx_arm_delay_ctrl_M905"] = 4,
+						["01_prfx_function_delay_ctrl_M905"] = 0,
+						["NFP_PRESID"] = "MDRN_B_A_GPHD",
+						["NFP_PRESVER"] = 2,
+						["NFP_VIS_DrawArgNo_57"] = 0,
+						["NFP_fuze_type_nose"] = "M904E4",
+						["NFP_fuze_type_tail"] = "M905",
+					},
+				},
+				[3] = {
+					["CLSID"] = "{AIM-9J}",
+					["num"] = 3,
+				},
+				[4] = {
+					["CLSID"] = "{AIM-9J}",
+					["num"] = 5,
+				},
+				[5] = {
+					["CLSID"] = "{Mk82SNAKEYE}",
+					["num"] = 6,
+					["settings"] = {
+						["00_prfx_arm_delay_ctrl_M904E4"] = 4,
+						["00_prfx_function_delay_ctrl_M904E4"] = 0,
+						["01_prfx_arm_delay_ctrl_M905"] = 4,
+						["01_prfx_function_delay_ctrl_M905"] = 0,
+						["NFP_PRESID"] = "MDRN_B_A_GPHD",
+						["NFP_PRESVER"] = 2,
+						["NFP_VIS_DrawArgNo_57"] = 0,
+						["NFP_fuze_type_nose"] = "M904E4",
+						["NFP_fuze_type_tail"] = "M905",
+					},
+				},
+				[6] = {
+					["CLSID"] = "RIGHT_TIP_TANK_F104",
+					["num"] = 7,
+				},
+				[7] = {
+					["CLSID"] = "<CLEAN>",
+					["num"] = 4,
+				},
+					},
+					fuel = 2644,
+					flare = 0,
+					chaff = 0,
+					gun = 100,
+				},
+			},
+			["NAM AG Heavy High 2*AIM-9J, Tip 2*Fuel Tank 2*Mk83LD"] = {
+				minscore = 0.3,
+				support = {
+					Escort = true,
+					SEAD = true,
+					["Escort Jammer"] = true,
+				},
+				country = {
+					[1] = "USA",
+				},
+				attributes =  { "Bridge", "soft", "Parked Aircraft", "SAM" },
+				code_loadout =  { "NAM" },
+				weaponType = "Bombs",
+				expend = "All",
+				attackType = "Dive",
+				range = 500000,
+				firepower = 1,
+				vCruise = 245,
+				vAttack = 277.5,
+				hCruise = 5486.4,
+				hAttack = 4572,
+				LDSD = true,
+				sortie_rate = 6,
+				stores = {
+					pylons = {
+				[1] = {
+					["CLSID"] = "LEFT_TIP_TANK_F104",
+					["num"] = 1,
+				},
+				[2] = {
+					["CLSID"] = "{7A44FF09-527C-4B7E-B42B-3F111CFE50FB}",
+					["num"] = 2,
+					["settings"] = {
+						["00_prfx_arm_delay_ctrl_M904E4"] = 4,
+						["00_prfx_function_delay_ctrl_M904E4"] = 0,
+						["01_prfx_arm_delay_ctrl_M905"] = 4,
+						["01_prfx_function_delay_ctrl_M905"] = 0,
+						["NFP_PRESID"] = "MDRN_B_A_GPLD",
+						["NFP_PRESVER"] = 2,
+						["NFP_VIS_DrawArgNo_57"] = 0,
+						["NFP_fuze_type_nose"] = "M904E4",
+						["NFP_fuze_type_tail"] = "M905",
+					},
+				},
+				[3] = {
+					["CLSID"] = "{AIM-9J}",
+					["num"] = 3,
+				},
+				[4] = {
+					["CLSID"] = "{AIM-9J}",
+					["num"] = 5,
+				},
+				[5] = {
+					["CLSID"] = "{7A44FF09-527C-4B7E-B42B-3F111CFE50FB}",
+					["num"] = 6,
+					["settings"] = {
+						["00_prfx_arm_delay_ctrl_M904E4"] = 4,
+						["00_prfx_function_delay_ctrl_M904E4"] = 0,
+						["01_prfx_arm_delay_ctrl_M905"] = 4,
+						["01_prfx_function_delay_ctrl_M905"] = 0,
+						["NFP_PRESID"] = "MDRN_B_A_GPLD",
+						["NFP_PRESVER"] = 2,
+						["NFP_VIS_DrawArgNo_57"] = 0,
+						["NFP_fuze_type_nose"] = "M904E4",
+						["NFP_fuze_type_tail"] = "M905",
+					},
+				},
+				[6] = {
+					["CLSID"] = "RIGHT_TIP_TANK_F104",
+					["num"] = 7,
+				},
+				[7] = {
+					["CLSID"] = "<CLEAN>",
+					["num"] = 4,
+				},
+					},
+					fuel = 2644,
+					flare = 0,
+					chaff = 0,
+					gun = 100,
+				},
+			},			
+		},
+	},	
 	["F-5E-3"] = {
 		Strike = {
 			["WOC80 Strike LR AG - AIM-9P5x2 - Mk-82HDx7 - FTx2"] = {
@@ -5582,7 +5985,7 @@ db_loadouts = {
 			},
 		},
 		["Runway Attack"] = {
-			["Runway attack  Iran - AG - LR - AIM-9Jx2 - Mk-82HDx7 - FTx2"] = {
+			["Runway Attack  Iran - AG - LR - AIM-9Jx2 - Mk-82HDx7 - FTx2"] = {
 				minscore = 0.3,
 				support = {
 					Escort = true,
@@ -5662,7 +6065,7 @@ db_loadouts = {
 					gun = 100,
 				},
 			},
-			["Runway attack  AG - LR - AIM-9P5x2 - Mk-82HDx7 - FTx2"] = {
+			["Runway Attack  AG - LR - AIM-9P5x2 - Mk-82HDx7 - FTx2"] = {
 				minscore = 0.3,
 				support = {
 					Escort = true,
@@ -7190,7 +7593,7 @@ db_loadouts = {
 			},
 		},
 		["Runway Attack"] = {
-			["Crisis Runway attack High Alt AIM-120B x 2, AIM-9L x 2, Mk-82LD x 12, TGP, NVP, Fuel Tank x3"] = {
+			["Crisis Runway Attack High Alt AIM-120B x 2, AIM-9L x 2, Mk-82LD x 12, TGP, NVP, Fuel Tank x3"] = {
 				minscore = 0.3,
 				support = {
 					Escort = true,
@@ -7252,7 +7655,7 @@ db_loadouts = {
 					gun = 100,
 				},
 			},
-			["Crisis Runway attack AIM-120B x 2, AIM-9L x 2, Mk-82HD x 12, TGP, NVP, Fuel Tank x3"] = {
+			["Crisis Runway Attack AIM-120B x 2, AIM-9L x 2, Mk-82HD x 12, TGP, NVP, Fuel Tank x3"] = {
 				minscore = 0.3,
 				support = {
 					Escort = true,
@@ -7315,7 +7718,7 @@ db_loadouts = {
 					gun = 100,
 				},
 			},
-			["WOB Runway attack AIM-120C x 2, AIM-9M x 2, BLU-107 x 12, TGP, NVP, Fuel Tank x3"] = {
+			["WOB Runway Attack AIM-120C x 2, AIM-9M x 2, BLU-107 x 12, TGP, NVP, Fuel Tank x3"] = {
 				minscore = 0.3,
 				support = {
 					Escort = true,
@@ -7377,7 +7780,7 @@ db_loadouts = {
 					gun = 100,
 				},
 			},
-			["Crisis Runway attack AIM-120B x 2, AIM-9L x 2, BLU-107 x 12, TGP, NVP, Fuel Tank x3"] = {
+			["Crisis Runway Attack AIM-120B x 2, AIM-9L x 2, BLU-107 x 12, TGP, NVP, Fuel Tank x3"] = {
 				minscore = 0.3,
 				support = {
 					Escort = true,
@@ -7439,7 +7842,7 @@ db_loadouts = {
 					gun = 100,
 				},
 			},
-			["WOB Runway attack AIM-120C x 2, AIM-9M x 2, Mk-82HD x 12, TGP, NVP, Fuel Tank x3"] = {
+			["WOB Runway Attack AIM-120C x 2, AIM-9M x 2, Mk-82HD x 12, TGP, NVP, Fuel Tank x3"] = {
 				minscore = 0.3,
 				support = {
 					Escort = true,
@@ -7502,7 +7905,7 @@ db_loadouts = {
 					gun = 100,
 				},
 			},
-			["WOB Runway attack High Alt AIM-120C x 2, AIM-9M x 2, Mk-82LD x 12, TGP, NVP, Fuel Tank x3"] = {
+			["WOB Runway Attack High Alt AIM-120C x 2, AIM-9M x 2, Mk-82LD x 12, TGP, NVP, Fuel Tank x3"] = {
 				minscore = 0.3,
 				support = {
 					Escort = true,
@@ -11012,7 +11415,7 @@ db_loadouts = {
 				sortie_rate = 6,
 				stores = {
 					pylons = {
-						[1] = {
+				[1] = {
 					["CLSID"] = "{HB_A6E_AERO1D}",
 					["num"] = 1,
 				},
@@ -11065,7 +11468,7 @@ db_loadouts = {
 	},
 	["Su-25"] = {
 		["Runway Attack"] = {
-			["Runway attack - HD bomb*8"] = {
+			["Runway Attack - HD bomb*8"] = {
 				minscore = 0.3,
 				support = {
 					Escort = true,
@@ -11751,7 +12154,7 @@ db_loadouts = {
 							CLSID = "{51F9AAE5-964F-4D21-83FB-502E3BFE5F8A}",
 						},
 					},
-					fuel = "10246",
+					fuel = 10246,
 					flare = 60,
 					chaff = 120,
 					gun = 100,
@@ -11839,7 +12242,7 @@ db_loadouts = {
 							CLSID = "{40EF17B7-F508-45de-8566-6FFECC0C1AB8}",
 						},
 					},
-					fuel = "10246",
+					fuel = 10246,
 					flare = 60,
 					chaff = 120,
 					gun = 100,
@@ -11899,7 +12302,7 @@ db_loadouts = {
 							CLSID = "{51F9AAE5-964F-4D21-83FB-502E3BFE5F8A}",
 						},
 					},
-					fuel = "10246",
+					fuel = 10246,
 					flare = 60,
 					chaff = 120,
 					gun = 100,
@@ -11960,7 +12363,7 @@ db_loadouts = {
 							CLSID = "{GBU-31}",
 						},
 					},
-					fuel = "10246",
+					fuel = 10246,
 					flare = 60,
 					chaff = 120,
 					gun = 100,
@@ -12048,7 +12451,7 @@ db_loadouts = {
 							CLSID = "{C8E06185-7CD6-4C90-959F-044679E90751}",
 						},
 					},
-					fuel = "10246",
+					fuel = 10246,
 					flare = 60,
 					chaff = 120,
 					gun = 100,
@@ -12109,7 +12512,7 @@ db_loadouts = {
 							CLSID = "{GBU-31}",
 						},
 					},
-					fuel = "10246",
+					fuel = 10246,
 					flare = 60,
 					chaff = 120,
 					gun = 100,
@@ -12117,7 +12520,7 @@ db_loadouts = {
 			},
 		},
 		["Runway Attack"] = {
-			["WOB Runway attack AIM-120C x 2, AIM-9M x 2, BLU-107 x 12, TGP, NVP, Fuel Tank x3"] = {
+			["WOB Runway Attack AIM-120C x 2, AIM-9M x 2, BLU-107 x 12, TGP, NVP, Fuel Tank x3"] = {
 				minscore = 0.3,
 				support = {
 					Escort = true,
@@ -12173,13 +12576,13 @@ db_loadouts = {
 							CLSID = "{40EF17B7-F508-45de-8566-6FFECC0C1AB8}",
 						},
 					},
-					fuel = "10246",
+					fuel = 10246,
 					flare = 60,
 					chaff = 120,
 					gun = 100,
 				},
 			},
-			["WOB Runway attack AIM-120C x 2, AIM-9M x 2, Mk-82HD x 12, TGP, NVP, Fuel Tank x3"] = {
+			["WOB Runway Attack AIM-120C x 2, AIM-9M x 2, Mk-82HD x 12, TGP, NVP, Fuel Tank x3"] = {
 				minscore = 0.3,
 				support = {
 					Escort = true,
@@ -12236,7 +12639,7 @@ db_loadouts = {
 							CLSID = "{40EF17B7-F508-45de-8566-6FFECC0C1AB8}",
 						},
 					},
-					fuel = "10246",
+					fuel = 10246,
 					flare = 60,
 					chaff = 120,
 					gun = 100,
@@ -12647,7 +13050,7 @@ db_loadouts = {
 					},
 				},
 					},
-					fuel = "141135",
+					fuel = 141135,
 					flare = 192,
 					chaff = 1125,
 					gun = 100,
@@ -12718,7 +13121,7 @@ db_loadouts = {
 					},
 					},
 				},
-					fuel = "141135",
+					fuel = 141135,
 					flare = 192,
 					chaff = 1125,
 					gun = 100,
@@ -12777,7 +13180,7 @@ db_loadouts = {
 					},
 				},
 					},
-					fuel = "141135",
+					fuel = 141135,
 					flare = 192,
 					chaff = 1125,
 					gun = 100,
@@ -12835,7 +13238,7 @@ db_loadouts = {
 					},
 				},
 					},
-					fuel = "141135",
+					fuel = 141135,
 					flare = 192,
 					chaff = 1125,
 					gun = 100,
@@ -12880,7 +13283,7 @@ db_loadouts = {
 					["num"] = 2,
 				},
 					},
-					fuel = "141135",
+					fuel = 141135,
 					flare = 192,
 					chaff = 1125,
 					gun = 100,
@@ -12925,7 +13328,7 @@ db_loadouts = {
 					["num"] = 2,
 				},
 					},
-					fuel = "141135",
+					fuel = 141135,
 					flare = 192,
 					chaff = 1125,
 					gun = 100,
@@ -13958,7 +14361,7 @@ db_loadouts = {
 				attributes =  { "Parked Aircraft", "SAM", "Structure" },
 				code_loadout =  { "IIW" },
 				weaponType = "Bombs",
-				expend = "all",
+				expend = "All",
 				attackType = "Dive",
 								range = 492000,
 				firepower = 1,
@@ -13993,7 +14396,7 @@ db_loadouts = {
 				attributes =  { "Parked Aircraft", "SAM", "Structure" },
 				code_loadout =  { "IIW" },
 				weaponType = "Bombs",
-				expend = "all",
+				expend = "All",
 				attackType = "Dive",
 								range = 492000,
 				firepower = 1,
@@ -14991,6 +15394,7 @@ db_loadouts = {
 					SEAD = true,
 				},
 				attributes =  { "Runway" },
+				code_loadout =  { "All" },
 				weaponType = "Bombs",
 				expend = "All",
 				night = true,
@@ -17094,18 +17498,6 @@ db_loadouts = {
 						[4] = {
 							CLSID = "{1461CD18-429A-42A9-A21F-4C621ECD4573}",
 						},
-						[5] = {
-							CLSID = "",
-						},
-						[6] = {
-							CLSID = "",
-						},
-						[7] = {
-							CLSID = "",
-						},
-						[8] = {
-							CLSID = "",
-						},
 						[9] = {
 							CLSID = "{1461CD18-429A-42A9-A21F-4C621ECD4573}",
 						},
@@ -18017,7 +18409,7 @@ db_loadouts = {
 					SEAD = true,
 				},
 				attributes =  { "Runway" },
-				code_loadout =  { "all" },
+				code_loadout =  { "All" },
 				weaponType = "Bombs",
 				expend = "All",
 				attackType = "Dive",
@@ -19429,7 +19821,7 @@ db_loadouts = {
 				stores = {
 					pylons = {
 					},
-					fuel = "65000",
+					fuel = 65000,
 					flare = 60,
 					chaff = 120,
 					gun = 100,
@@ -21883,7 +22275,7 @@ db_loadouts = {
 							CLSID = "{FB3CE165-BF07-4979-887C-92B87F13276B}",
 						},
 					},
-					fuel = "980",
+					fuel = 980,
 					flare = 0,
 					chaff = 0,
 					gun = 100,
@@ -21916,7 +22308,7 @@ db_loadouts = {
 							CLSID = "{UB-16-57UMP}",
 						},
 					},
-					fuel = "980",
+					fuel = 980,
 					flare = 0,
 					chaff = 0,
 					gun = 100,
@@ -21945,7 +22337,7 @@ db_loadouts = {
 							CLSID = "{R-3S}",
 						},
 					},
-					fuel = "980",
+					fuel = 980,
 					flare = 0,
 					chaff = 0,
 					gun = 100,
@@ -21999,7 +22391,7 @@ db_loadouts = {
 							CLSID = "{R-3S}",
 						},
 					},
-					fuel = "980",
+					fuel = 980,
 					flare = 0,
 					chaff = 0,
 					gun = 100,
@@ -22035,7 +22427,7 @@ db_loadouts = {
 							CLSID = "{FB3CE165-BF07-4979-887C-92B87F13276B}",
 						},
 					},
-					fuel = "980",
+					fuel = 980,
 					flare = 0,
 					chaff = 0,
 					gun = 100,
@@ -22058,7 +22450,7 @@ db_loadouts = {
 							CLSID = "{R-3S}",
 						},
 					},
-					fuel = "980",
+					fuel = 980,
 					flare = 0,
 					chaff = 0,
 					gun = 100,
@@ -22920,7 +23312,7 @@ db_loadouts = {
 			},
 		},
 		["Runway Attack"] = {
-			["Runway attack - Durandal*4, Magic 2*2, FT*2, ECM "] = {
+			["Runway Attack - Durandal*4, Magic 2*2, FT*2, ECM "] = {
 				minscore = 0.3,
 				support = {
 					Escort = true,
@@ -23363,7 +23755,7 @@ db_loadouts = {
 			},
 		},
 		["Runway Attack"] = {
-			["Runway attack High - R-60x4 - FAB-100x8 - FT"] = {
+			["Runway Attack High - R-60x4 - FAB-100x8 - FT"] = {
 				minscore = 0.3,
 				support = {
 					Escort = true,
