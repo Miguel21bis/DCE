@@ -1,7 +1,12 @@
 -- DC_FixTacan.lua
--- Doublons de TACAN (numero + lettre X/Y) : on corrige les FARP, jamais les aerodromes ni les navires.
--- Corrige la mission (ActivateBeacon), oob_ground (pour que la correction survive aux missions suivantes)
--- et db_airbases[].TACAN. Impossible a corriger = AddLog + print en debug.
+-- Doublons de TACAN (numero + lettre X/Y). Seules les balises de FARP (ActivateBeacon dans la mission) sont corrigees.
+-- Regles :
+--  * navires : seule l'unite numero 1 du groupe (celle de l'unitId de la balise) porte TACAN et ICLS ; les autres ne comptent pas
+--  * FARP : la balise ActivateBeacon (TACAN, avec un "channel" : un homing n'en a pas) est sur l'heliport ou sur un vehicule
+--    dont le nom commence par la racine du nom du FARP ("FARP-London-TACAN" -> "FARP London"). Jamais de rattachement par distance.
+--  * doublon sur un FARP avec balise dans la mission : on change channel + frequency (mission + oob_ground) et db_airbases[].TACAN
+--  * FARP de la mission sans aucune balise TACAN mais avec un TACAN dans db_airbases : ce TACAN est supprime de db_airbases (fausse annonce)
+--  * doublon non modifiable (aerodrome, navire, entree db_airbases sans balise dans la mission, plus de canal libre) : AddLog + print
 -- Appel : Include("DC_FixTacan.lua") juste apres Include("DC_UpdateOOBGround.lua")
 
 local tacanMaxChannel = 126
@@ -15,7 +20,7 @@ local function tacanLog(msg, isProblem)
 	end
 end
 
--- frequence en Hz d'un canal TACAN (formule MOOSE)
+-- frequence en Hz d'un canal TACAN (meme regle que ATO_FP_60_Loop : Y = 1087 MHz + canal ; X = 961 MHz + canal)
 local function tacanFrequency(channel, letter)
 	local mhz
 	if letter == "Y" then
@@ -34,12 +39,30 @@ local function tacanParse(str)
 	return tonumber(n), string.upper(l)
 end
 
+-- remplace le debut "NNX" d'une chaine TACAN en gardant le suffixe ("-116.00", " / CVN")
+local function tacanReplace(str, num, letter)
+	local s, c = string.gsub(str, "^%s*%d+%s*[XYxy]", num..letter, 1)
+	if c > 0 then return s end
+	return num..letter
+end
+
 local function tacanIsFarpUnit(unit)
 	if type(unit) ~= "table" then return false end
 	return unit.category == "Heliports" or (type(unit.type) == "string" and string.find(unit.type, "FARP", 1, true) ~= nil)
 end
 
--- retrouve les taches ActivateBeacon TACAN d'un groupe
+-- racine d'un nom : minuscules, tirets/underscores en espaces, sans les mots farp / tacan / beacon / tcn
+-- "FARP-London-TACAN" -> "london" ; "Da-Nang-TACAN" -> "da nang" ; "Outpost-Dallas-FARP" -> "outpost dallas"
+local function tacanRoot(name)
+	if type(name) ~= "string" then return "" end
+	local words = {}
+	for w in string.gmatch(string.lower((string.gsub(name, "[%-_]", " "))), "%S+") do
+		if w ~= "farp" and w ~= "tacan" and w ~= "beacon" and w ~= "tcn" then table.insert(words, w) end
+	end
+	return table.concat(words, " ")
+end
+
+-- taches ActivateBeacon TACAN (sol) d'un groupe
 local function tacanBeaconsOfGroup(group)
 	local found = {}
 	local points = group.route and group.route.points
@@ -59,7 +82,15 @@ local function tacanBeaconsOfGroup(group)
 	return found
 end
 
--- cherche le groupe de meme nom dans oob_ground pour y recopier la correction
+-- unite du groupe qui porte la balise (unitId de la balise, sinon unite 1)
+local function tacanCarrierUnit(group, beaconParams)
+	for _, u in ipairs(group.units or {}) do
+		if beaconParams.unitId and u.unitId == beaconParams.unitId then return u end
+	end
+	return (group.units or {})[1]
+end
+
+-- groupes de meme nom dans oob_ground : on y recopie la correction (sinon elle reviendrait a la mission suivante)
 local function tacanFindOobBeacons(sideName, groupName)
 	local res = {}
 	if not (oob_ground and oob_ground[sideName]) then return res end
@@ -82,33 +113,20 @@ end
 function FixDuplicateTacan()
 	if not (mission and mission.coalition) then return end
 
-	-- 1) inventaire : un element par proprietaire (nom du FARP / navire / aerodrome)
-	local items = {}			-- nom -> {name, farp, num, letter, params = {...}, side, group}
-	local order = {}
-
-	for sideName, side in pairs(mission.coalition) do
+	-- 1) racines de noms : FARP de la mission (cle = nom du groupe heliport = cle db_airbases) et cles de db_airbases
+	local farpKeys = {}		-- nom du groupe heliport -> true
+	local roots = {}		-- racine -> cle (le FARP de la mission l'emporte sur db_airbases)
+	for _, side in pairs(mission.coalition) do
 		for _, country in pairs(side.country or {}) do
 			for catName, cat in pairs(country) do
 				if type(cat) == "table" and cat.group and catName ~= "plane" and catName ~= "helicopter" then
 					for _, group in ipairs(cat.group) do
-						local beacons = tacanBeaconsOfGroup(group)
-						if #beacons > 0 then
-							local isFarp = false
-							local owner = group.name
-							for i, u in ipairs(group.units or {}) do
-								if i == 1 and u.name then owner = u.name end		--FARP, navire ou aerodrome : meme nom que dans db_airbases
-								if tacanIsFarpUnit(u) then isFarp = true; owner = u.name or owner; break end
-							end
-							local it = items[owner]
-							if not it then
-								it = {name = owner, farp = isFarp, params = {}, side = sideName, group = group.name}
-								items[owner] = it
-								table.insert(order, owner)
-							end
-							for _, p in ipairs(beacons) do
-								table.insert(it.params, p)
-								it.num = it.num or tonumber(p.channel)
-								it.letter = it.letter or string.upper(tostring(p.modeChannel or "X"))
+						for _, u in ipairs(group.units or {}) do
+							if tacanIsFarpUnit(u) then
+								farpKeys[group.name] = true
+								local r = tacanRoot(group.name)
+								if r ~= "" then roots[r] = group.name end
+								break
 							end
 						end
 					end
@@ -116,37 +134,138 @@ function FixDuplicateTacan()
 			end
 		end
 	end
-
-	-- entrees de db_airbases (FARP sans balise dans la mission comprises)
 	if db_airbases then
-		for name, base in pairs(db_airbases) do
-			local n, l = tacanParse(type(base) == "table" and base.TACAN)
-			if n then
-				local it = items[name]
-				if not it then
-					local isFarp = (base.category == "Heliports") or (string.find(string.upper(name), "FARP", 1, true) ~= nil)
-					it = {name = name, farp = isFarp, params = {}}
-					items[name] = it
-					table.insert(order, name)
+		for key in pairs(db_airbases) do
+			local r = tacanRoot(key)
+			if r ~= "" and not roots[r] then roots[r] = key end
+		end
+	end
+
+	-- cle (FARP ou aerodrome) dont la racine est le debut du nom de la balise ; la racine la plus longue gagne
+	local function ownerByName(...)
+		local best, bestLen
+		for _, nm in ipairs({...}) do
+			local r = tacanRoot(nm)
+			if r ~= "" then
+				for root, key in pairs(roots) do
+					if (r == root or string.sub(r, 1, #root + 1) == root.." ") and (not bestLen or #root > bestLen) then
+						best, bestLen = key, #root
+					end
 				end
-				if not it.num then it.num, it.letter = n, l end
-				it.inDb = true
+			end
+		end
+		return best
+	end
+
+	-- 2) inventaire : un element par proprietaire (FARP / unite 1 du navire / autre)
+	local items = {}		-- nom -> {name, farp, num, letter, params = {...}, groups = {{side, name}}, inDb}
+	local order = {}
+	local skip = {}			-- navires : unites 2..n d'un groupe, ne portent ni TACAN ni ICLS
+
+	for sideName, side in pairs(mission.coalition) do
+		for _, country in pairs(side.country or {}) do
+			for catName, cat in pairs(country) do
+				if type(cat) == "table" and cat.group and catName ~= "plane" and catName ~= "helicopter" then
+					for _, group in ipairs(cat.group) do
+						local beacons = tacanBeaconsOfGroup(group)
+						for _, p in ipairs(beacons) do
+							local owner, isFarp
+							local carrier = tacanCarrierUnit(group, p)
+
+							if catName == "ship" then
+								owner = carrier and carrier.name or group.name
+								for _, u in ipairs(group.units or {}) do
+									if u ~= carrier and u.name then skip[u.name] = true end
+								end
+							else
+								for _, u in ipairs(group.units or {}) do
+									if tacanIsFarpUnit(u) then owner = group.name; break end
+								end
+								if not owner then
+									owner = ownerByName(carrier and carrier.name, group.name)
+									if owner and farpKeys[owner] then
+										tacanLog("balise de |"..tostring(carrier and carrier.name).."| rattachee au FARP |"..owner.."| (racine du nom)", false)
+									end
+								end
+								isFarp = owner ~= nil and farpKeys[owner] or false
+								if not owner then owner = carrier and carrier.name or group.name end
+							end
+
+							local it = items[owner]
+							if not it then
+								it = {name = owner, farp = isFarp and true or false, params = {}, groups = {}}
+								items[owner] = it
+								table.insert(order, owner)
+							end
+							if isFarp then it.farp = true end
+							table.insert(it.params, p)
+							table.insert(it.groups, {side = sideName, name = group.name})
+							it.num = it.num or tonumber(p.channel)
+							it.letter = it.letter or string.upper(tostring(p.modeChannel or "X"))
+						end
+					end
+				end
 			end
 		end
 	end
 
-	-- 2) ordre de priorite : non-FARP d'abord, puis FARP, puis nom (deterministe)
+	local nRemoved = 0
+
+	-- 3) db_airbases : valeurs presentes sans balise dans la mission (comptent dans les doublons, mais non modifiables)
+	if db_airbases then
+		for name, base in pairs(db_airbases) do
+			if not skip[name] then
+				local n, l = tacanParse(type(base) == "table" and base.TACAN)
+				if n and farpKeys[name] and not items[name] then
+					--FARP present dans la mission, sans aucune balise TACAN : l'annonce de db_airbases est fausse (briefing, canaux tankers)
+					tacanLog("FARP |"..name.."| db_airbases.TACAN "..tostring(base.TACAN).." supprime : aucune balise TACAN dans la mission", true)
+					base.TACAN = nil
+					base.tacan = nil
+					nRemoved = nRemoved + 1
+				elseif n then
+					local it = items[name]
+					if not it then
+						it = {name = name, farp = false, params = {}, groups = {}}
+						items[name] = it
+						table.insert(order, name)
+					end
+					if not it.num then it.num, it.letter = n, l end
+					it.inDb = true
+				end
+			end
+		end
+	end
+
+	-- 4) priorite : non modifiables d'abord, puis FARP avec balise, puis nom (deterministe)
+	local function canFix(it) return it.farp and #it.params > 0 end
+	local function rank(it)
+		if canFix(it) then return 2 end			--FARP modifiable : cede sa place
+		if #it.params > 0 then return 0 end		--aerodrome, navire... avec balise dans la mission
+		return 1									--entree db_airbases seule
+	end
 	table.sort(order, function(a, b)
-		local fa, fb = items[a].farp and 1 or 0, items[b].farp and 1 or 0
-		if fa ~= fb then return fa < fb end
+		local ra, rb = rank(items[a]), rank(items[b])
+		if ra ~= rb then return ra < rb end
 		return a < b
 	end)
 
-	local used = {}
+	local used = {}			-- "39X" -> nom
+	local usedNum = {}		-- 39 -> true (toutes lettres : evite aussi les canaux choisis au hasard pour les tankers, en nombre seul)
 	local nFixed, nImpossible = 0, 0
 
+	for _, name in ipairs(order) do
+		local it = items[name]
+		if it.num then usedNum[it.num] = true end
+	end
+
 	local function freeChannel(letter)
-		for ch = 1, tacanMaxChannel do
+		for ch = 64, tacanMaxChannel do				--d'abord 64-126 : les tankers tirent entre 1 et 63
+			if not usedNum[ch] then return ch end
+		end
+		for ch = 1, 63 do
+			if not usedNum[ch] then return ch end
+		end
+		for ch = 1, tacanMaxChannel do				--en dernier recours : meme numero mais autre lettre
 			if not used[ch..letter] then return ch end
 		end
 		return nil
@@ -158,54 +277,71 @@ function FixDuplicateTacan()
 		if key then
 			if not used[key] then
 				used[key] = name
-			elseif it.farp then
+			elseif canFix(it) then
 				local firstOwner = used[key]
 				local newNum = freeChannel(it.letter)
+				if newNum and used[newNum..it.letter] then newNum = nil end
 				if newNum then
 					local oldNum = it.num
+					local newFreq = tacanFrequency(newNum, it.letter)
 					for _, p in ipairs(it.params) do
 						p.channel = newNum
-						p.frequency = tacanFrequency(newNum, it.letter)
+						p.frequency = newFreq
 					end
-					for _, p in ipairs(tacanFindOobBeacons(it.side, it.group)) do
-						p.channel = newNum
-						p.frequency = tacanFrequency(newNum, it.letter)
+					for _, g in ipairs(it.groups) do
+						for _, p in ipairs(tacanFindOobBeacons(g.side, g.name)) do
+							p.channel = newNum
+							p.frequency = newFreq
+						end
 					end
 					local base = db_airbases and db_airbases[name]
 					if type(base) == "table" and base.TACAN then
-						local s, c = string.gsub(base.TACAN, "^%s*%d+%s*[XYxy]", newNum..it.letter, 1)
-						base.TACAN = (c > 0) and s or (newNum..it.letter)
+						base.TACAN = tacanReplace(base.TACAN, newNum, it.letter)
 					end
 					used[newNum..it.letter] = name
+					usedNum[newNum] = true
 					it.num = newNum
 					nFixed = nFixed + 1
-					tacanLog("FARP |"..name.."| TACAN en doublon avec |"..firstOwner.."| : "..oldNum..it.letter.." -> "..newNum..it.letter, true)
+					tacanLog("FARP |"..name.."| TACAN en doublon avec |"..firstOwner.."| : "..oldNum..it.letter.." -> "..newNum..it.letter.." (frequency "..newFreq..")", true)
 				else
 					nImpossible = nImpossible + 1
-					tacanLog("FARP |"..name.."| TACAN "..key.." en doublon avec |"..used[key].."| : aucun canal "..it.letter.." libre, NON CORRIGE", true)
+					tacanLog("FARP |"..name.."| TACAN "..key.." en doublon avec |"..used[key].."| : aucun canal libre, NON CORRIGE", true)
 				end
 			else
 				nImpossible = nImpossible + 1
-				tacanLog("|"..name.."| (hors FARP, non modifiable) TACAN "..key.." en doublon avec |"..used[key].."|, NON CORRIGE", true)
+				local why = "hors FARP"
+				if #it.params == 0 then why = "entree db_airbases sans ActivateBeacon dans la mission" end
+				tacanLog("|"..name.."| ("..why..", non modifiable) TACAN "..key.." en doublon avec |"..used[key].."|, NON CORRIGE", true)
 			end
 		end
 	end
 
-	-- 3) synchro db_airbases <- mission pour les FARP dont les deux valeurs divergent
+	-- 5) db_airbases aligne sur la mission pour les FARP avec balise dont les deux valeurs divergent
 	for _, name in ipairs(order) do
 		local it = items[name]
 		local base = db_airbases and db_airbases[name]
-		if it.farp and it.num and type(base) == "table" and base.TACAN then
+		if canFix(it) and it.num and type(base) == "table" and base.TACAN then
 			local n, l = tacanParse(base.TACAN)
 			if n ~= it.num or l ~= it.letter then
 				tacanLog("FARP |"..name.."| db_airbases.TACAN "..tostring(base.TACAN).." aligne sur la mission : "..it.num..it.letter, true)
-				local s, c = string.gsub(base.TACAN, "^%s*%d+%s*[XYxy]", it.num..it.letter, 1)
-				base.TACAN = (c > 0) and s or (it.num..it.letter)
+				base.TACAN = tacanReplace(base.TACAN, it.num, it.letter)
 			end
 		end
 	end
 
-	tacanLog("controle termine : "..nFixed.." corrige(s), "..nImpossible.." impossible(s)", false)
+	-- 6) non FARP : la balise de la mission est celle qui emet vraiment ; on signale sans modifier si db_airbases dit autre chose
+	for _, name in ipairs(order) do
+		local it = items[name]
+		local base = db_airbases and db_airbases[name]
+		if not it.farp and #it.params > 0 and type(base) == "table" and base.TACAN and it.num then
+			local n, l = tacanParse(base.TACAN)
+			if n and (n ~= it.num or l ~= it.letter) then
+				tacanLog("|"..name.."| balise mission "..it.num..it.letter.." mais db_airbases.TACAN "..tostring(base.TACAN).." (non modifie)", true)
+			end
+		end
+	end
+
+	tacanLog("controle termine : "..nFixed.." corrige(s), "..nImpossible.." impossible(s), "..nRemoved.." TACAN fantome(s) supprime(s)", false)
 end
 
 FixDuplicateTacan()
