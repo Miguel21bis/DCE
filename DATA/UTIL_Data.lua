@@ -2238,9 +2238,9 @@ IsHelicopter = {
 	["vwv_hh2d"] = {},                            --mod
 
 
-	["vwv_ch46d"] = {},
-	["CH-47D"] = {},
-	["CH-47Fbl1"] = {},
+	-- ["vwv_ch46d"] = {},
+	-- ["CH-47D"] = {},
+	-- ["CH-47Fbl1"] = {},
 	["CH-53E"] = {},
 	["SH-3D"] = {},
 	["SH-60B"] = {},
@@ -3994,6 +3994,7 @@ function DataCompilation_DataDiscoveryA2(opts)
 		stats.scanned    = 0
 		stats.files      = 0
 		stats.missing    = 0
+		stats.helicoAdded = {}		-- noms ajoutés à IsHelicopter pendant ce scan
 	end
 
 	-- charge un fichier Lua dans un environnement donné : Lua 5.1 (setfenv) comme Lua 5.4 (paramètre env de loadfile)
@@ -4011,6 +4012,50 @@ function DataCompilation_DataDiscoveryA2(opts)
 	-- on ne le charge qu'une fois, le résultat (la liste des add_aircraft) est gardé ici
 	local cache = {}
 	local cacheInfo = {}
+
+	-- marqueurs mis à la place de wsType_Air / wsType_Helicopter pour les reconnaître dans attribute = {...}
+	local wsTypeAir = make_stub()
+	local wsTypeHelicopter = make_stub()
+
+	-- module hélico : attribute contient wsType_Air ET wsType_Helicopter
+	-- (on ne se fie pas à Categories, vide sur le Mi-24P)
+	local function isHelicopterDef(aircraft)
+		if type(aircraft.attribute) ~= "table" then return false end
+		local isAir, isHeli = false, false
+		for _, value in pairs(aircraft.attribute) do
+			if value == wsTypeAir then isAir = true end
+			if value == wsTypeHelicopter then isHeli = true end
+		end
+		return isAir and isHeli
+	end
+
+	-- ajoute à IsHelicopter les hélicos d'un module, sans jamais retirer une entrée existante
+	local function registerHelicopters(collected, planeType)
+		if type(IsHelicopter) ~= "table" then return end
+
+		for _, aircraft in ipairs(collected) do
+			local name = aircraft.Name		-- la clé est Name (ex. 'OH-6A'), pas la variable Lua
+
+			if type(name) == "string" and name ~= "" and not IsHelicopter[name] and isHelicopterDef(aircraft) then
+				-- {} et pas true : ATO_FlightPlan lit IsHelicopter[type].hHover, ce qui planterait sur un booléen
+				IsHelicopter[name] = {}
+
+				-- chaîne .bat : CreateAircraftListInCampaign() est passé avant le scan
+				-- et a pu ranger cet hélico avec les avions, on le remet à sa place
+				if type(HelicoBySide) == "table" and type(PlaneBySide) == "table" then
+					for side, planes in pairs(PlaneBySide) do
+						if planes[name] and HelicoBySide[side] then
+							HelicoBySide[side][name] = planes[name]
+							planes[name] = nil
+						end
+					end
+				end
+
+				if stats then table.insert(stats.helicoAdded, name) end
+				log("DataDiscoveryA2: helico ajoute a IsHelicopter : " .. name .. " (scan de " .. tostring(planeType) .. ")")
+			end
+		end
+	end
 
 	local function isWantedAircraft(aircraft, wanted)
 		local name = aircraft.Name or aircraft.self_ID
@@ -4068,6 +4113,9 @@ function DataCompilation_DataDiscoveryA2(opts)
 		env.MODULATION_AM	= "AM"
 		env.MODULATION_FM	= "FM"
 		env.MODULATION_AM_AND_FM = "AM AND FM"
+
+		env.wsType_Air        = wsTypeAir
+		env.wsType_Helicopter = wsTypeHelicopter
 
 		-- DCS helpers connus
 		env._ = function(s) return s end
@@ -4128,6 +4176,9 @@ function DataCompilation_DataDiscoveryA2(opts)
 			log("ERROR: entry.lua not found for "..tostring(planeType).." at path: "..tostring(fullPath))
 			if stats then stats.missing = stats.missing + 1 end
 		end
+
+		-- même si entry.lua a échoué en cours de route, on garde les avions déjà déclarés
+		registerHelicopters(collected, planeType)
 
 		cache[fullPath] = collected
 		cacheInfo[fullPath] = info
@@ -4287,6 +4338,7 @@ function DataCompilation_DataDiscoveryA2(opts)
 		end
 	end
 end
+
 
 
 

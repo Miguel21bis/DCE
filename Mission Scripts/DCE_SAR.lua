@@ -170,6 +170,15 @@ function DespawnSoldierAliasPilot(arg)
 
 	logSar("DCE_DespawnSoldierAliasPilot START " .. tostring(pilotName))
 
+	--14/12/2026 : l'helico doit exister et etre vivant pour embarquer le pilote.
+	--Cas du log du 14/12 : CSAR abattu en stationnaire, la tache suivante du waypoint a quand meme lance cette commande avec
+	--uSAR_Name = nil -> "table index is nil" (ligne EjectedPilotOnBoard[uSAR_Name]) et pilote marque "rescued" a tort.
+	local uSAR = uSAR_Name and Unit.getByName(uSAR_Name)
+	if not (uSAR and uSAR:isExist() and uSAR:getLife() >= 1) then
+		env.info("DCE_DespawnSoldierAliasPilot ANNULE : helico absent ou detruit (" .. tostring(uSAR_Name) .. "), pilote " .. tostring(pilotName) .. " laisse au sol")
+		return
+	end
+
 	for MGRS_Chute, zone in pairs(ZoneSAR) do
 		for pilotN, ejectedPilot in ipairs(zone) do
 			if ejectedPilot.name and ejectedPilot.name == pilotName then --and ejectedPilot.embarked ~= true
@@ -2294,7 +2303,7 @@ local function getOutDamagedLoop()
 		end
 	end
 
-	logGetOut("AI0 boucle IA terminee, entrees vues=" .. tostring(nbEntries))
+	if nbEntries > 0 then logGetOut("AI0 boucle IA terminee, entrees vues=" .. tostring(nbEntries)) end	--13/12/2026 : rien a dire si aucune entree (637 lignes "vues=0" par mission)
 end
 
 -- CAS 5 : une erreur dans la boucle IA ne doit plus tuer GetOutGDFM (DCS arrete de replanifier une

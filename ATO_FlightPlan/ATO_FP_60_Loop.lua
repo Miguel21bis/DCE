@@ -80,6 +80,16 @@ local pack_L16_unitId = AtoFP.pack_L16_unitId
 local pack_SADL_unitId = AtoFP.pack_SADL_unitId
 local pack_IDM_unitId = AtoFP.pack_IDM_unitId
 
+-- Valeur -> chaîne Lua pour une commande de waypoint (les noms avec apostrophe ne cassent plus la commande).
+-- %q en temps normal ; [==[ ]==] si le texte contient " ou \ ou un retour ligne (%q ajouterait des \ que TableSerialization ne sait pas écrire)
+local function quote(v)
+	local t = tostring(v)
+	if t:find('["\\\r\n]') then
+		return "[==[" .. t .. "]==]"
+	end
+	return string.format("%q", t)
+end
+
 --= = = = = = = =  = = = = = = = = = =  = = = = = = = = = =  ==  = = =
 -- Préparation (A1) : base (FARP / porte-avions), modules requis, BaseAirStart.
 -- Code d'origine inchangé (décalé de 4 tabulations vers la gauche). Les paramètres sont les variables de la boucle / du vol utilisées.
@@ -1052,7 +1062,7 @@ elseif flight[f].route[w].id == "Land" then
 		dbg("AtoFP_route[w].id land = { Turning Point ")	
 
 
-		local task_entry = Task_Script(waypoints[w]["task"]["params"]["tasks"], "OrbitPosition('" .. groupName .. "', " .. waypoints[w]["alt"] .. ", " .. waypoints[w]["speed"] .. ", " .. stopTime .. ")", "orbit with BaseAirStart (name == Land)")
+		local task_entry = Task_Script(waypoints[w]["task"]["params"]["tasks"], string.format("OrbitPosition(%s, %s, %s, %s)", quote(groupName), tostring(waypoints[w]["alt"]), tostring(waypoints[w]["speed"]), tostring(stopTime)), "orbit with BaseAirStart (name == Land)")
 		table.insert(waypoints[w]["task"]["params"]["tasks"], task_entry)
 
 	else
@@ -1120,7 +1130,7 @@ elseif flight[f].route[w].id == "Land" then
 										["id"] = "Script",
 										["params"] =
 										{
-											["command"] = "OrbitPosition('" .. groupName .. "', " .. alt_orbit .. ", " .. waypoints[w-1]["speed"] .. ", " .. tostring(waypoints[w-1]["ETA"]+120) .. ")",
+											["command"] = string.format("OrbitPosition(%s, %s, %s, %s)", quote(groupName), tostring(alt_orbit), tostring(waypoints[w-1]["speed"]), tostring(waypoints[w-1]["ETA"]+120)),
 										},
 									},
 								},
@@ -1551,7 +1561,7 @@ elseif  flight[f].route[w].id == "Attack" then
 			local AGAS_tgtList = ""
 			for n , element in ipairs(target_e) do
 				if element.x and element.y then
-					tgtlist2 = tgtlist2 .. "{'" .. element.name .. "','" .. tostring(element.class) .. "','" .. tostring(element.x) .. "','" .. tostring(element.y) .. "'}, "
+					tgtlist2 = tgtlist2 .. string.format("{%s,%s,%s,%s}, ", quote(element.name), quote(element.class), quote(element.x), quote(element.y))
 					AGAS_tgtList = AGAS_tgtList.. "{" .. element.x .. "," .. element.y .. "},"
 				else
 					AddLog("element "..tostring(element.name).." of target "..tostring(flight[f].target_name).." has no coordinates, skipped for attack task")
@@ -1572,7 +1582,7 @@ elseif  flight[f].route[w].id == "Attack" then
 								["id"] = "Script",
 								["params"] =
 								{
-									["command"] = "CustomMixClassAttack('" .. groupName .. "', {" .. tgtlist2 .. "}, '" .. expendQty .. "', '" .. weaponType .. "', '" .. attackType .. "', '" .. attackAlt .. "', '" .. goupTaskTemp ..  "')",	--this is a custom written task to allow all aircraft in flight to attack multiple static objects simultenously
+									["command"] = string.format("CustomMixClassAttack(%s, {%s}, %s, %s, %s, %s, %s)", quote(groupName), tgtlist2, quote(expendQty), quote(weaponType), quote(attackType), quote(attackAlt), quote(goupTaskTemp)),	--this is a custom written task to allow all aircraft in flight to attack multiple static objects simultenously
 								},
 
 							},
@@ -1597,7 +1607,7 @@ elseif  flight[f].route[w].id == "Attack" then
 								["params"] =
 								{
 												--AirGroundAttackTask(FlightName,				 Target,						 WeaponType,string			 expendQty,string		 dive,			 OffsetAngle, 			ClimbAngle, 		PopAlt, 		AttackDist, 			Reattack,			 Debug)
-									["command"] = "AirGroundAttackTask('" .. groupName .. "', {" .. AGAS_tgtList .. "}, '" .. weaponType_ .. "', '"  .. expendQty .. "', " .. tostring(dive) .. ", " .. tostring(offsetAngle) .. ", " .. tostring(climbAngle) ..", " .. tostring(popAlt) ..", " .. tostring(attackDist) ..", " .. tostring(reattack) .. ")",
+									["command"] = string.format("AirGroundAttackTask(%s, {%s}, %s, %s, %s, %s, %s, %s, %s, %s)", quote(groupName), AGAS_tgtList, quote(weaponType_), quote(expendQty), tostring(dive), tostring(offsetAngle), tostring(climbAngle), tostring(popAlt), tostring(attackDist), tostring(reattack)),
 								},
 							},
 						},
@@ -1632,7 +1642,7 @@ elseif  flight[f].route[w].id == "Attack" then
 							["id"] = "Script",
 							["params"] =
 							{
-								["command"] = "CustomAirbaseAttack('" .. groupName .. "', {x = " .. flight[f].target.x .. ", y = " .. flight[f].target.y .. "}, '" .. expendQty .. "', '" .. weaponType .. "', '" .. attackType .. "', " .. attackAlt .. ")",
+								["command"] = string.format("CustomAirbaseAttack(%s, {x = %s, y = %s}, %s, %s, %s, %s)", quote(groupName), tostring(flight[f].target.x), tostring(flight[f].target.y), quote(expendQty), quote(weaponType), quote(attackType), tostring(attackAlt)),
 							},
 						},
 					},
@@ -1655,7 +1665,7 @@ elseif  flight[f].route[w].id == "Attack" then
 								["params"] =
 								{
 												--AirGroundAttackTask(FlightName,				 Target,															 WeaponType,string			 expendQty,string		 dive,			 OffsetAngle, 			ClimbAngle, 		PopAlt, 		AttackDist, 			Reattack,			 Debug)
-									["command"] = "AirGroundAttackTask('" .. groupName .. "', {x = " .. flight[f].target.x .. ", y = " .. flight[f].target.y .. "}, '" .. weaponType_ .. "', '"  .. expendQty .. "', " .. tostring(dive) .. ", " .. tostring(offsetAngle) .. ", " .. tostring(climbAngle) ..", " .. tostring(popAlt) ..", " .. tostring(attackDist) ..", " .. tostring(reattack) .. ")",
+									["command"] = string.format("AirGroundAttackTask(%s, {x = %s, y = %s}, %s, %s, %s, %s, %s, %s, %s, %s)", quote(groupName), tostring(flight[f].target.x), tostring(flight[f].target.y), quote(weaponType_), quote(expendQty), tostring(dive), tostring(offsetAngle), tostring(climbAngle), tostring(popAlt), tostring(attackDist), tostring(reattack)),
 								},
 							},
 						},
@@ -1686,7 +1696,7 @@ elseif  flight[f].route[w].id == "Attack" then
 	elseif flight[f].task == "Runway Attack" then
 
 		if not isHumain then
-			local task_entry = Task_Script(waypoints[w]["task"]["params"]["tasks"], "CustomMapObjectAttack('" .. groupName .. "', {" .. tgtlist .. "}, '" .. expendQty .. "', '" .. weaponType .. "', '" .. attackType .. "', '" .. attackAlt .. "', '" .. goupTaskTemp ..  "')")
+			local task_entry = Task_Script(waypoints[w]["task"]["params"]["tasks"], string.format("CustomMapObjectAttack(%s, {%s}, %s, %s, %s, %s, %s)", quote(groupName), tgtlist, quote(expendQty), quote(weaponType), quote(attackType), quote(attackAlt), quote(goupTaskTemp)))
 			table.insert(waypoints[w]["task"]["params"]["tasks"], task_entry)
 		end
 
@@ -1736,7 +1746,7 @@ elseif  flight[f].route[w].id == "Attack" then
 							["params"] =
 							{
 											--AirGroundAttackTask(FlightName,				 Target,						 WeaponType,string			 expendQty,string		 dive,			 OffsetAngle, 			ClimbAngle, 		PopAlt, 		AttackDist, 			Reattack,			 Debug)
-								["command"] = "AirGroundAttackTask('" .. groupName .. "', '" .. flight[f].target.name .. "', '" .. weaponType_ .. "', '"  .. expendQty .. "', " .. tostring(dive) .. ", " .. tostring(offsetAngle) .. ", " .. tostring(climbAngle) ..", " .. tostring(popAlt) ..", " .. tostring(attackDist) ..", " .. tostring(reattack) .. ")",
+								["command"] = string.format("AirGroundAttackTask(%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)", quote(groupName), quote(flight[f].target.name), quote(weaponType_), quote(expendQty), tostring(dive), tostring(offsetAngle), tostring(climbAngle), tostring(popAlt), tostring(attackDist), tostring(reattack)),
 							},
 						},
 					},
@@ -1776,7 +1786,7 @@ elseif  flight[f].route[w].id == "Attack" then
 					["id"] = "Script",
 					["params"] =
 					{
-						["command"] = "CustomFlareAttack('" .. groupName .. "', '" .. tgtx .. "', '" .. tgty .. "', '" .. flight[f].target.name .. "', '" .. expend .. "', '" .. weaponType .. "', '" .. attackType .. "', '" .. attackAlt .. ")",	--this is a custom written task to allow coordinates bombing of target poistion at time of attack
+						["command"] = string.format("CustomFlareAttack(%s, %s, %s, %s, %s, %s, %s, %s)", quote(groupName), quote(tgtx), quote(tgty), quote(flight[f].target.name), quote(expend), quote(weaponType), quote(attackType), quote(attackAlt)),	--this is a custom written task to allow coordinates bombing of target poistion at time of attack
 					},
 				},
 			},
@@ -1824,7 +1834,7 @@ elseif  flight[f].route[w].id == "Attack" then
 					["id"] = "Script",
 					["params"] =
 					{
-						["command"] = "CustomLaserDesignation('" .. groupName .. "', '" .. tgt .. "', '" .. class .. "', '" .. flight[f].target.LaserCode .. "')",	--this is a custom written task to allow coordinates bombing of target poistion at time of attack
+						["command"] = string.format("CustomLaserDesignation(%s, %s, %s, %s)", quote(groupName), quote(tgt), quote(class), quote(flight[f].target.LaserCode)),	--this is a custom written task to allow coordinates bombing of target poistion at time of attack
 					},
 				},
 			},
@@ -1832,31 +1842,7 @@ elseif  flight[f].route[w].id == "Attack" then
 		table.insert(waypoints[w]["task"]["params"]["tasks"], task_entry)
 
 
-	--Custom_SAR
-	elseif flight[f].task == "CSAR" and not isHumain then
-
-		-- local grpname = "Pack " .. p .. " - " .. flight[f].name .. " - " .. flight[f].task .. " " .. (f + addNflight)
-		local alt_cruise = (db_airbases[flight[f].base].elevation + flight[f].target.z + 100 ) / 2
-
-		local task_entry = {																				--task is a command to run LUA code
-			["enabled"] = true,
-			["auto"] = false,
-			["id"] = "WrappedAction",
-			["number"] = #waypoints[w]["task"]["params"]["tasks"] + 1,
-			["params"] =
-			{
-				["action"] =
-				{
-					["id"] = "Script",
-					["params"] =
-					{
-									-- Custom_SAR(grpname, airdrome, airdromeX, airdromeY, mgrsChute, speed, alt)
-						["command"] = "Custom_SAR('" .. groupName .. "', '" .. flight[f].base .. "', '" .. db_airbases[flight[f].base].x .. "', '" .. db_airbases[flight[f].base].y .. "', '" .. flight[f].target_name .. "', '" .. flight[f].loadout.vCruise .. "', '" .. alt_cruise ..  "')",
-					},
-				},
-			},
-		}
-		table.insert(waypoints[w]["task"]["params"]["tasks"], task_entry)
+	--Custom_SAR : posée sur le nouveau WP2 (voir insertCsarWp2, phase I)
 	end
 end
 end
@@ -1990,8 +1976,8 @@ elseif flight[f].task == "Escort" then
 					["id"] = "Script",
 					["params"] = {
 						["command"] = string.format(
-							"Custom_ForceToLand('%s', %s, %s, %s, %s, %s)",
-							groupName,
+							"Custom_ForceToLand(%s, %s, %s, %s, %s, %s)",
+							quote(groupName),
 							tostring(flight[f].route[w].speed or 0),
 							tostring(flight[f].route[w].alt or 0),
 							tostring(flight[f].route[w].x or 0),
@@ -2022,8 +2008,8 @@ elseif flight[f].task == "Escort" then
 					["id"] = "Script",
 					["params"] = {
 						["command"] = string.format(
-							"Custom_ForceToLand('%s', %s, %s, %s, %s, %s)",
-							groupName,
+							"Custom_ForceToLand(%s, %s, %s, %s, %s, %s)",
+							quote(groupName),
 							tostring(flight[f].route[w].speed or 0),
 							tostring(flight[f].route[w].alt or 0),
 							tostring(flight[f].route[w].x or 0),
@@ -2165,7 +2151,7 @@ if flight[f].route[w].id == "Station" and flight[f].route[w + 1].id == "Station"
 					["id"] = "Script",
 					["params"] =
 					{
-						["command"] = "CustomDesignationAFAC('" .. groupName .. "', '" .. flight[f].target.x .. "', '" .. flight[f].target.y .. "',  '" .. tostring(flight[f].target.LaserCode) .. "')",
+						["command"] = string.format("CustomDesignationAFAC(%s, %s, %s, %s)", quote(groupName), quote(flight[f].target.x), quote(flight[f].target.y), quote(flight[f].target.LaserCode)),
 					},
 				},
 			},
@@ -2427,7 +2413,7 @@ if (flight[f].task == "Strike" or flight[f].task == "Anti-ship Strike" ) and fli
 				["id"] = "Script",
 				["params"] =
 				{
-					["command"] = "CustomRejoin('" .. groupName .. "')",
+					["command"] = string.format("CustomRejoin(%s)", quote(groupName)),
 				},
 			},
 		},
@@ -4661,6 +4647,108 @@ end
 
 
 --= = = = = = = =  = = = = = = = = = =  = = = = = = = = = =  ==  = = =
+-- CSAR (IA) : nouveau WP2 "SAR Departure" près du WP1, avec Custom_Altitude puis Custom_SAR.
+-- Appelée au début de la phase I : la position et l'heure du WP1 sont alors définitives.
+local CSAR_DIST_WP2 = 700		-- m entre le WP1 et le nouveau WP2
+
+local function insertCsarWp2(flight, f, group, groupName)
+	local fl = flight[f]
+	local points = group.route.points
+	local wp1 = points[1]
+	local base = db_airbases[fl.base]
+
+	-- direction : le WP suivant ; s'il est collé au WP1, le premier WP assez loin ; sinon plein nord
+	local towards, step = { x = wp1.x + CSAR_DIST_WP2, y = wp1.y }, CSAR_DIST_WP2
+	if points[2] and GetDistance(wp1, points[2]) >= 200 then
+		towards = points[2]
+		step = math.min(CSAR_DIST_WP2, GetDistance(wp1, points[2]) / 2)
+	else
+		for n = 3, #points do
+			if GetDistance(wp1, points[n]) >= 2 * CSAR_DIST_WP2 then
+				towards = points[n]
+				break
+			end
+		end
+	end
+	local dist = GetDistance(wp1, towards)
+
+	local onGround = wp1["type"] ~= "Turning Point"
+	local speed = fl.loadout.vCruise or (points[2] and points[2].speed) or wp1.speed
+	local alt, altType = wp1.alt, wp1.alt_type
+	if onGround then
+		alt, altType = (base.elevation or 0) + 100, "BARO"
+	end
+
+	local eta = wp1.ETA + step / speed
+	if onGround then eta = eta + (wp1.baseStartup or 0) end
+	if points[2] and points[2].ETA and eta > points[2].ETA then eta = math.max(wp1.ETA, points[2].ETA) end
+
+	-- un WP est inséré en position 2 : les numéros de WP >= 2 utilisés par les tâches avancent de 1
+	for _, wp in ipairs(points) do
+		for _, task in ipairs(wp.task.params.tasks) do
+			local p = task.params
+			if p and p.stopCondition and p.stopCondition.lastWaypoint and p.stopCondition.lastWaypoint >= 2 then
+				p.stopCondition.lastWaypoint = p.stopCondition.lastWaypoint + 1
+			end
+			if p and p.action and p.action.id == "SwitchWaypoint" then
+				for _, key in ipairs({ "fromWaypointIndex", "goToWaypointIndex" }) do
+					if p.action.params[key] >= 2 then p.action.params[key] = p.action.params[key] + 1 end
+				end
+			end
+		end
+	end
+
+	local tasks = {}
+	table.insert(tasks, Task_Script(tasks, string.format("Custom_Altitude(%s, nil, %s)", quote(groupName), tostring(2)), "Custom_Altitude"))
+
+	-- Custom_SAR(grpname, airdrome, airdromeX, airdromeY, mgrsChute, speed, alt)
+	local alt_cruise = ((base.elevation or 0) + fl.target.z + 100) / 2
+	local command = string.format("Custom_SAR(%s, %s, %s, %s, %s, %s, %s)",
+		quote(groupName), quote(fl.base), quote(base.x), quote(base.y),
+		quote(fl.target_name), quote(fl.loadout.vCruise), quote(alt_cruise))
+	table.insert(tasks, Task_Script(tasks, command, "Custom_SAR"))
+
+	table.insert(points, 2, {
+		["name"] = "SAR Departure",
+		["briefing_name"] = "SAR Departure",
+		["type"] = "Turning Point",
+		["action"] = "Turning Point",
+		["x"] = wp1.x + (towards.x - wp1.x) * step / dist,
+		["y"] = wp1.y + (towards.y - wp1.y) * step / dist,
+		["alt"] = alt,
+		["alt_type"] = altType,
+		["speed"] = speed,
+		["speed_locked"] = true,
+		["ETA"] = eta,
+		["ETA_locked"] = false,
+		["formation_template"] = "",
+		["task"] = { ["id"] = "ComboTask", ["params"] = { ["tasks"] = tasks } },
+	})
+
+	if Debug and Debug.debug then
+		AddLog("AtoFP CSAR WP2 ajoute | " .. tostring(groupName) .. " | a " .. math.floor(step) .. " m du WP1 | " .. #points .. " waypoints")
+	end
+end
+
+-- en debug : chaque commande de waypoint du groupe doit compiler
+local function checkCommands(group)
+	if not (Debug and Debug.debug) then return end
+	for w, wp in ipairs(group.route.points) do
+		for _, task in ipairs(wp.task and wp.task.params and wp.task.params.tasks or {}) do
+			local a = task.params and task.params.action
+			local cmd = a and a.id == "Script" and a.params and a.params.command
+			if cmd then
+				local ok, err = loadstring(cmd)
+				if not ok then
+					AddLog("AtoFP commande invalide | " .. tostring(group.name) .. " | wp " .. w .. " | " .. tostring(err) .. " | " .. cmd)
+				end
+			end
+		end
+	end
+end
+
+
+--= = = = = = = =  = = = = = = = = = =  = = = = = = = = = =  ==  = = =
 -- Phase I : stations de déroutement (briefing joueur), puis insertion du groupe dans la mission (mission.coalition[camp].country[x].plane / helicopter).
 -- Code d'origine inchangé (décalé de 4 tabulations vers la gauche).
 -- flight, f, p, sideName = le vol traité ; group = son groupe ; groupRTB = groupe de retour (peut être vide)
@@ -4724,6 +4812,12 @@ if isHumain then
 end
 
 
+--CSAR IA : nouveau WP2 (avant les Custom_Altitude ci-dessous, qui utilisent les numéros de WP)
+if flight[f].task == "CSAR" and not isHumain then
+	insertCsarWp2(flight, f, group, groupName)
+end
+
+
 --ajoute ici les Custom_Altitude car les num de wpt ne change plus
 if is_helicopter and not flight[f].client and not flight[f].player then
 	for n = 2, #group.route.points do
@@ -4765,8 +4859,8 @@ if is_helicopter and not flight[f].client and not flight[f].player then
 						["id"] = "Script",
 						["params"] = {
 							["command"] = string.format(
-								"Custom_Altitude('%s', nil, %s)",
-								groupName,
+								"Custom_Altitude(%s, nil, %s)",
+								quote(groupName),
 								tostring(n or 0)
 							),
 						},
@@ -4915,6 +5009,8 @@ else
 		table.insert(mission.coalition[sideName].country[addKeyCoalition].helicopter.group, groupRTB)
 	end
 end
+checkCommands(group)
+if groupRTB.groupId then checkCommands(groupRTB) end
 end
 
 
@@ -5594,7 +5690,7 @@ local function HeliFinish(flight, f, p, sideName, group, groupName, groupRTB, is
 				["action"] = {
 					["id"] = "Script",
 					["params"] = {
-						["command"] = string.format("Custom_Altitude('%s', nil, %s)", groupName, tostring(1)),
+						["command"] = string.format("Custom_Altitude(%s, nil, %s)", quote(groupName), tostring(1)),
 					},
 				},
 			},
@@ -5655,207 +5751,3 @@ AtoFP.FlightInsertInMission = function(...)											-- hélicos : Custom_Altit
 end
 AtoFP.FlightTriggersAndDebug = FlightTriggersAndDebug
 AtoFP.heliInfo = heliInfo														-- lu par spawnOn (ATO_FP_40_Spawn.lua)
-
-
-
---= = = = = = = =  = = = = = = = = = =  = = = = = = = = = =  ==  = = =
--- AJOUT : noms avec apostrophe dans les commandes + Custom_SAR au WP2 (vols CSAR IA)
--- Ne modifie aucune fonction existante : corrige le groupe juste avant / après son insertion dans la mission.
--- Pour revenir en arrière : supprimer tout ce bloc (jusqu'à la fin du fichier).
-do
-
-local DIST_WP2 = 700		-- m entre le WP1 et le nouveau WP2
-
--- texte -> chaîne Lua. %q en temps normal ; [==[ ]==] si le texte contient " ou \ ou un retour ligne
--- (%q ajouterait des \ que TableSerialization ne sait pas écrire)
-local function quote(s)
-	s = tostring(s)
-	if s:find('["\\\r\n]') then
-		return "[==[" .. s .. "]==]"
-	end
-	return string.format("%q", s)
-end
-
--- remplace un texte par un autre, sans motifs Lua
-local function replacePlain(text, old, new)
-	local out, start = {}, 1
-	while true do
-		local i, j = text:find(old, start, true)
-		if not i then break end
-		out[#out + 1] = text:sub(start, i - 1) .. new
-		start = j + 1
-	end
-	out[#out + 1] = text:sub(start)
-	return table.concat(out)
-end
-
--- appelle action(commande_params, numéro_wp) pour chaque tâche Script du groupe
-local function forEachCommand(group, action)
-	for w, wp in ipairs(group.route.points) do
-		local tasks = wp.task and wp.task.params and wp.task.params.tasks
-		for _, t in ipairs(tasks or {}) do
-			local a = t.params and t.params.action
-			if a and a.id == "Script" and a.params and a.params.command then
-				action(a.params, w)
-			end
-		end
-	end
-end
-
--- entoure correctement les noms à risque, partout où ils étaient écrits entre apostrophes
-local function fixQuotes(group, fl, groupName)
-	local names = { groupName, fl.base, fl.target_name }
-	local laserList = ""
-	if fl.target then
-		names[#names + 1] = fl.target.name
-		for _, e in ipairs(fl.target.elements or {}) do
-			if e.name then
-				names[#names + 1] = e.name
-				laserList = laserList .. '"' .. e.name .. '", '	-- même texte que CustomLaserDesignation (cible static)
-			end
-		end
-	end
-
-	forEachCommand(group, function(params)
-		local cmd = params.command
-
-		if laserList:find("'", 1, true) and cmd:find("^CustomLaserDesignation%(") then
-			cmd = replacePlain(cmd, "'" .. laserList .. "'", quote(laserList))
-		end
-
-		for _, name in pairs(names) do
-			if type(name) == "string" and name:find("['\"]") then
-				cmd = replacePlain(cmd, "'" .. name .. "'", quote(name))
-			end
-		end
-
-		-- apostrophe fermante oubliée sur le dernier argument de CustomFlareAttack
-		if cmd:find("^CustomFlareAttack%(") then
-			cmd = cmd:gsub("(, '[%d%.%-]+)%)$", "%1')")
-		end
-
-		params.command = cmd
-	end)
-end
-
--- en debug : chaque commande doit compiler
-local function checkCommands(group)
-	if not (Debug and Debug.debug) then return end
-	forEachCommand(group, function(params, w)
-		local ok, err = loadstring(params.command)
-		if not ok then
-			AddLog("AtoFP commande invalide | " .. tostring(group.name) .. " | wp " .. w .. " | " .. tostring(err) .. " | " .. params.command)
-		elseif params.command:find("\\", 1, true) then
-			AddLog("AtoFP commande avec \\ (abimée à l'écriture du .miz) | " .. tostring(group.name) .. " | wp " .. w .. " | " .. params.command)
-		end
-	end)
-end
-
--- retire Custom_SAR du WP "Attack" ; rend true si elle y était
-local function removeCustomSar(points)
-	local found = false
-	for _, wp in ipairs(points) do
-		local tasks = wp.task.params.tasks
-		for i = #tasks, 1, -1 do
-			local a = tasks[i].params and tasks[i].params.action
-			local cmd = a and a.params and a.params.command
-			if cmd and cmd:find("^Custom_SAR%(") then
-				table.remove(tasks, i)
-				for n = 1, #tasks do tasks[n].number = n end
-				found = true
-			end
-		end
-	end
-	return found
-end
-
--- un WP est inséré en position 2 : les numéros de WP >= 2 utilisés par les tâches avancent de 1
-local function shiftIndexes(points)
-	for _, wp in ipairs(points) do
-		for _, t in ipairs(wp.task.params.tasks) do
-			local p = t.params
-			if p and p.stopCondition and p.stopCondition.lastWaypoint and p.stopCondition.lastWaypoint >= 2 then
-				p.stopCondition.lastWaypoint = p.stopCondition.lastWaypoint + 1
-			end
-			if p and p.action and p.action.id == "SwitchWaypoint" then
-				for _, key in ipairs({ "fromWaypointIndex", "goToWaypointIndex" }) do
-					if p.action.params[key] >= 2 then p.action.params[key] = p.action.params[key] + 1 end
-				end
-			end
-		end
-	end
-end
-
-local function moveCustomSar(group, fl, groupName)
-	local points = group.route.points
-	local wp1, nextWp = points[1], points[2]
-	if not wp1 or not nextWp then return end			-- pas de WP suivant : Custom_SAR reste sur "Attack"
-
-	local dist = GetDistance(wp1, nextWp)
-	if dist < 1 then return end
-	if not removeCustomSar(points) then return end
-
-	local step = math.min(DIST_WP2, dist / 2)
-	local onGround = wp1.type ~= "Turning Point"
-	local base = db_airbases[fl.base]
-
-	local speed = fl.loadout.vCruise or nextWp.speed or wp1.speed
-	local alt, altType = wp1.alt, wp1.alt_type
-	if onGround then
-		alt, altType = (base.elevation or 0) + 100, "BARO"
-	end
-
-	local eta = wp1.ETA + step / speed
-	if onGround then eta = eta + (wp1.baseStartup or 0) end
-	if nextWp.ETA and eta > nextWp.ETA then eta = math.max(wp1.ETA, nextWp.ETA) end
-
-	local altCruise = ((base.elevation or 0) + fl.target.z + 100) / 2
-
-	-- Custom_SAR(grpname, airdrome, airdromeX, airdromeY, mgrsChute, speed, alt)
-	local command = string.format("Custom_SAR(%s, %s, %s, %s, %s, %s, %s)",
-		quote(groupName), quote(fl.base), quote(base.x), quote(base.y),
-		quote(fl.target_name), quote(fl.loadout.vCruise), quote(altCruise))
-
-	shiftIndexes(points)
-
-	table.insert(points, 2, {
-		["name"] = "SAR Departure",
-		["briefing_name"] = "SAR Departure",
-		["type"] = "Turning Point",
-		["action"] = "Turning Point",
-		["x"] = wp1.x + (nextWp.x - wp1.x) * step / dist,
-		["y"] = wp1.y + (nextWp.y - wp1.y) * step / dist,
-		["alt"] = alt,
-		["alt_type"] = altType,
-		["speed"] = speed,
-		["speed_locked"] = true,
-		["ETA"] = eta,
-		["ETA_locked"] = false,
-		["formation_template"] = "",
-		["task"] = {
-			["id"] = "ComboTask",
-			["params"] = { ["tasks"] = { AtoFP.Task_Script({}, command, "Custom_SAR") } },
-		},
-	})
-end
-
-local insertInMission = AtoFP.FlightInsertInMission
-
-AtoFP.FlightInsertInMission = function(flight, f, p, sideName, group, groupName, groupRTB, isHumain, ...)
-	local fl = flight[f]
-
-	if fl.task == "CSAR" and not isHumain then
-		moveCustomSar(group, fl, groupName)
-	end
-
-	insertInMission(flight, f, p, sideName, group, groupName, groupRTB, isHumain, ...)
-
-	local groups = { group }
-	if groupRTB.groupId then groups[2] = groupRTB end
-	for _, g in ipairs(groups) do
-		fixQuotes(g, fl, groupName)
-		checkCommands(g)
-	end
-end
-
-end

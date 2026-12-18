@@ -59,9 +59,13 @@
 --         portee (plafond MENACE_RMAX). Poids plus fort (MENACE_W 4 -> 10, MENACE_CAP 8 -> 25) : avec l'ancien poids le detour coutait plus
 --         cher que la traversee et la route restait quasi droite (log SAR 1 du 12/12 : helico abattu par un Osa a 7 km du pilote).
 --         Lignes de suivi CustomAlti F / F2 / G5 / G6 / G7 : ecrites seulement en mode debug (campL.debug).
+-- 1.5.8 : ALERTE_SOL : plus d'alerte au-dessus de l'eau (vol bas normal en mer), et une seule alerte par passage sous ALERT_AGL
+--         (rearmee quand l'helico remonte au-dessus de ALERT_AGL + 10 m) au lieu d'une ligne toutes les 30 s.
+--         PERTE : un groupe qui disparait EN VOL (dernier etat : plus de 5 m sol ou plus de 5 m/s) compte comme une perte
+--         (avant : helico seul abattu = FIN_GROUPE sans PERTE, BILAN pertes=0).
 -------------------------------------------------------------------------------------------------------
 if not versionDCE then versionDCE = {} end
-versionDCE["Mission Scripts/DCE_Altitude.lua"] = "1.5.7"
+versionDCE["Mission Scripts/DCE_Altitude.lua"] = "1.5.8"
 -------------------------------------------------------------------------------------------------------
 
 env.info("DCE START LOADING DCE_Altitude.lua " .. tostring(versionDCE["Mission Scripts/DCE_Altitude.lua"]))
@@ -162,8 +166,8 @@ AltiMaxHeli = {}
 --   RELIEF_OK   la grille est lue ET verifiee contre le vrai terrain (test = N cellules comparees a land.getHeight)
 --   RELIEF_ABSENT / RELIEF_ERREUR   grille introuvable ou qui ne correspond pas au terrain : AUCUNE protection du relief (arreter la mission)
 --   BILAN       toutes les 5 min : appels, plans, replis, skips, erreurs, alertes, pertes, hauteur sol mini vue
---   ALERTE_SOL  un helico en vol rapide sous DCE_ALTI.ALERT_AGL m de hauteur sol (limite : 1 ligne / 30 s / groupe)
---   PERTE       une unite du groupe a disparu : dernier etat connu et cause probable (SOL? ou COMBAT/AUTRE?, indicatif)
+--   ALERTE_SOL  un helico en vol rapide sous DCE_ALTI.ALERT_AGL m de hauteur sol, hors de l'eau (1 ligne par passage sous la limite)
+--   PERTE       une unite du groupe a disparu (ou le groupe entier, en vol) : dernier etat connu et cause probable (SOL? ou COMBAT/AUTRE?, indicatif)
 --   FIN_GROUPE  le groupe n'existe plus (detruit, pose puis retire...) : dernier etat connu
 ------------------------------------------------------------------------------------------------------
 
@@ -1631,6 +1635,14 @@ local function tlmFmt(L)
 	return string.format("dernier_etat t=%.0f agl=%.0f alt=%.0f sol=%.0f vz=%.1f gs=%.0f", L.t, L.agl, L.alt, L.ground, L.vz, L.gs)
 end
 
+-- v1.5.8 : groupe disparu alors que son dernier etat etait en vol (pas pose puis retire) : compte comme une perte
+local function perteEnVol(grpName, L)
+	if L.agl > 5 or L.gs > 5 then
+		dlog("PERTE", string.format("%s|vivants=%d->0|%s|cause_probable=%s", grpName, L.alive or 1, tlmFmt(L),
+			(L.agl < 40) and "SOL?" or "COMBAT/AUTRE?"))
+	end
+end
+
 function DCE_ALTI_TlmStart(grpName)
 	if not DCE_ALTI.TLM or tlmRun[grpName] then return end
 	tlmRun[grpName] = true
@@ -1641,7 +1653,10 @@ function DCE_ALTI_TlmStart(grpName)
 			local L = tlmLast[grpName]
 			local g = Group.getByName(grpName)
 			if not g or not g:isExist() or now > tEnd then
-				if L and now <= tEnd then dlog("FIN_GROUPE", grpName .. "|" .. tlmFmt(L)) end
+				if L and now <= tEnd then
+					perteEnVol(grpName, L)
+					dlog("FIN_GROUPE", grpName .. "|" .. tlmFmt(L))
+				end
 				return false
 			end
 			local units = g:getUnits()
@@ -1653,7 +1668,10 @@ function DCE_ALTI_TlmStart(grpName)
 				end
 			end
 			if alive == 0 then
-				if L then dlog("FIN_GROUPE", grpName .. "|" .. tlmFmt(L)) end
+				if L then
+					perteEnVol(grpName, L)
+					dlog("FIN_GROUPE", grpName .. "|" .. tlmFmt(L))
+				end
 				return false
 			end
 			-- une unite de moins depuis le dernier passage ?
@@ -1669,13 +1687,19 @@ function DCE_ALTI_TlmStart(grpName)
 				local agl = p.y - ground
 				dlog("TLM", string.format("%.0f;%s;%s;%.0f;%.0f;%.0f;%.0f;%.1f;%.0f;%d", now, grpName,
 					tostring(leader:getTypeName()), p.x, p.z, ground, p.y, v.y, gs, alive))
-				local alertT = L and L.alertT or -999
-				if agl < DCE_ALTI.ALERT_AGL and gs > 15 and now - alertT >= 30 then
-					alertT = now
-					dlog("ALERTE_SOL", string.format("%s|agl=%.0f|alt=%.0f|sol=%.0f|vz=%.1f|gs=%.0f", grpName, agl, p.y, ground, v.y, gs))
+				-- v1.5.8 : une alerte par passage sous la limite, jamais au-dessus de l'eau
+				local alertOn = L and L.alertOn or false
+				if alertOn and agl > DCE_ALTI.ALERT_AGL + 10 then
+					alertOn = false
+				elseif not alertOn and agl < DCE_ALTI.ALERT_AGL and gs > 15 then
+					local st = land.getSurfaceType({ x = p.x, y = p.z })
+					if st ~= land.SurfaceType.WATER and st ~= land.SurfaceType.SHALLOW_WATER then
+						alertOn = true
+						dlog("ALERTE_SOL", string.format("%s|agl=%.0f|alt=%.0f|sol=%.0f|vz=%.1f|gs=%.0f", grpName, agl, p.y, ground, v.y, gs))
+					end
 				end
 				if not aglMin.v or agl < aglMin.v then aglMin = { v = agl, g = grpName, t = now } end
-				tlmLast[grpName] = { t = now, agl = agl, alt = p.y, ground = ground, vz = v.y, gs = gs, alive = alive, alertT = alertT }
+				tlmLast[grpName] = { t = now, agl = agl, alt = p.y, ground = ground, vz = v.y, gs = gs, alive = alive, alertOn = alertOn }
 			elseif L then
 				L.alive = alive
 			end

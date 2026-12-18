@@ -3729,6 +3729,7 @@ end
 ----------------------------------------------------------------------------------------------------
 -- Appele par le waypoint W2 de GCIscript : CustomIntercept(cible, inter, camp, vitesse, xCAP, yCAP)
 -- Etats : INTERCEPT -> CAP (CAP_DURATION s, repart de zero apres chaque engagement) -> RTB
+-- 13/12/2026 : la route de CAP = position actuelle -> point de CAP (orbite limitee) -> atterrissage (voir goCAP)
 -- Des qu'un avion du vol s'est pose, le script n'envoie plus aucun ordre au groupe : DCS gere les restants.
 -- LOGS : "DCE_CINT" dans dcs.log, seulement si la mission est en debug (campL.debug) ET CINT_LOG = true
 --        (les erreurs restent toujours visibles)
@@ -3743,6 +3744,15 @@ do
 	local CAP_SPEED = 200           -- m/s
 	local RTB_SPEED = 220           -- m/s
 	local RTB_LAND_ALT = 2000       -- m
+	local RTB_WINGMAN_ROUTE = false  -- 14/12/2026 (TEST) : au RTB, route d'atterrissage propre a chaque ailier (bases a terre seulement). false = ancien comportement
+	local RTB_WING_STEP = 2         -- s : decalage entre l'ordre au groupe et chaque ordre d'ailier
+	local CAP_ACTIF = false         -- 16/12/2026 (TEST) : false = plus de CAP : sans cible, le vol rentre directement (RTB). true = ancien comportement
+	local CINT_TEST_RTB_IMMEDIAT = true -- 17/12/2026 (TEST) : RTB des que tout le vol est en l'air et regroupe, sans engagement ni CAP. false = jeu normal
+	local RTB_PAR_SWITCH = true      -- 17/12/2026 : RTB par SwitchWaypoint vers le W4 du plan GCI (le vol entier garde le meme plan). false = ancien setTask
+    local GCI_WP_LAND = 4            -- numero du point Land (W4) dans le plan GCI (DCE_GCIscript)
+	local GCI_WP_FROM = 2           -- 17/12/2026 : troncon en cours au moment du RTB : W2 -> W3 (CustomIntercept demarre au W2)
+	local CINT_TEST_SANS_BINGO = true -- 17/12/2026 (TEST) : aucun bingo pour les intercepteurs (ni le notre, ni celui de DCE_RadioF10). false = jeu normal
+	
 	local MAX_ERRORS = 5            -- erreurs consecutives avant abandon de la surveillance
 
 	local interceptors = {}         -- [nom du groupe] = etat
@@ -3833,9 +3843,10 @@ do
 	local function engage(st, targetName)
 		st.state = "INTERCEPT"
 		st.targetName = targetName
+		st.lastTarget = targetName	-- 14/12/2026 : derniere cible, pour le diagnostic AILIER
 		st.capStart = nil
 		setMemory(st.name, "INTERCEPT")
-		clog(st.name .. " INTERCEPT cible " .. targetName)
+		clog(st.name .. " INTERCEPT cible " .. targetName .. " | carbu " .. tostring(st.fuel))
 
 		timer.scheduleFunction(function()
 			-- l'etat a pu changer pendant le delai
@@ -3858,78 +3869,6 @@ do
 			end)
 			if not ok then cerr(st.name .. " engagement : " .. tostring(err)) end
 		end, nil, timer.getTime() + 1.5)
-	end
-
-	local function goCAP(st, group)
-		local capMission = {
-			id = 'Mission',
-			params = {
-				route = {
-					points = {
-						[1] = {
-							type = "Turning Point",
-							action = "Turning Point",
-							x = st.capX,
-							y = st.capY,
-							alt = CAP_ALT,
-							speed = CAP_SPEED,
-							task = {
-								id = "ComboTask",
-								params = {
-									tasks = {
-										[1] = {
-											id = 'EngageTargets',
-											auto = true,
-											enabled = true,
-											params = {
-												targetTypes = { "Air" },
-												priority = 0,
-												maxDist = 150000,
-												maxDistEnabled = true,
-											},
-										},
-										[2] = {
-											id = 'Orbit',
-											enabled = true,
-											auto = false,
-											params = {
-												pattern = 'Circle',
-												speed = CAP_SPEED,
-												altitude = CAP_ALT,
-											},
-										},
-										[3] = {
-											number = 4,
-											auto = false,
-											id = "WrappedAction",
-											name = "BINGO RTB: ignorer le ravito Vol WPT1",
-											enabled = true,
-											params = {
-												action = {
-													id = "Option",
-													params = { value = 2, name = 6 },
-												},
-											},
-										},
-									},
-								},
-							},
-						},
-					},
-				},
-			},
-		}
-
-		local ctr = group:getController()
-		ctr:resetTask()
-		ctr:setTask(capMission)
-
-		st.state = "CAP"
-		st.targetName = nil
-		st.capStart = timer.getTime()
-		setMemory(st.name, "CAP")
-		clog(st.name .. " CAP pour " .. CAP_DURATION .. " s")
-		dumpDebug(st.name, "CAP", capMission)
 	end
 
 	-- base de retour : donnees GCI du vol, sinon dernier waypoint "Land" du plan d'origine
@@ -3964,20 +3903,8 @@ do
 		return nil
 	end
 
-	-- route de retour : aucun numero de parking impose
-	local function sendRTB(st, group, leader, why)
-		st.state = "RTB"
-		st.targetName = nil
-		st.capStart = nil
-		setMemory(st.name, "RTB")
-
-		local home = findHome(st)
-		if not home then
-			cerr(st.name .. " RTB (" .. why .. ") : base introuvable, mission actuelle conservee")
-			return
-		end
-
-		local p = leader:getPoint()
+	-- point d'atterrissage pour une base trouvee par findHome (aucun numero de parking impose)
+	local function landPointFor(home)
 		local landPoint = {
 			type = "Land",
 			action = "Landing",
@@ -3996,7 +3923,239 @@ do
 		else
 			landPoint.airdromeId = home.airdromeId
 		end
+		return landPoint
+	end
 
+	-- 13/12/2026 : la route de CAP commence par la position actuelle.
+	-- Avant : une route d'UN seul point (le point de CAP). DCS prend le 1er point d'une route pour le point de depart :
+	-- route "deja finie" -> le leader rentrait se poser aussitot (MiG-25 du Pack 6 et du Pack 8, log du 13/12),
+	-- et l'ailier, reste seul, partait tout droit.
+	-- Maintenant : WP1 = position actuelle, WP2 = point de CAP (orbite limitee a CAP_DURATION s), WP3 = atterrissage a la base.
+	-- Le vol rentre donc tout seul a la fin de la CAP, meme si le script n'envoie plus d'ordre (un avion du vol deja pose).
+	local function goCAP(st, group, leader)
+		local p = leader:getPoint()
+		local capX = st.capX or p.x
+		local capY = st.capY or p.z
+
+		local points = {
+			[1] = {
+				type = "Turning Point",
+				action = "Turning Point",
+				x = p.x,
+				y = p.z,
+				alt = p.y,
+				alt_type = "BARO",
+				speed = CAP_SPEED,
+				speed_locked = true,
+				ETA_locked = false,
+				task = { id = "ComboTask", params = { tasks = {} } },
+			},
+			[2] = {
+				type = "Turning Point",
+				action = "Turning Point",
+				x = capX,
+				y = capY,
+				alt = CAP_ALT,
+				alt_type = "BARO",
+				speed = CAP_SPEED,
+				speed_locked = true,
+				ETA_locked = false,
+				task = {
+					id = "ComboTask",
+					params = {
+						tasks = {
+							[1] = {
+								number = 1,
+								id = 'EngageTargets',
+								auto = false,
+								enabled = true,
+								params = {
+									targetTypes = { "Air" },
+									priority = 0,
+									maxDist = 150000,
+									maxDistEnabled = true,
+								},
+							},
+							[2] = {
+								number = 2,
+								id = 'ControlledTask',
+								auto = false,
+								enabled = true,
+								params = {
+									task = {
+										id = 'Orbit',
+										params = {
+											pattern = 'Circle',
+											speed = CAP_SPEED,
+											altitude = CAP_ALT,
+										},
+									},
+									stopCondition = {
+										duration = CAP_DURATION,
+									},
+								},
+							},
+							[3] = {
+								number = 3,
+								auto = false,
+								id = "WrappedAction",
+								name = "BINGO RTB: ignorer le ravito Vol WPT1",
+								enabled = true,
+								params = {
+									action = {
+										id = "Option",
+										params = { value = 2, name = 6 },
+									},
+								},
+							},
+						},
+					},
+				},
+			},
+		}
+		local home = findHome(st)
+		if home then
+			points[3] = landPointFor(home)
+		end
+
+		local capMission = {
+			id = 'Mission',
+			params = {
+				route = {
+					points = points,
+				},
+			},
+		}
+
+		local ctr = group:getController()
+		-- ctr:resetTask()	-- 15/12/2026 : retire, setTask remplace deja la tache ; le reset laissait le controleur sans tache -> RTB du leader
+		ctr:setTask(capMission)
+
+		-- fin de CAP vue par la surveillance : trajet jusqu'au point de CAP + CAP_DURATION (+ 60 s de marge)
+		local dx, dz = capX - p.x, capY - p.z
+		local transit = math.sqrt(dx * dx + dz * dz) / CAP_SPEED
+
+		st.state = "CAP"
+		st.targetName = nil
+		st.capStart = timer.getTime()
+		st.capEnd = st.capStart + transit + CAP_DURATION + 60
+		setMemory(st.name, "CAP")
+		clog(st.name .. " CAP pour " .. CAP_DURATION .. " s (trajet " .. math.floor(transit) .. " s), retour " .. (home and home.label or "non defini") .. " | carbu " .. tostring(st.fuel))
+		dumpDebug(st.name, "CAP", capMission)
+	end
+
+	-- 14/12/2026 (TEST) : base a terre seulement (pas de porte-avions : linkUnit) : chaque ailier en vol recoit
+	-- sa propre route d'atterrissage, sur le controleur de SON unite (jamais celui du groupe).
+	-- Appele au RTB du vol, puis de nouveau quand un avion du vol s'est pose.
+	-- Log du 15/12 : apres l'atterrissage du leader, l'ailier garde cap, altitude (1200-1300 m) et vitesse constants et s'eloigne
+	-- de la base en ligne droite : il reste bloque dans le circuit d'attente d'atterrissage, qui n'a plus de fin.
+	-- Envois decales de RTB_WING_STEP s entre eux (injections simultanees mal prises en compte).
+	local function sendWingmenHome(st, group, leader, home, why)
+		if not (RTB_WINGMAN_ROUTE and home and not home.linkUnit) then return end
+		local units = group:getUnits()
+		local n = 0
+		for i = 1, #units do
+			local u = units[i]
+			if u and u:isExist() and u:inAir() and u ~= leader and not u:getPlayerName() then
+				n = n + 1
+				local uName = u:getName()
+				timer.scheduleFunction(function()
+					local ok, err = pcall(function()
+						local wu = Unit.getByName(uName)
+						if not (wu and wu:isExist() and wu:inAir()) then return end
+						local wp = wu:getPoint()
+						local wMission = {
+							id = 'Mission',
+							params = {
+								route = {
+									points = {
+										[1] = {
+											type = "Turning Point",
+											action = "Turning Point",
+											x = wp.x,
+											y = wp.z,
+											alt = wp.y,
+											alt_type = "BARO",
+											speed = RTB_SPEED,
+											speed_locked = true,
+											ETA_locked = false,
+											task = { id = "ComboTask", params = { tasks = {} } },
+										},
+										[2] = landPointFor(home),
+									},
+								},
+							},
+						}
+						wu:getController():setTask(wMission)
+						clog(st.name .. " " .. why .. " ailier " .. uName .. " : route propre vers " .. home.label)
+					end)
+					if not ok then cerr(st.name .. " " .. why .. " ailier " .. tostring(uName) .. " : " .. tostring(err)) end
+				end, nil, timer.getTime() + RTB_WING_STEP * n)
+			end
+		end
+	end
+
+	-- 17/12/2026 : RTB par SwitchWaypoint vers le W4 (Land) du plan GCI, au lieu d'un setTask.
+	-- Test du 17/12 : un setTask en vol ne remplace la mission que pour le leader ; l'ailier garde sa copie
+	-- du plan GCI et, une fois le leader pose, il la reprend (retour vers le W3 a l'altitude du W3).
+	-- SwitchWaypoint ne remplace pas la mission : tout le vol reste sur le meme plan GCI.
+	-- Numerotation : la meme que DCE_RadioF10 (bingo), 1 = premier point du plan.
+	-- Le setTask d'avant reste en secours : RTB_PAR_SWITCH = false.
+	local function sendRTB(st, group, leader, why)
+		st.state = "RTB"
+		st.targetName = nil
+		st.capStart = nil
+		st.capEnd = nil
+		setMemory(st.name, "RTB")
+
+		local home = findHome(st)
+		local ctr = group:getController()
+
+		if RTB_PAR_SWITCH then
+			ctr:setCommand({
+				id = 'SwitchWaypoint',
+				params = {
+					fromWaypointIndex = GCI_WP_FROM,
+					goToWaypointIndex = GCI_WP_LAND,
+				},
+			})
+			clog(st.name ..
+			" RTB (" ..
+			why .. ") : SwitchWaypoint vers W" .. GCI_WP_LAND .. " (Land du plan GCI) | carbu " .. tostring(st.fuel))
+
+			-- controle (debug) : 30 s plus tard, le leader doit avoir pris le cap de sa base
+			if CINT_LOG and campL and campL.debug and home then
+				local leaderName = leader:getName()
+				timer.scheduleFunction(function()
+					local ok, err = pcall(function()
+						local u = Unit.getByName(leaderName)
+						if not (u and u:isExist() and u:inAir()) then return end
+						local p = u:getPoint()
+						local v = u:getVelocity()
+						local cap = math.floor(math.deg(math.atan2(v.z, v.x)) % 360 + 0.5)
+						local hp = { x = home.x, z = home.y }
+						local capBase = math.floor(math.deg(math.atan2(hp.z - p.z, hp.x - p.x)) % 360 + 0.5)
+						local d = math.abs(cap - capBase) % 360
+						if d > 180 then d = 360 - d end
+						clog(st.name ..
+							" CONTROLE SwitchWaypoint +30 s : leader cap " ..
+							cap .. ", cap vers " .. tostring(home.label) .. " " .. capBase
+							.. " (ecart " ..
+							math.floor(d + 0.5) .. ", base a " .. math.floor(dist2D(p, hp) / 1000) .. " km)"
+							.. (d < 45 and " -> OK" or " -> PAS VERS LA BASE"))
+					end)
+					if not ok then cerr(st.name .. " controle SwitchWaypoint : " .. tostring(err)) end
+				end, nil, timer.getTime() + 30)
+			end
+			return
+		end
+
+		if not home then
+			cerr(st.name .. " RTB (" .. why .. ") : base introuvable, mission actuelle conservee")
+			return
+		end
+
+		local p = leader:getPoint()
 		local mission = {
 			id = 'Mission',
 			params = {
@@ -4014,17 +4173,17 @@ do
 							ETA_locked = false,
 							task = { id = "ComboTask", params = { tasks = {} } },
 						},
-						[2] = landPoint,
+						[2] = landPointFor(home),
 					},
 				},
 			},
 		}
 
-		local ctr = group:getController()
-		ctr:resetTask()
 		ctr:setTask(mission)
-		clog(st.name .. " RTB (" .. why .. ") vers " .. home.label)
+		clog(st.name .. " RTB (" .. why .. ") vers " .. home.label .. " | carbu " .. tostring(st.fuel))
 		dumpDebug(st.name, "RTB", mission)
+
+		sendWingmenHome(st, group, leader, home, "RTB")
 	end
 
 	-- nombre d'avions du groupe declares bingo (table remplie par DCE_RadioF10)
@@ -4035,6 +4194,79 @@ do
 			for _ in pairs(t) do n = n + 1 end
 		end
 		return n
+	end
+
+	-- 14/12/2026 : DIAGNOSTIC (debug seulement)
+	-- carburant de chaque avion du vol, ex. "1-1:0.62 1-2:0.80(sol)"
+	local function fuelTxt(units)
+		local t = {}
+		for i = 1, #units do
+			local u = units[i]
+			if u and u:isExist() then
+				local nm = u:getName()
+				local court = string.match(nm, "(%d+%-%d+)$") or nm
+				t[#t + 1] = court .. ":" .. string.format("%.2f", u:getFuel() or -1) .. (u:inAir() and "" or "(sol)")
+			end
+		end
+		return table.concat(t, " ")
+	end
+
+	-- cap (degres) de a vers b, positions DCS (x nord, z est)
+	local function capVers(a, b)
+		return math.floor(math.deg(math.atan2(b.z - a.z, b.x - a.x)) % 360 + 0.5)
+	end
+
+	-- ecart (degres, 0 a 180) entre le cap suivi et un cap vers un point
+	local function ecart(c1, c2)
+		local d = math.abs(c1 - c2) % 360
+		if d > 180 then d = 360 - d end
+		return math.floor(d + 0.5)
+	end
+
+	-- AILIER : apres l'atterrissage d'un avion du vol, une ligne par avion encore en vol a chaque passage (15 s), 40 max.
+	-- Pour savoir ou il va : ecart entre son cap et le cap vers la base, le point de CAP, la derniere cible, le dernier avion pose.
+	-- (Controller.hasTask n'est pas utilise : d'apres la communaute DCS, il renvoie toujours false ou toujours true)
+	-- ecart proche de 0 = il va vers ce point ; aucun ecart faible et cap constant = il part tout droit.
+	local function diagAilier(st, group, units)
+		if not (CINT_LOG and campL and campL.debug) then return end
+		st.diagCount = (st.diagCount or 0) + 1
+		if st.diagCount > 40 then return end
+		local home = findHome(st)
+		local tgtPos
+		if st.lastTarget then
+			local tg = Group.getByName(st.lastTarget)
+			local tu = airUnit(tg)
+			if tu then tgtPos = tu:getPoint() end
+		end
+		for i = 1, #units do
+			local u = units[i]
+			if u and u:isExist() and u:inAir() then
+				local p = u:getPoint()
+				local v = u:getVelocity()
+				local vit = math.sqrt(v.x * v.x + v.z * v.z)
+				local cap = math.floor(math.deg(math.atan2(v.z, v.x)) % 360 + 0.5)
+				local sol = land.getHeight({ x = p.x, y = p.z })
+				local txt = "AILIER " .. u:getName() .. " | carbu=" .. string.format("%.2f", u:getFuel() or -1)
+					.. " alt=" .. math.floor(p.y) .. " sol=" .. math.floor(p.y - sol) .. " vit=" .. math.floor(vit) .. " cap=" .. cap
+				if home then
+					local hp = { x = home.x, z = home.y }
+					txt = txt .. " | base " .. math.floor(dist2D(p, hp) / 1000) .. "km ecart=" .. ecart(cap, capVers(p, hp))
+				end
+				if st.capX and st.capY then
+					local cp = { x = st.capX, z = st.capY }
+					txt = txt .. " | pointCAP " .. math.floor(dist2D(p, cp) / 1000) .. "km ecart=" .. ecart(cap, capVers(p, cp))
+				end
+				if tgtPos then
+					txt = txt .. " | cible " .. tostring(st.lastTarget) .. " " .. math.floor(dist2D(p, tgtPos) / 1000) .. "km ecart=" .. ecart(cap, capVers(p, tgtPos))
+				elseif st.lastTarget then
+					txt = txt .. " | cible " .. tostring(st.lastTarget) .. " absente"
+				end
+				if st.landedPos then
+					txt = txt .. " | posee " .. math.floor(dist2D(p, st.landedPos) / 1000) .. "km ecart=" .. ecart(cap, capVers(p, st.landedPos))
+				end
+				clog(st.name .. " " .. txt)
+			end
+		end
 	end
 
 	-- retourne false quand la surveillance doit s'arreter
@@ -4063,6 +4295,7 @@ do
 					if not leader then leader = u end
 				elseif st.flew[uName] then
 					landed = true -- a vole et se retrouve au sol
+					if not st.landedPos then st.landedPos = u:getPoint() end
 				end
 			end
 		end
@@ -4079,29 +4312,75 @@ do
 		end
 		st.airborne = true
 
+		if CINT_LOG and campL and campL.debug then st.fuel = fuelTxt(units) end
 		if landed and not st.noOrder then
 			st.noOrder = true
-			clog(st.name .. " un avion du vol s'est pose : plus aucun ordre envoye au groupe")
+			clog(st.name .. " un avion du vol s'est pose : plus aucun ordre envoye au groupe | etat " .. tostring(st.state)
+				.. " | carbu " .. tostring(st.fuel) .. " | derniere cible " .. tostring(st.lastTarget))
+			-- 15/12/2026 (TEST) : ordre aux ailiers encore en vol, sur leur propre controleur (le groupe n'est pas touche)
+			sendWingmenHome(st, group, nil, findHome(st), "POSE")
 		end
-		if st.noOrder then return true end
-
-		local nBingo = countBingo(st.groupId)
-		if nBingo > st.bingoSeen then
-			-- au bingo, DCE_RadioF10 change aussi la tache : on (re)pose notre route de retour
-			st.bingoSeen = nBingo
-			sendRTB(st, group, leader, "bingo")
+		if st.noOrder then
+			diagAilier(st, group, units)
 			return true
 		end
+
+		if CINT_TEST_SANS_BINGO then
+			-- 17/12/2026 (TEST) : chaque avion est declare "deja bingo" dans la table de DCE_RadioF10,
+			-- qui saute alors cet avion (pas de resetTask ni de SwitchWaypoint de sa part) ; notre propre bingo est saute aussi
+			BingoPlaneTab = BingoPlaneTab or {}
+			BingoPlaneTab[st.groupId] = BingoPlaneTab[st.groupId] or {}
+			for i = 1, #units do
+				local u = units[i]
+				if u and u:isExist() then
+					local cs = u:getCallsign()
+					if cs then BingoPlaneTab[st.groupId][cs] = true end
+				end
+			end
+		else
+			local nBingo = countBingo(st.groupId)
+			if nBingo > st.bingoSeen then
+				-- au bingo, DCE_RadioF10 change aussi la tache : on (re)pose notre route de retour
+				st.bingoSeen = nBingo
+				sendRTB(st, group, leader, "bingo")
+				return true
+			end
+		end
 		if st.state == "RTB" then return true end
+
+		-- 17/12/2026 (TEST) : retour a la base sans engagement ni CAP.
+		-- On attend que tout le vol soit en l'air (l'ailier decolle jusqu'a 4 min apres le leader), plus 90 s pour qu'il rejoigne.
+		-- Securite : RTB au plus tard 480 s apres le debut de la surveillance.
+		if CINT_TEST_RTB_IMMEDIAT then
+			local now = timer.getTime()
+			st.testT0 = st.testT0 or now
+			local nAir = 0
+			for i = 1, #units do
+				local u = units[i]
+				if u and u:isExist() and u:inAir() then nAir = nAir + 1 end
+			end
+			if nAir == nAlive then st.testAllAir = st.testAllAir or now end
+			if (st.testAllAir and now - st.testAllAir >= 90) or now - st.testT0 >= 480 then
+				env.info("DCE_CINT_TEST " ..
+				st.name ..
+				" : RTB immediat (en vol " ..
+				nAir .. "/" .. nAlive .. ", " .. math.floor(now - st.testT0) .. " s apres le debut)")
+				sendRTB(st, group, leader, "TEST RTB immediat")
+			end
+			return true
+		end
 
 		local targetName = chooseTarget(st, leader:getPoint())
 		if targetName then
 			if st.state ~= "INTERCEPT" or st.targetName ~= targetName then
 				engage(st, targetName)
 			end
+		elseif not CAP_ACTIF then
+			-- 16/12/2026 (TEST) : plus de CAP, retour direct a la base
+			sendRTB(st, group, leader, "plus de cible (CAP desactivee)")
 		elseif st.state ~= "CAP" then
-			goCAP(st, group)
-		elseif timer.getTime() - st.capStart >= CAP_DURATION then
+			goCAP(st, group, leader)
+		elseif timer.getTime() >= (st.capEnd or (st.capStart + CAP_DURATION)) then
 			sendRTB(st, group, leader, "fin de CAP")
 		end
 		return true
@@ -5084,6 +5363,13 @@ function Custom_SAR(grpname, baseName, baseNameX, baseNameY, mgrsChute, speed, a
 		local selected_distance = 9999999
 		local selectedEjection = {}
 
+		--13/12/2026 : le pilote vise (5e argument : nom du pilote, ou nom de la zone MGRS) est choisi en priorite, sans limite de distance.
+		--Utile quand Custom_SAR est lance juste apres le decollage (WP2 pres de la base) : le pilote peut etre a plus de 15 km.
+		--S'il n'est pas (ou plus) eligible : le plus proche a moins de 15 km, comme avant.
+		local wanted = tostring(mgrsChute or "")
+		local bestWanted = nil		-- meilleur candidat parmi les pilotes vises (sans limite de distance)
+		local bestNear = nil		-- meilleur candidat a moins de 15 km
+
 		for MGRS_Chute, zone in pairs(ZoneSAR) do
 			for N_Pilot, uPilot in ipairs(zone) do
 				if  string.lower(uPilot.sideName) ==  CoalitionIdAlphaToName[grpCoalitionId]  then
@@ -5116,29 +5402,48 @@ function Custom_SAR(grpname, baseName, baseNameX, baseNameY, mgrsChute, speed, a
 
 						end
 
-						distance = math.sqrt(math.pow(currentPos.x - temp_x, 2) + math.pow(currentPos.y - temp_y, 2))
+						--pas de soldat et pas dans l eau : position inconnue (0,0), pilote ignore
+						if not (temp_x == 0 and temp_y == 0) then
+							distance = math.sqrt(math.pow(currentPos.x - temp_x, 2) + math.pow(currentPos.y - temp_y, 2))
 
-						if distance <= 15000 and distance < selected_distance  then
-							selected_distance = distance
-
-							pt_dest.x = temp_x
-							pt_dest.y = temp_y
-							pt_dest.z = temp_z
-							pt_dest.landingPossible = temp_landingPossible
-
-							selectedEjection = uPilot
-
-							pt_dest.SoldierGroupID = temp_SoldierGroupID
-							pt_dest.uPilotName = uPilot.name
+							local cand = {
+								distance = distance,
+								x = temp_x, y = temp_y, z = temp_z,
+								landingPossible = temp_landingPossible,
+								SoldierGroupID = temp_SoldierGroupID,
+								uPilot = uPilot,
+							}
+							if wanted ~= "" and (uPilot.name == wanted or MGRS_Chute == wanted) then
+								if not bestWanted or distance < bestWanted.distance then bestWanted = cand end
+							end
+							if distance <= 15000 and (not bestNear or distance < bestNear.distance) then
+								bestNear = cand
+							end
 						end
 					end
 				end
 			end
 		end
 
+		local chosen = bestWanted or bestNear
+		if chosen then
+			selected_distance = chosen.distance
+			pt_dest.x = chosen.x
+			pt_dest.y = chosen.y
+			pt_dest.z = chosen.z
+			pt_dest.landingPossible = chosen.landingPossible
+			pt_dest.SoldierGroupID = chosen.SoldierGroupID
+			pt_dest.uPilotName = chosen.uPilot.name
+			selectedEjection = chosen.uPilot
+			if campL and campL.debug then
+				env.info("DCE_Custom_SAR: " .. tostring(grpname) .. " -> " .. tostring(pt_dest.uPilotName) .. " a " .. math.floor(selected_distance) .. " m ("
+					.. (chosen == bestWanted and "pilote vise" or "le plus proche a moins de 15 km") .. ")")
+			end
+		end
+
 		-- si pas de présence de soldat, simulant le piloteEjecté: on sort (cas des ejected en mer, par exemple)
 		if pt_dest.x == 0 then
-			env.info("DCE_Custom_SAR: aucun pilote eligible pour " .. tostring(grpname) .. " -> route conservee")
+			env.info("DCE_Custom_SAR: aucun pilote eligible pour " .. tostring(grpname) .. " (pilote vise : " .. wanted .. ") -> route conservee")
 			return
 		end
 
@@ -5491,7 +5796,7 @@ function Custom_SAR(grpname, baseName, baseNameX, baseNameY, mgrsChute, speed, a
 									["params"] =
 									{
 										-- ["command"] = "DespawnSoldierAliasPilot('" .. pt_dest.uPilotName .. "')",
-										["command"] = string.format("DespawnSoldierAliasPilot({%q, true, nil, Unit.getName(Group.getByName(%q):getUnit(1))})", tostring(pt_dest.uPilotName), tostring(grpname)), -- %q : noms proteges
+										["command"] = string.format("local g = Group.getByName(%q) local u = g and g:getUnit(1) if u and u:isExist() then DespawnSoldierAliasPilot({%q, true, nil, u:getName()}) end", tostring(grpname), tostring(pt_dest.uPilotName)), -- %q : noms proteges ; 14/12/2026 : rien si l helico a disparu
 									},
 								},
 							},
@@ -5596,7 +5901,7 @@ function Custom_SAR(grpname, baseName, baseNameX, baseNameY, mgrsChute, speed, a
 									["params"] =
 									{
 										-- ["command"] = "DespawnSoldierAliasPilot('" .. pt_dest.uPilotName .. "')",
-										["command"] = string.format("DespawnSoldierAliasPilot({%q, false, nil, Unit.getName(Group.getByName(%q):getUnit(1))})", tostring(pt_dest.uPilotName), tostring(grpname)), -- %q : noms proteges
+										["command"] = string.format("local g = Group.getByName(%q) local u = g and g:getUnit(1) if u and u:isExist() then DespawnSoldierAliasPilot({%q, false, nil, u:getName()}) end", tostring(grpname), tostring(pt_dest.uPilotName)), -- %q : noms proteges ; 14/12/2026 : rien si l helico a disparu
 									},
 								},
 							},
