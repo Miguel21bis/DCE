@@ -224,6 +224,9 @@ end
 
 local GROUP_CATEGORIES = { "plane", "helicopter", "vehicle", "ship", "static" }
 
+-- copie des groupes de base_mission AVANT de les retirer : ils peuvent servir de modèles (TM.FindGroups)
+local baseMissionCoalition = deepCopy(mission.coalition)
+
 local nbRemoved = 0
 for _, side in pairs(mission.coalition) do
 	for _, country in pairs(side.country) do
@@ -319,6 +322,8 @@ TM.Log = tmLog
 TM.Stop = tmStop
 TM.DeepCopy = deepCopy
 
+TM.Summary = {}				-- lignes libres du test, écrites en tête du rapport (rubrique "Summary")
+
 function TM.NewGroupId()
 	local id = nextGroupId
 	nextGroupId = nextGroupId + 1
@@ -347,31 +352,46 @@ function TM.Distance(a, b)
 	return math.sqrt((b.x - a.x) ^ 2 + (b.y - a.y) ^ 2)
 end
 
--- groupes de last_Mission qui passent le filtre : filtre(groupe, sideName, country, catName) -> true/false
+-- groupes modèles qui passent le filtre : filtre(groupe, sideName, country, catName) -> true/false
+-- cherchés dans la dernière mission de la campagne (Active/last_Mission.lua), puis dans base_mission.miz
+-- chaque entrée : { group, side, countryId, countryName, category, source = "last_Mission" ou "base_mission" }
 function TM.FindGroups(filtre)
 	local list = {}
-	if not last_Mission then return list end
-	for sideName, side in pairs(last_Mission.coalition) do
-		for _, country in pairs(side.country) do
-			for _, cat in ipairs(GROUP_CATEGORIES) do
-				if country[cat] and country[cat].group then
-					for _, g in ipairs(country[cat].group) do
-						if filtre(g, sideName, country, cat) then
-							list[#list + 1] = { group = g, side = sideName, countryId = country.id, countryName = country.name, category = cat }
+	local sources = {
+		{ name = "last_Mission", coalition = last_Mission and last_Mission.coalition },
+		{ name = "base_mission", coalition = baseMissionCoalition },
+	}
+	for rank, src in ipairs(sources) do
+		if src.coalition then
+			for sideName, side in pairs(src.coalition) do
+				for _, country in pairs(side.country or {}) do
+					for _, cat in ipairs(GROUP_CATEGORIES) do
+						if country[cat] and country[cat].group then
+							for _, g in ipairs(country[cat].group) do
+								if filtre(g, sideName, country, cat) then
+									list[#list + 1] = { group = g, side = sideName, countryId = country.id, countryName = country.name, category = cat, source = src.name, rank = rank }
+								end
+							end
 						end
 					end
 				end
 			end
 		end
 	end
-	table.sort(list, function(a, b) return (a.group.groupId or 0) < (b.group.groupId or 0) end)	-- ordre fixe d'un lancement à l'autre
+	-- ordre fixe d'un lancement à l'autre : last_Mission d'abord, puis par groupId
+	table.sort(list, function(a, b)
+		if a.rank ~= b.rank then return a.rank < b.rank end
+		return (a.group.groupId or 0) < (b.group.groupId or 0)
+	end)
 	return list
 end
 
--- modèle d'avion : task + type + camp, de préférence sur la base airdromeId ; rend l'entrée de TM.FindGroups ou nil
+-- modèle d'avion : type (obligatoire), camp et task (nil = n'importe lequel), de préférence sur la base airdromeId
+-- rend l'entrée de TM.FindGroups ou nil
 function TM.FindTemplate(sideName, task, unitType, airdromeId)
 	local list = TM.FindGroups(function(g, s)
-		return s == sideName and g.task == task and g.units and g.units[1] and g.units[1].type == unitType
+		return (sideName == nil or s == sideName) and (task == nil or g.task == task)
+			and g.units and g.units[1] and g.units[1].type == unitType
 	end)
 	if #list == 0 then return nil end
 	if airdromeId then
@@ -393,7 +413,10 @@ function TM.FindBase(airdromeId)
 				base.side = b.side
 				base.x = b.x
 				base.y = b.y
+				base.centerX = b.x			-- centre de l'aérodrome (base.x / base.y deviennent le parking plus bas)
+				base.centerY = b.y
 				base.elevation = b.elevation
+				base.runways = b.runways
 				break
 			end
 		end
@@ -412,6 +435,117 @@ function TM.FindBase(airdromeId)
 
 	if not base.x then return nil end
 	return base
+end
+
+-- airdromeId d'un aérodrome à partir de son nom (casse, espaces, tirets et "Airbase" ignorés)
+--   ordre : nom identique, puis nom qui commence par le texte, puis nom qui le contient
+--   retour : airdromeId, nom exact dans db_airbases ; ou nil, message (introuvable ou ambigu)
+--   FARP, porte-avions et bases inactives ne sont pas retenus
+local function normName(s)
+	s = string.lower(tostring(s))
+	s = string.gsub(s, "airbase", "")
+	s = string.gsub(s, "airfield", "")
+	s = string.gsub(s, "[^%w]", "")
+	return s
+end
+
+function TM.FindAirdromeByName(text)
+	if not db_airbases then return nil, "db_airbases not loaded" end
+	local q = normName(text)
+	local exact, prefix, contains = {}, {}, {}
+	for name, b in pairs(db_airbases) do
+		if type(b) == "table" and type(b.airdromeId) == "number" and not b.helipadId and not b.unitname and not b.inactive then
+			local k = normName(name)
+			if k == q then
+				exact[#exact + 1] = name
+			elseif string.sub(k, 1, #q) == q then
+				prefix[#prefix + 1] = name
+			elseif string.find(k, q, 1, true) then
+				contains[#contains + 1] = name
+			end
+		end
+	end
+	for _, list in ipairs({ exact, prefix, contains }) do
+		if #list == 1 then return db_airbases[list[1]].airdromeId, list[1] end
+		if #list > 1 then
+			table.sort(list)
+			return nil, "airbase name '" .. tostring(text) .. "' is ambiguous: " .. table.concat(list, ", ")
+		end
+	end
+	return nil, "airbase name '" .. tostring(text) .. "' not found in db_airbases"
+end
+
+-- true si le point wpIndex du groupe porte l'option optName avec la valeur value
+function TM.HasPointOption(group, wpIndex, optName, value)
+	local wp = group.route and group.route.points and group.route.points[wpIndex]
+	local tasks = wp and wp.task and wp.task.params and wp.task.params.tasks
+	for _, t in ipairs(tasks or {}) do
+		local a = t.params and t.params.action
+		if t.enabled ~= false and a and a.id == "Option" and a.params and a.params.name == optName and a.params.value == value then
+			return true
+		end
+	end
+	return false
+end
+
+-- écart entre deux caps, de 0 à 180°
+function TM.AngleDiff(a, b)
+	local d = math.abs((a - b) % 360)
+	if d > 180 then d = 360 - d end
+	return d
+end
+
+-- piste en service sur une base (base = résultat de TM.FindBase)
+--   le sens de la piste suit le vent au sol de la mission (décollage et atterrissage face au vent, comme l'IA de DCS)
+--   sans vent : sens le plus proche de preferHeading (sinon le premier sens)
+--   retour : { hdg = cap vrai de décollage/atterrissage, x, y = centre de la piste, name, length, source }
+--   sans données de piste dans db_airbases : hdg = preferHeading (ou 0), centre de l'aérodrome, source = "no runway data"
+function TM.ActiveRunway(base, preferHeading)
+	local windFrom
+	local wind = mission.weather and mission.weather.wind and mission.weather.wind.atGround
+	if wind and wind.speed and wind.speed > 0 and wind.dir then
+		windFrom = (wind.dir + 180) % 360		-- dans le fichier mission, dir = direction VERS laquelle souffle le vent
+	end
+	local variation = (camp and camp.variation) or 0
+
+	local best, bestScore
+	for _, rw in ipairs(base.runways or {}) do
+		if rw.hdg then
+			local hdg = rw.hdg
+			if not rw.true_hdg then hdg = rw.hdg + variation end		-- même convention que DC_UpdateTargetlist
+			for _, h in ipairs({ hdg % 360, (hdg + 180) % 360 }) do
+				local score
+				if windFrom then
+					score = TM.AngleDiff(h, windFrom)
+				elseif preferHeading then
+					score = TM.AngleDiff(h, preferHeading)
+				else
+					score = 0
+				end
+				score = score - (rw.length or 0) / 100000		-- à égalité, la piste la plus longue
+				if not bestScore or score < bestScore then
+					bestScore = score
+					local x, y = base.centerX or base.x, base.centerY or base.y
+					if rw.x and rw.x ~= 0 and rw.y then x, y = rw.x, rw.y end
+					best = { hdg = h, x = x, y = y, name = rw.name, length = rw.length }
+				end
+			end
+		end
+	end
+
+	if best then
+		if windFrom then
+			best.source = "wind from " .. string.format("%.0f", windFrom)
+		elseif preferHeading then
+			best.source = "no wind, closest to " .. string.format("%.0f", preferHeading)
+		else
+			best.source = "no wind"
+		end
+		return best
+	end
+
+	tmLog("ActiveRunway: no runway data in db_airbases for " .. tostring(base.name) .. " (airdromeId " .. tostring(base.airdromeId) .. ")")
+	return { hdg = preferHeading or 0, x = base.centerX or base.x, y = base.centerY or base.y, source = "no runway data" }
 end
 
 -- base ennemie (camp opposé) la plus proche, ou nil
@@ -555,6 +689,54 @@ function TM.AddFlagActivation(group, flag)
 	trigQueue[#trigQueue + 1] = { kind = "flagActivate", flag = flag, groupId = group.groupId, groupName = group.name }
 end
 
+-- option IA (tâche "Option" de DCS) sur le point wpIndex du groupe :
+--   l'option optName déjà présente sur ce point est retirée, puis remise avec value (value = nil : seulement retirée)
+--   les tâches du point sont renumérotées 1..N
+function TM.SetPointOption(group, wpIndex, optName, value, label)
+	local wp = group.route and group.route.points and group.route.points[wpIndex]
+	if not wp then tmStop("SetPointOption: no waypoint " .. tostring(wpIndex) .. " in " .. tostring(group.name)) end
+	wp.task = wp.task or { ["id"] = "ComboTask", ["params"] = { ["tasks"] = {} } }
+	wp.task.params = wp.task.params or { ["tasks"] = {} }
+	wp.task.params.tasks = wp.task.params.tasks or {}
+	local tasks = wp.task.params.tasks
+
+	for i = #tasks, 1, -1 do
+		local a = tasks[i].params and tasks[i].params.action
+		if a and a.id == "Option" and a.params and a.params.name == optName then
+			table.remove(tasks, i)
+		end
+	end
+
+	if value ~= nil then
+		tasks[#tasks + 1] = {
+			["number"] = #tasks + 1,
+			["auto"] = false,
+			["id"] = "WrappedAction",
+			["enabled"] = true,
+			["name"] = label,
+			["params"] =
+			{
+				["action"] =
+				{
+					["id"] = "Option",
+					["params"] =
+					{
+						["value"] = value,
+						["name"] = optName,
+					},
+				},
+			},
+		}
+	end
+
+	for i = 1, #tasks do tasks[i].number = i end
+end
+
+-- fin de mission quand le flag passe à vrai (triggerOnce, c_flag_is_true, a_end_mission sans vainqueur ni délai)
+function TM.AddFlagEndMission(flag)
+	trigQueue[#trigQueue + 1] = { kind = "flagEndMission", flag = flag }
+end
+
 -- camp d'un aérodrome forcé dans warehouses (au cas où base_mission ne le donnerait pas à ce camp)
 function TM.ForceAirportSide(airdromeId, sideName)
 	if not (warehouses and warehouses.airports and warehouses.airports[airdromeId]) then
@@ -600,7 +782,34 @@ end
 local trig = mission.trig
 local n = 0
 
-for _, fileName in ipairs(scriptList) do
+-- sonde (TestMission.probe) : petit code Lua exécuté au démarrage avant le premier script, entre chaque
+-- script et après le dernier ; la variable TM_PROBE_LABEL dit où on en est (pour dcs.log)
+local function addProbe(label)
+	n = n + 1
+	mission.maxDictId = (mission.maxDictId or 0) + 1
+	local dictKey = "DictKey_ActionText_" .. mission.maxDictId
+	dictionary[dictKey] = "local TM_PROBE_LABEL = \"" .. label .. "\"\n" .. TestMission.probe
+	trig.flag[n] = true
+	trig.conditions[n] = "return(true)"
+	trig.actions[n] = "a_do_script(getValueDictByKey(\"" .. dictKey .. "\"));"
+	trig.funcStartup[n] = "if mission.trig.conditions[" .. n .. "]() then mission.trig.actions[" .. n .. "]() end"
+	mission.trigrules[n] = {
+		["rules"] = {},
+		["eventlist"] = "",
+		["predicate"] = "triggerStart",
+		["comment"] = "Probe " .. label,
+		["actions"] = {
+			[1] = {
+				["text"] = dictKey,
+				["predicate"] = "a_do_script",
+				["ai_task"] = { [1] = "", [2] = "" },
+			},
+		},
+	}
+end
+
+for iScript, fileName in ipairs(scriptList) do
+	if TestMission.probe then addProbe("before " .. fileName) end
 	n = n + 1
 	mission.maxDictId = (mission.maxDictId or 0) + 1
 	local resKey = "ResKey_Action_" .. mission.maxDictId
@@ -624,6 +833,7 @@ for _, fileName in ipairs(scriptList) do
 		},
 	}
 end
+if TestMission.probe then addProbe("after all scripts") end
 
 for _, t in ipairs(trigQueue) do
 	n = n + 1
@@ -649,6 +859,32 @@ for _, t in ipairs(trigQueue) do
 			},
 			["predicate"] = "triggerOnce",
 			["comment"] = "Trigger " .. n .. " " .. tostring(t.groupName),
+		}
+		t.trigN = n
+	elseif t.kind == "flagEndMission" then
+		trig.flag[n] = true
+		trig.conditions[n] = "return(c_flag_is_true(" .. t.flag .. ") )"
+		trig.actions[n] = "a_end_mission(\"\", getValueDictByKey(\"\"), 0); mission.trig.func[" .. n .. "]=nil;"
+		trig.func[n] = "if mission.trig.conditions[" .. n .. "]() then mission.trig.actions[" .. n .. "]() end"
+		mission.trigrules[n] = {
+			["rules"] = {
+				[1] = {
+					["flag"] = t.flag,
+					["predicate"] = "c_flag_is_true",
+					["zone"] = "",
+				},
+			},
+			["eventlist"] = "",
+			["actions"] = {
+				[1] = {
+					["predicate"] = "a_end_mission",
+					["winner"] = "",
+					["text"] = "",
+					["start_delay"] = 0,
+				},
+			},
+			["predicate"] = "triggerOnce",
+			["comment"] = "Trigger " .. n .. " end mission (flag " .. t.flag .. ")",
 		}
 		t.trigN = n
 	else
@@ -725,6 +961,9 @@ do
 			if not gIds[t.groupId] then tmStop("trigger for a group not in the mission: " .. tostring(t.groupName)) end
 			if flags[t.flag] then tmStop("flag used twice: " .. tostring(t.flag)) end
 			flags[t.flag] = true
+		elseif t.kind == "flagEndMission" then
+			if flags[t.flag] then tmStop("flag used twice: " .. tostring(t.flag)) end
+			flags[t.flag] = true
 		end
 	end
 end
@@ -744,6 +983,22 @@ local function writeTemp(fileName, text)
 end
 
 writeTemp("tm_misFile.lua", "mission = " .. TableSerialization(mission, 0))
+
+-- contrôle du test (TestMission.Check) sur la mission RELUE depuis le fichier écrit : c'est elle qui part dans le .miz
+--   Check(missionRelue, TM) retourne nil si tout va bien, sinon un message d'erreur (la génération s'arrête)
+if TestMission.Check then
+	local fMis = io.open("tm_misFile.lua", "r") or tmStop("cannot reread tm_misFile.lua")
+	local txt = fMis:read("*a")
+	fMis:close()
+	local env = {}
+	local fn = (loadstring or load)(txt)
+	setfenv(fn, env)
+	fn()
+	local okCheck, errCheck = pcall(TestMission.Check, env.mission, TM)
+	if not okCheck then tmStop("TestMission.Check: " .. tostring(errCheck)) end
+	if errCheck then tmStop("check failed: " .. tostring(errCheck)) end
+	tmLog("TestMission.Check: OK (mission reread from file)")
+end
 writeTemp("tm_optFile.lua", "options = " .. TableSerialization(options, 0))
 writeTemp("tm_warFile.lua", "warehouses = " .. TableSerialization(warehouses, 0))
 writeTemp("tm_dicFile.lua", "dictionary = " .. TableSerialization(dictionary, 0))
@@ -789,6 +1044,11 @@ r[#r + 1] = "DCE TEST MISSION : " .. testName
 r[#r + 1] = "File      : " .. mizName
 r[#r + 1] = "Campaign  : " .. tostring(camp.title) .. "   ScriptsMod " .. tostring(VersionPackageICM) .. "   " .. os.date("%Y-%m-%d %H:%M")
 r[#r + 1] = "Theatre   : " .. tostring(mission.theatre) .. "   start " .. string.format("%02d:%02d", math.floor(mission.start_time / 3600), math.floor(mission.start_time % 3600 / 60))
+if #TM.Summary > 0 then
+	r[#r + 1] = ""
+	r[#r + 1] = "Summary :"
+	for _, line in ipairs(TM.Summary) do r[#r + 1] = "  " .. line end
+end
 r[#r + 1] = ""
 r[#r + 1] = "Triggers (" .. #mission.trigrules .. ") :"
 for i, tr in ipairs(mission.trigrules) do

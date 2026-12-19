@@ -11,12 +11,22 @@
 --   A, A17, H      temoin : aucun ordre
 --   B              SwitchWaypoint vers le Land quand le leader est a 10 km de la base
 --   C              SwitchWaypoint vers le Land quand le leader est a 70 km de la base
---   D              setTask d'une mission (position actuelle + Land) quand le leader est a 50 km
+--   D              setTask d'une mission (position actuelle + Land) quand le leader est a 25 km
+--   D300           comme D, avec 300 m/s au point Land (au lieu de 220)
+--   A21B, D21B     comme A et D, sur MiG-21Bis officiel DCS (pour separer un probleme de mod d'un probleme d'ordres)
+--   DS             meme mission que D, envoyee des que le leader est en l'air, ailier encore au sol
+--   R              setTask en vol de la route du .miz (position actuelle + points restants jusqu'au Land), 90 s apres que tout le vol est en l'air
 --   K, K17         le leader est retire du jeu (destroy) 5 s apres son atterrissage (comme despawnIA)
 --   E, EL          plan GCI pose par setTask 2 s apres l'activation, puis plus rien
 --   E2, E2L        comme E + SwitchWaypoint vers le Land du plan 90 s apres que tout le vol est en l'air
+--   E3, E3L        comme E + le plan GCI est repose EN VOL (position actuelle, W3, Land) 90 s apres que tout le vol est en l'air
 --   G, GL          comme E2 + resetTask() sur le controleur d'unite de l'ailier quand le leader est pose
 --   (famille R2 = route du .miz sans Land, famille RL = route du .miz avec Land : lue dans la mission)
+--
+-- V2 (18/12/2026, apres le premier essai) : codes D (25 km), DS, R, E3, E3L ; suivi des avions poses au sol
+--   (ligne SOL toutes les 15 s jusqu'a l'arret moteur) ; activation de tous les groupes a 15 s d'intervalle
+--   si chaque groupe a sa propre base.
+-- V3 (18/12/2026) : codes D300, A21B, D21B ; fin de mission automatique (taEndMission, flag 999).
 --
 -- LOGS : tout commence par "DCE_TAIL|" (une seule recherche dans dcs.log)
 --   INIT    groupes trouves, flags, bases, heures d'activation prevues
@@ -24,7 +34,10 @@
 --   CONTROLE  cap 30 s apres un ordre (OK / PAS VERS LA BASE)
 --   EV      evenement DCS (avec nom d'unite, unitId de la mission, getID() et id_ de l'objet)
 --   POS     toutes les 15 s : altitude, vitesse, cap, carburant, distance base, distance au leader, dernier point passe
+--   SOL     toutes les 15 s apres l'atterrissage : vitesse au sol et distance au point de reference de la base
 --   VERDICT / SYNTHESE  par groupe          RECAP  a la fin
+--   FIN     fin de mission automatique (flag 999, trigger pose par ScriptsMod) : 60 s apres le recapitulatif,
+--           ou recapitulatif partiel puis fin 45 min apres le debut du test (taEndMission = false pour garder la mission ouverte)
 --   Les erreurs ("DCE_TAIL|ERREUR") sont toujours ecrites, meme avec taLog = false.
 -------------------------------------------------------------------------------------------------------
 
@@ -37,7 +50,8 @@ local taTick = 5					--secondes entre deux passages de la boucle (suivi des poin
 local taPosPeriod = 15				--secondes entre deux lignes POS par avion en vol
 local taFirstActivation = 30		--premier flag leve a T+30 s
 local taBaseSpacing = 600			--ecart (s) entre deux groupes de la MEME base
-local taBaseOffset = 20				--ecart (s) entre deux bases differentes pour un meme rang
+local taBaseOffset = 15				--ecart (s) entre deux bases differentes pour un meme rang
+local taGroundFollow = 900			--suivi au sol (ligne SOL) au plus 900 s apres l'atterrissage, ou jusqu'a l'arret moteur
 
 local taLostDelay = 300				--un avion encore en vol taLostDelay s apres l'atterrissage de l'autre = perdu
 local taFollowLost = 1200			--on continue de suivre un avion perdu pendant ce temps (s) apres le verdict
@@ -60,6 +74,11 @@ local taGciRtbBingo = false			--plan GCI : option 6 (RTB_ON_BINGO) au W1 ; false
 
 local taRtbSpeed = 220				--D : vitesse de la mission de retour (m/s)
 local taLandAlt = 2000				--D : altitude du point Land (m BARO), comme le W4 du plan GCI
+
+local taEndMission = true			--fin de mission automatique (trigger de la mission : flag taEndFlag -> fin de mission) ; false = mission laissee ouverte
+local taEndFlag = 999				--flag leve pour finir la mission
+local taEndDelay = 60				--fin de mission 60 s apres le recapitulatif (tous les verdicts rendus)
+local taEndLimit = 2700				--limite absolue : recapitulatif partiel puis fin de mission 45 min apres le debut du test
 -- <<<
 
 -- modes par code de nom
@@ -69,7 +88,14 @@ local modes = {
 	H   = { label = "temoin depart en vol" },
 	B   = { label = "SwitchWaypoint a 10 km", switchDist = 10000 },
 	C   = { label = "SwitchWaypoint a 70 km", switchDist = 70000 },
-	D   = { label = "setTask RTB a 50 km", setTaskDist = 50000 },
+	D   = { label = "setTask RTB a 25 km", setTaskDist = 25000 },
+	D300 = { label = "setTask RTB a 25 km, Land a 300 m/s", setTaskDist = 25000, landSpeed = 300 },
+	A21B = { label = "temoin MiG-21Bis officiel" },
+	D21B = { label = "setTask RTB a 25 km, MiG-21Bis officiel", setTaskDist = 25000 },
+	DS  = { label = "setTask RTB ailier encore au sol", setTaskWingGround = true },
+	R   = { label = "reinjection route .miz en vol +90 s", reinjectAfterAir = true },
+	E3  = { label = "plan GCI au sol + repose en vol +90 s", gciPlan = true, gciReposeAfterAir = true },
+	E3L = { label = "plan GCI au sol + repose en vol +90 s", gciPlan = true, gciReposeAfterAir = true },
 	K   = { label = "despawn du leader pose", despawnLeader = true },
 	K17 = { label = "despawn du leader pose MiG-17", despawnLeader = true },
 	E   = { label = "plan GCI seul", gciPlan = true },
@@ -80,6 +106,10 @@ local modes = {
 	GL  = { label = "plan GCI + Switch + resetTask ailier", gciPlan = true, switchAfterAir = true, resetWingman = true },
 }
 local roleName = { [1] = "leader", [2] = "ailier" }
+--codes attendus dans la mission de test V3 (pour le log INIT seulement)
+local expectedCodes = { "A", "A21B", "D", "D21B", "DS", "D300" }
+local testStart = 0			--timer.getTime() du debut du test (limite absolue taEndLimit)
+local endDone = false
 
 local groups = {}			--[nom] = etat du groupe
 local groupList = {}		--noms, dans l'ordre alphabetique
@@ -133,6 +163,14 @@ end
 
 local function emptyTask()
 	return { id = "ComboTask", params = { tasks = {} } }
+end
+
+--copie complete d'une table (les points de env.mission ne sont jamais modifies)
+local function copyTable(t)
+	if type(t) ~= "table" then return t end
+	local c = {}
+	for k, v in pairs(t) do c[k] = copyTable(v) end
+	return c
 end
 
 --unite vivante, active, sans joueur (nil sinon)
@@ -207,6 +245,7 @@ local function readGroup(g, coalName, flagMap)
 	}
 
 	--route du .miz : points (x, y), index du Land, base
+	st.mizRaw = pts				--reference en lecture seule (copiee avant tout usage)
 	st.mizPts = {}
 	local types = {}
 	for i, p in ipairs(pts) do
@@ -319,7 +358,7 @@ local function landPoint(st)
 	return {
 		type = "Land", action = "Landing", airdromeId = st.airdromeId,
 		x = st.baseX, y = st.baseY, alt = taLandAlt, alt_type = "BARO",
-		speed = taRtbSpeed, speed_locked = true, ETA_locked = false,
+		speed = st.mode.landSpeed or taRtbSpeed, speed_locked = true, ETA_locked = false,
 		task = emptyTask(),
 	}
 end
@@ -361,75 +400,89 @@ local function sendSetTaskRTB(st, leader, why)
 end
 
 --plan GCI : meme structure que GCI_Launch (W1 options, W2 a 2 km, W3 orbite, W4 Land), sans CustomIntercept
+local function gciScriptTask(n, txt)
+	return {
+		number = n, auto = false, id = "WrappedAction", enabled = true,
+		params = { action = { id = "Script", params = { command = string.format("env.info(%q)", "DCE_TAIL| WPT " .. txt) } } },
+	}
+end
+
+--taches du W1 : log + options (16 = postcombustion, 6 = RTB_ON_BINGO), comme GCIscript
+local function gciW1Tasks(st, label)
+	return { id = "ComboTask", params = { tasks = {
+		[1] = gciScriptTask(1, st.name .. " " .. label),
+		[2] = { number = 2, enabled = true, auto = false, id = "WrappedAction",
+			params = { action = { id = "Option", params = { value = false, name = 16 } } } },
+		[3] = { number = 3, enabled = true, auto = false, id = "WrappedAction",
+			params = { action = { id = "Option", params = { value = taGciRtbBingo, name = 6 } } } },
+	} } }
+end
+
+--W3 (point C fictif) : EngageTargets + orbite taOrbitDuration s ; memes coordonnees au sol et en vol
+local function gciW3Point(st, now)
+	if not st.gciC then
+		local xC, yC = offsetPoint(st.baseX, st.baseY, st.gciCap, taGciW3Dist)
+		st.gciC = { x = xC, y = yC, alt = groundAt(xC, yC) + 1000 }
+	end
+	return {
+		alt = st.gciC.alt, action = "Turning Point", type = "Turning Point", alt_type = "BARO",
+		speed = taGciSpeed, ETA = now + 3000, ETA_locked = false, speed_locked = true,
+		x = st.gciC.x, y = st.gciC.y, formation_template = "",
+		task = { id = "ComboTask", params = { tasks = {
+			[1] = gciScriptTask(1, st.name .. " W3"),
+			[2] = { enabled = true, key = "CAP", id = "EngageTargets", number = 2, auto = true,
+				params = { targetTypes = { [1] = "Air" }, priority = 0 },
+				maxDistEnabled = true, maxDist = 150000 },
+			[3] = { number = 3, auto = false, id = "ControlledTask", enabled = true,
+				params = {
+					task = { id = "Orbit", params = { altitude = 6000, pattern = "Circle", speed = 200 } },
+					stopCondition = { duration = taOrbitDuration },
+				} },
+		} } },
+	}
+end
+
+local function gciLandPoint(st, now)
+	return {
+		alt = taLandAlt, type = "Land", action = "Landing", airdromeId = st.airdromeId,
+		alt_type = "BARO", formation_template = "", ETA = now + 3600, ETA_locked = false,
+		x = st.baseX, y = st.baseY, speed = taGciSpeed, speed_locked = true,
+		task = emptyTask(),
+	}
+end
+
+--plan pose au sol (comme GCI_Launch)
 local function buildGciPlan(st)
 	local now = timer.getTime()
-	local speed = taGciSpeed
 	local x0, y0 = offsetPoint(st.baseX, st.baseY, 90, 1500)
 	local xB, yB = offsetPoint(st.baseX, st.baseY, st.gciCap, 2000)
-	local xC, yC = offsetPoint(st.baseX, st.baseY, st.gciCap, taGciW3Dist)
-	local alt0 = groundAt(x0, y0) + 500
-	local altB = groundAt(xB, yB) + 1000
-	local altC = groundAt(xC, yC) + 1000
-
-	local function scriptTask(n, txt)
-		return {
-			number = n, auto = false, id = "WrappedAction", enabled = true,
-			params = { action = { id = "Script", params = { command = string.format("env.info(%q)", "DCE_TAIL| WPT " .. txt) } } },
-		}
-	end
-
+	local w3 = gciW3Point(st, now)
 	local plan = {
 		id = 'Mission',
 		params = {
 			route = {
 				points = {
 					[1] = {
-						alt = alt0, action = "Turning Point", type = "Turning Point", alt_type = "BARO",
-						name = "test W1", speed = speed, ETA = now, ETA_locked = true, speed_locked = true,
+						alt = groundAt(x0, y0) + 500, action = "Turning Point", type = "Turning Point", alt_type = "BARO",
+						name = "test W1", speed = taGciSpeed, ETA = now, ETA_locked = true, speed_locked = true,
 						x = x0, y = y0, formation_template = "",
-						task = { id = "ComboTask", params = { tasks = {
-							[1] = scriptTask(1, st.name .. " W1"),
-							[2] = { number = 2, enabled = true, auto = false, id = "WrappedAction",
-								params = { action = { id = "Option", params = { value = false, name = 16 } } } },
-							[3] = { number = 3, enabled = true, auto = false, id = "WrappedAction",
-								params = { action = { id = "Option", params = { value = taGciRtbBingo, name = 6 } } } },
-						} } },
+						task = gciW1Tasks(st, "W1"),
 					},
 					[2] = {
-						alt = altB, action = "Turning Point", type = "Turning Point", alt_type = "BARO",
-						speed = speed, ETA = now + 3000 / speed, ETA_locked = false, speed_locked = true,
+						alt = groundAt(xB, yB) + 1000, action = "Turning Point", type = "Turning Point", alt_type = "BARO",
+						speed = taGciSpeed, ETA = now + 3000 / taGciSpeed, ETA_locked = false, speed_locked = true,
 						x = xB, y = yB, formation_template = "",
 						task = { id = "ComboTask", params = { tasks = {
-							[1] = scriptTask(1, st.name .. " W2 (pas de CustomIntercept)"),
+							[1] = gciScriptTask(1, st.name .. " W2 (pas de CustomIntercept)"),
 						} } },
 					},
-					[3] = {
-						alt = altC, action = "Turning Point", type = "Turning Point", alt_type = "BARO",
-						speed = speed, ETA = now + 3000, ETA_locked = false, speed_locked = true,
-						x = xC, y = yC, formation_template = "",
-						task = { id = "ComboTask", params = { tasks = {
-							[1] = scriptTask(1, st.name .. " W3"),
-							[2] = { enabled = true, key = "CAP", id = "EngageTargets", number = 2, auto = true,
-								params = { targetTypes = { [1] = "Air" }, priority = 0 },
-								maxDistEnabled = true, maxDist = 150000 },
-							[3] = { number = 3, auto = false, id = "ControlledTask", enabled = true,
-								params = {
-									task = { id = "Orbit", params = { altitude = 6000, pattern = "Circle", speed = 200 } },
-									stopCondition = { duration = taOrbitDuration },
-								} },
-						} } },
-					},
-					[4] = {
-						alt = taLandAlt, type = "Land", action = "Landing", airdromeId = st.airdromeId,
-						alt_type = "BARO", formation_template = "", ETA = now + 3600, ETA_locked = false,
-						x = st.baseX, y = st.baseY, speed = speed, speed_locked = true,
-						task = emptyTask(),
-					},
+					[3] = w3,
+					[4] = gciLandPoint(st, now),
 				},
 			},
 		},
 	}
-	local planPts = { { x = x0, y = y0 }, { x = xB, y = yB }, { x = xC, y = yC }, { x = st.baseX, y = st.baseY } }
+	local planPts = { { x = x0, y = y0 }, { x = xB, y = yB }, { x = w3.x, y = w3.y }, { x = st.baseX, y = st.baseY } }
 	return plan, planPts
 end
 
@@ -464,6 +517,90 @@ local function assignGciPlan(st, attempt)
 		.. ", W3 a " .. math.floor(taGciW3Dist / 1000) .. " km, orbite " .. taOrbitDuration .. " s, option6="
 		.. tostring(taGciRtbBingo) .. ")")
 	addOrder(st, "setTask plan GCI au sol")
+end
+
+--R : setTask en vol de la route du .miz (position actuelle + points restants jusqu'au Land, copies de env.mission)
+local function sendReinject(st, leader, why)
+	if not st.mizLand then
+		terr(st.name .. " reinjection impossible : pas de Land dans la route du .miz")
+		return
+	end
+	local g = Group.getByName(st.name)
+	if not (g and g:isExist()) then
+		terr(st.name .. " reinjection impossible : groupe absent")
+		return
+	end
+	local p = leader:getPoint()
+	local v = leader:getVelocity()
+	local spd = math.sqrt(v.x * v.x + v.y * v.y + v.z * v.z)
+	if spd < 100 then spd = taRtbSpeed end
+	local pts = {
+		[1] = {
+			type = "Turning Point", action = "Turning Point",
+			x = p.x, y = p.z, alt = p.y, alt_type = "BARO",
+			speed = spd, speed_locked = true, ETA_locked = false,
+			task = emptyTask(),
+		},
+	}
+	local first = (st.lastPassed or 1) + 1
+	if first < 2 then first = 2 end
+	local list = {}
+	for i = first, st.mizLand do
+		local q = copyTable(st.mizRaw[i])
+		if q then
+			pts[#pts + 1] = q
+			list[#list + 1] = tostring(i)
+		end
+	end
+	if #pts < 2 then
+		terr(st.name .. " reinjection impossible : aucun point restant")
+		return
+	end
+	g:getController():setTask({ id = 'Mission', params = { route = { points = pts } } })
+	st.activePts = {}
+	for i, q in ipairs(pts) do st.activePts[i] = { x = q.x or 0, y = q.y or 0 } end
+	st.activeLand = #pts
+	st.lastPassed = 1
+	addOrder(st, "setTask route du .miz reinjectee (position actuelle + points " .. table.concat(list, ",") .. ") (" .. why .. ")")
+	scheduleCheck(st, "reinjection")
+end
+
+--E3 : le plan GCI est repose en vol (position actuelle avec les options du W1, W3 avec orbite, Land)
+local function sendGciInFlight(st, leader, why)
+	if not st.airdromeId then
+		terr(st.name .. " plan GCI en vol impossible : airdromeId inconnu")
+		return
+	end
+	local g = Group.getByName(st.name)
+	if not (g and g:isExist()) then
+		terr(st.name .. " plan GCI en vol impossible : groupe absent")
+		return
+	end
+	local now = timer.getTime()
+	local p = leader:getPoint()
+	local w3 = gciW3Point(st, now)
+	local plan = {
+		id = 'Mission',
+		params = {
+			route = {
+				points = {
+					[1] = {
+						alt = p.y, action = "Turning Point", type = "Turning Point", alt_type = "BARO",
+						name = "test W1 vol", speed = taGciSpeed, ETA = now, ETA_locked = true, speed_locked = true,
+						x = p.x, y = p.z, formation_template = "",
+						task = gciW1Tasks(st, "W1 (plan repose en vol)"),
+					},
+					[2] = w3,
+					[3] = gciLandPoint(st, now),
+				},
+			},
+		},
+	}
+	g:getController():setTask(plan)
+	st.activePts = { { x = p.x, y = p.z }, { x = w3.x, y = w3.y }, { x = st.baseX, y = st.baseY } }
+	st.activeLand = 3
+	st.lastPassed = 1
+	addOrder(st, "setTask plan GCI repose en vol (position actuelle, W3, Land) (" .. why .. ")")
 end
 
 local function activateGroup(st)
@@ -594,6 +731,12 @@ local function onEventBody(event)
 			ur.landT = timer.getTime()
 			if role == 1 then onLeaderLanded(st) end
 		end
+	elseif id == world.event.S_EVENT_ENGINE_SHUTDOWN then
+		if ur.landAbs and not ur.engineOffAbs then
+			ur.engineOffAbs = abs
+			tlog("SOL " .. st.name .. " " .. roleName[role] .. " moteur coupe " .. math.floor(timer.getTime() - (ur.landT or timer.getTime()))
+				.. " s apres son atterrissage")
+		end
 	elseif id == world.event.S_EVENT_CRASH or id == world.event.S_EVENT_DEAD
 		or id == world.event.S_EVENT_PILOT_DEAD or id == world.event.S_EVENT_EJECTION
 		or id == world.event.S_EVENT_UNIT_LOST then
@@ -714,6 +857,29 @@ local function updatePassed(st, lp)
 	end
 end
 
+--avion pose : vitesse au sol et distance au point de reference de la base, toutes les taPosPeriod s
+local function groundLine(st, role, u, now)
+	local ur = st.u[role]
+	if now - (ur.lastPos or 0) < taPosPeriod then return end
+	ur.lastPos = now
+	local p = u:getPoint()
+	local v = u:getVelocity()
+	local spd = math.sqrt(v.x * v.x + v.z * v.z)
+	tlog(string.format("SOL %s %s vit=%.1f m/s base=%.2f km depuis atterrissage=%d s",
+		st.name, roleName[role], spd, dist2D(p.x, p.z, st.baseX, st.baseY) / 1000, math.floor(now - ur.landT)))
+end
+
+--suivi au sol termine : chaque avion pose a coupe son moteur, a disparu, ou taGroundFollow s sont passees
+local function groundDone(st, now)
+	for role = 1, 2 do
+		local ur = st.u[role]
+		if ur and ur.landT and ur.alive and not ur.engineOffAbs and now - ur.landT <= taGroundFollow then
+			return false
+		end
+	end
+	return true
+end
+
 local function tickGroup(st, now, abs)
 	if not st.activatedAt or st.finished then return end
 
@@ -743,6 +909,8 @@ local function tickGroup(st, now, abs)
 					ur.landT = now
 					tlog("EV ATTERRISSAGE " .. st.name .. " " .. roleName[role] .. " (constate par la boucle, pas d'evenement)")
 					if role == 1 then onLeaderLanded(st) end
+				elseif ur.landT and not ur.engineOffAbs and now - ur.landT <= taGroundFollow then
+					groundLine(st, role, u, now)
 				end
 			elseif ur.takeoffAbs and not ur.landAbs and not ur.deadAbs and not (role == 1 and st.leaderDespawned) then
 				ur.deadAbs = abs
@@ -755,18 +923,17 @@ local function tickGroup(st, now, abs)
 
 	--suivi apres verdict "perdu" : on regarde s'il finit par se poser
 	if st.verdict then
-		if st.kind == "perdu" and st.lostRole then
+		if st.kind == "perdu" and st.lostRole and not st.lostDone then
 			local lr = st.u[st.lostRole]
-			if lr.landAbs and not st.lateLandLogged then
-				st.lateLandLogged = true
+			if lr.landAbs then
+				st.lostDone = true
 				tlog("VERDICT " .. st.name .. " : " .. roleName[st.lostRole] .. " finalement POSE a " .. clock(lr.landAbs)
 					.. " (" .. math.floor(lr.landT - st.firstLandT) .. " s apres le premier atterrissage)")
-				st.finished = true
-			elseif lr.deadAbs and not st.lateLandLogged then
-				st.lateLandLogged = true
+			elseif lr.deadAbs then
+				st.lostDone = true
 				tlog("VERDICT " .. st.name .. " : " .. roleName[st.lostRole] .. " perdu finit detruit a " .. clock(lr.deadAbs))
-				st.finished = true
 			elseif now - st.verdictT > taFollowLost then
+				st.lostDone = true
 				tlog("VERDICT " .. st.name .. " : fin du suivi de l'avion perdu")
 				if taDestroyLost then
 					local u = getAiUnit(lr.name)
@@ -775,11 +942,11 @@ local function tickGroup(st, now, abs)
 						u:destroy()
 					end
 				end
-				st.finished = true
 			end
 		else
-			st.finished = true
+			st.lostDone = true
 		end
+		if st.lostDone and groundDone(st, now) then st.finished = true end
 		return
 	end
 
@@ -789,21 +956,45 @@ local function tickGroup(st, now, abs)
 		local lp = leader:getPoint()
 		updatePassed(st, lp)
 		local dBase = dist2D(lp.x, lp.z, st.baseX, st.baseY)
-		local m = st.mode
-		if m.switchDist and not st.switchDone and dBase >= m.switchDist then
+		local md = st.mode
+		if md.switchDist and not st.switchDone and dBase >= md.switchDist then
 			sendSwitch(st, "leader a " .. math.floor(dBase / 1000) .. " km de la base")
 		end
-		if m.setTaskDist and not st.setTaskDone and dBase >= m.setTaskDist then
+		if md.setTaskDist and not st.setTaskDone and dBase >= md.setTaskDist then
 			sendSetTaskRTB(st, leader, "leader a " .. math.floor(dBase / 1000) .. " km de la base")
 		end
 	end
-	if st.mode.switchAfterAir and not st.switchDone and st.planOk then
+	local m = st.mode
+	--DS : des que le leader est en l'air (le test n'est valable que si l'ailier est encore au sol)
+	if m.setTaskWingGround and not st.setTaskDone and leader and leader:inAir() then
+		local wu = st.u[2] and getAiUnit(st.u[2].name)
+		if wu and wu:inAir() then
+			sendSetTaskRTB(st, leader, "ATTENTION ailier deja en vol : test DS non valide")
+		else
+			sendSetTaskRTB(st, leader, "leader en vol, ailier encore au sol")
+		end
+	end
+	--ordres envoyes 90 s apres que tout le vol est en l'air (E2/G : Switch, R : reinjection, E3 : plan GCI en vol)
+	local afterAir = m.switchAfterAir or m.reinjectAfterAir or m.gciReposeAfterAir
+	if afterAir and not st.afterAirDone and (not m.gciPlan or st.planOk) then
 		if nAlive > 0 and nAir == nAlive and not st.allAirT then
 			st.allAirT = now
-			tlog("ETAT " .. st.name .. " tout le vol en l'air, SwitchWaypoint dans " .. taSwitchDelay .. " s")
+			tlog("ETAT " .. st.name .. " tout le vol en l'air, ordre dans " .. taSwitchDelay .. " s")
 		end
 		if st.allAirT and now - st.allAirT >= taSwitchDelay then
-			sendSwitch(st, taSwitchDelay .. " s apres que tout le vol est en l'air")
+			st.afterAirDone = true
+			local why = taSwitchDelay .. " s apres que tout le vol est en l'air"
+			if m.switchAfterAir then
+				sendSwitch(st, why)
+			elseif leader and leader:inAir() then
+				if m.reinjectAfterAir then
+					sendReinject(st, leader, why)
+				else
+					sendGciInFlight(st, leader, why)
+				end
+			else
+				terr(st.name .. " ordre +" .. taSwitchDelay .. " s non envoye : leader absent ou au sol")
+			end
 		end
 	end
 
@@ -851,12 +1042,30 @@ local function mainLoop()
 			if not okG then terr(name .. " boucle : " .. tostring(errG)) end
 			if not st.verdict then allDone = false end
 		end
+		local limitReached = taEndMission and testStart > 0 and now > testStart + taEndLimit
 		if not recapDone then
 			if allDone and #groupList > 0 then
 				writeRecap("tous les groupes ont un verdict")
+			elseif limitReached then
+				writeRecap("limite absolue de " .. math.floor(taEndLimit / 60) .. " min atteinte, recapitulatif partiel")
 			elseif lastActivation > 0 and now > lastActivation + taGiveUp + 60 then
 				writeRecap("delai maximum atteint")
 			end
+		end
+
+		--fin de mission automatique : flag taEndFlag (trigger "fin de mission" pose par ScriptsMod)
+		if taEndMission and recapDone and not endDone then
+			endDone = true
+			local delay = taEndDelay
+			if limitReached then delay = 5 end
+			tlog("FIN fin de mission dans " .. delay .. " s (flag " .. tostring(taEndFlag) .. ")")
+			timer.scheduleFunction(function()
+				local okF, errF = pcall(function()
+					trigger.action.setUserFlag(taEndFlag, true)
+					tlog("FIN flag " .. tostring(taEndFlag) .. " leve : fin de mission demandee")
+				end)
+				if not okF then terr("fin de mission : " .. tostring(errF)) end
+			end, nil, timer.getTime() + delay)
 		end
 	end)
 	if not ok then terr("boucle principale : " .. tostring(err)) end
@@ -901,6 +1110,8 @@ local function initBody()
 		return
 	end
 
+	testStart = timer.getTime()
+
 	--heures d'activation : les groupes d'une meme base a taBaseSpacing s d'intervalle
 	local slotByBase, baseOrder, nBases = {}, {}, 0
 	for _, name in ipairs(groupList) do
@@ -931,11 +1142,10 @@ local function initBody()
 	local present = {}
 	for _, name in ipairs(groupList) do present[groups[name].code] = true end
 	local missing = {}
-	for code, _ in pairs(modes) do
+	for _, code in ipairs(expectedCodes) do
 		if not present[code] then missing[#missing + 1] = code end
 	end
-	table.sort(missing)
-	if #missing > 0 then tlog("INIT codes sans groupe dans la mission : " .. table.concat(missing, ", ")) end
+	if #missing > 0 then tlog("INIT codes attendus absents de la mission : " .. table.concat(missing, ", ")) end
 
 	world.addEventHandler(taEventHandler)
 	timer.scheduleFunction(mainLoop, nil, timer.getTime() + taTick)

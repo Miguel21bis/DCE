@@ -5718,6 +5718,60 @@ local function HeliFinish(flight, f, p, sideName, group, groupName, groupRTB, is
 	end
 end
 
+--= = = = = = = =  = = = = = = = = = =  = = = = = = = = = =  ==  = = =
+-- Option IA 35 « échange de position dans la formation autorisé », posée sur le WP1
+-- des groupes 100 % IA de 2 avions ou plus (corrige l'ailier qui ne se pose pas).
+-- Pas pour les joueurs / clients, ni pour les tâches de soutien (liste FORMATION_SWAP_EXCLUDED).
+-- Appelée juste avant l'insertion du groupe dans la mission : le WP1 est alors définitif.
+local FORMATION_SWAP_EXCLUDED = {
+	["Refueling"] = true,
+	["AWACS"] = true,
+	["SAR"] = true,
+	["CSAR"] = true,
+	["Transport"] = true,
+	["Nothing"] = true,
+}
+
+local function AddFormationSwapOption(flight, f, group, isHumain)
+	if isHumain or flight[f].player or flight[f].client then return end
+	if FORMATION_SWAP_EXCLUDED[flight[f].task] then return end
+	if not group or not group.units or #group.units < 2 then return end
+	for _, u in ipairs(group.units) do
+		if u.skill == "Player" or u.skill == "Client" then return end
+	end
+
+	local wp1 = group.route and group.route.points and group.route.points[1]
+	if not (wp1 and wp1.task and wp1.task.params and wp1.task.params.tasks) then
+		AddLog("AtoFP formation swap: no task table on WP1 of " .. tostring(group.name))
+		return
+	end
+
+	local tasks = wp1.task.params.tasks
+	for _, t in ipairs(tasks) do		-- déjà présente : rien à faire
+		local a = t.params and t.params.action
+		if a and a.id == "Option" and a.params and a.params.name == 35 then return end
+	end
+
+	table.insert(tasks, {
+		["number"] = #tasks + 1,
+		["auto"] = false,
+		["id"] = "WrappedAction",
+		["enabled"] = true,
+		["name"] = "Allow formation position swap",
+		["params"] =
+		{
+			["action"] =
+			{
+				["id"] = "Option",
+				["params"] =
+				{
+					["value"] = true,
+					["name"] = 35,
+				},
+			},
+		},
+	})
+end
 
 -- Export vers ATO_FlightPlan.lua (dans l'ordre d'exécution)
 AtoFP.PrepBaseAndModules = PrepBaseAndModules
@@ -5745,8 +5799,10 @@ AtoFP.FlightInterceptAwacs = FlightInterceptAwacs
 AtoFP.FlightPedroSar = FlightPedroSar
 AtoFP.FlightStartAndCallsign = FlightStartAndCallsign
 AtoFP.FlightRecovery = FlightRecovery
-AtoFP.FlightInsertInMission = function(...)											-- hélicos : Custom_Altitude sur wp1 + journal, puis insertion d'origine
+AtoFP.FlightInsertInMission = function(...)											-- hélicos : Custom_Altitude sur wp1 + journal ; option 35 (formation) ; puis insertion d'origine
 	HeliFinish(...)
+	local flight, f, p, sideName, group, groupName, groupRTB, isHumain = ...
+	AddFormationSwapOption(flight, f, group, isHumain)
 	return FlightInsertInMission(...)
 end
 AtoFP.FlightTriggersAndDebug = FlightTriggersAndDebug

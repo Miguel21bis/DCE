@@ -22,7 +22,10 @@
 --   parking : plus aucun numero de parking impose a la recreation, la base place les avions (seul le nombre de places libres est teste)
 --   lancement d'un vol regroupe dans GCI_Launch (utilise aussi par la relance de test)
 --   vol avec un joueur : jamais recycle
--- 13/12/2026 : commandes de waypoint construites avec string.format("%q") (noms avec apostrophe) ; traces interceptPlanDeVol en debug seulement
+-- 19/12/2026 : retour a la version jouee avant la recherche du bug de l'ailier, plus :
+--   option 35 (echange de position dans la formation) au W1 du plan GCI, et par setOption apres le setTask (vols recycles compris)
+--   commandes de waypoint en string.format(%q) : un nom avec apostrophe ne casse plus la commande
+--   reglages de jeu normal pour le recyclage (1200 s, pas de relance de test)
 -------------------------------------------------------------------------------------------------------
 
 ControlTime = 0
@@ -183,37 +186,17 @@ end
 --   R3  = remise en file (avec ou sans destroy)  R4 = type d'apparition choisi                   R5 = groupe cree
 --   R6  = groupe disparu sans atterrissage note (abattu / detruit) : vol retire
 --   R0  = vol avec joueur : jamais recycle       M1 = plan d'interception pose sur le groupe      T1 = relance de test
---   R2d = avion encore en vol GCI_STRAGGLER_DELAY s apres l'atterrissage d'un autre : retire du jeu, compte comme pose
 -- Pour couper ces logs : GCI_RECYCLE_LOG = false (chaque appel rlog tient sur UNE ligne ; ne pas toucher a la fonction rlog)
 -- Les erreurs ("DCE_GCI_RECYCLE ERREUR" / "ABANDON") ne passent pas par rlog et restent toujours visibles.
 -- Pour couper tout le recyclage : GCI_RECYCLE = false (retour au comportement de l'etape 1)
 local GCI_RECYCLE = true
 local GCI_RECYCLE_LOG = true
 
--- >>> REGLAGES DE TEST : pour tester, RECYCLE_GROUND_DELAY = 300 et GCI_RECYCLE_TEST_LAUNCH = true
--- 14/12/2026 : retour aux reglages de jeu normal (log du 14/12 : Pack 12 relance 5 min 30 apres l'atterrissage du leader)
-local RECYCLE_GROUND_DELAY = 1200				--secondes entre le dernier atterrissage et la disponibilite du vol (jeu normal : 1200 = 20 min ; test : 300)
+-- >>> REGLAGES : jeu normal = RECYCLE_GROUND_DELAY = 1200 et GCI_RECYCLE_TEST_LAUNCH = false (test : 300 et true)
+local RECYCLE_GROUND_DELAY = 1200				--secondes entre le dernier atterrissage et la disponibilite du vol (jeu normal : 1200 = 20 min)
 local GCI_RECYCLE_TEST_LAUNCH = false			--TEST : un vol recycle est relance des qu'il est disponible, meme sans ennemi, vers sa derniere zone d'interception
 local GCI_RECYCLE_TEST_MAX = 2					--TEST : nombre max de relances de test par vol
 -- <<<
-
--- 13/12/2026 : contournement du bug DCS "ailier qui part tout droit quand le leader s'est pose".
--- Si un avion du vol s'est pose et que d'autres sont encore en vol GCI_STRAGGLER_DELAY s apres le dernier atterrissage,
--- ces avions sont retires du jeu (destroy) et comptes comme poses : le vol entier est ensuite recycle normalement
--- (groupe detruit et remis en file, avec tous ses avions). 0 = desactive.
-local GCI_STRAGGLER_DELAY = 300
-
--- 17/12/2026 (TEST) : un lancement GCI sur deux sans CustomIntercept, pour savoir d'ou vient l'ailier perdu.
--- lancements 1, 3, 5... : plan GCI seul (pas de CustomIntercept au W2), orbite W3 limitee a 300 s
--- lancements 2, 4, 6... : plan normal (CustomIntercept au W2)
--- false = jeu normal
-local GCI_TEST_ALTERNE = false			--17/12/2026 : test termine
-local gciTestCount = 0
-
--- 17/12/2026 (TEST) : plus de retour au bingo par DCS pour les intercepteurs (option RTB_ON_BINGO = false au W1)
--- false = jeu normal (RTB_ON_BINGO = 2 au W1)
-local GCI_TEST_SANS_BINGO = true
-local GCI_ORBIT_DURATION = 600				--17/12/2026 : duree de l'orbite au W3 (s), comptee a partir de l'arrivee au W3 (avant : jusqu'a +3600 s apres le lancement)
 
 local RECYCLE_AIR_ALT = 1500					--altitude (m au-dessus du sol) de l'apparition en l'air
 local RECYCLE_AIR_SPEED = 220					--vitesse (m/s) de l'apparition en l'air
@@ -435,7 +418,7 @@ local function recycleFlight(side_name, side, flight_name, flight, group, units,
 	local rec = {}
 	for k, v in pairs(flight) do
 		if k ~= "target" and k ~= "airborne" and k ~= "landedTime" and k ~= "noRecycle" and k ~= "spawnFails"
-			and k ~= "landed" and k ~= "lastLandTime" and k ~= "waitLog" and k ~= "waitKey" then
+			and k ~= "landed" and k ~= "lastLandTime" and k ~= "waitLog" then
 			rec[k] = v
 		end
 	end
@@ -484,7 +467,7 @@ local function recycleFlight(side_name, side, flight_name, flight, group, units,
 	end
 	local destroyTxt = "groupe deja supprime (despawn)"
 	if destroyed then destroyTxt = "groupe detruit" end
-	rlog("R3", flight_name .. " (" .. tostring(why) .. ") " .. destroyTxt .. ", " .. nAlive .. " avion(s) [" .. namesList(alive) .. "] remis en " .. queue .. " de " .. tostring(flight.baseName) .. ", disponible dans " .. math.max(0, math.floor(release - current_time)) .. " s")
+	rlog("R3", flight_name .. " (" .. tostring(why) .. ") " .. destroyTxt .. ", " .. nAlive .. " avion(s) [" .. namesList(alive) .. "] remis en " .. queue .. " de " .. tostring(flight.baseName) .. ", disponible dans " .. math.floor(release - current_time) .. " s")
 	return true
 end
 
@@ -518,29 +501,9 @@ local function recycleWatch(side_name, side, flight_name, flight, group, units, 
 			flight.landedTime = nil
 			rlog("R2b", flight_name .. " a redecolle, compte a rebours annule")
 		end
-		if flight.landed and next(flight.landed) then
-			--log seulement quand la situation change (avant : la meme ligne toutes les 2 min)
-			local key = nAir .. "|" .. namesList(flight.landed)
-			if flight.waitKey ~= key then
-				flight.waitKey = key
-				rlog("R2w", flight_name .. " pose(s) : [" .. namesList(flight.landed) .. "], encore " .. nAir .. " avion(s) en vol : on attend")
-			end
-
-			--13/12/2026 : avions restes en vol trop longtemps apres l'atterrissage d'un autre : retires et comptes comme poses
-			local lastLand = flight.lastLandTime or current_time
-			if GCI_STRAGGLER_DELAY > 0 and lastLand + GCI_STRAGGLER_DELAY < current_time then
-				for i = 1, #units do
-					local u = units[i]
-					if u and u:isExist() and u:inAir() then
-						local uName = u:getName()
-						flight.landed[uName] = true
-						rlog("R2d", flight_name .. " : " .. tostring(uName) .. " encore en vol " .. math.floor(current_time - lastLand)
-							.. " s apres le dernier atterrissage : retire du jeu, compte comme pose")
-						u:destroy()
-					end
-				end
-				--les avions retires comptent comme poses maintenant : le delai au sol n'est pas relance, le vol se recycle au cycle suivant
-			end
+		if flight.landed and next(flight.landed) and (not flight.waitLog or flight.waitLog + 120 < current_time) then
+			flight.waitLog = current_time
+			rlog("R2w", flight_name .. " pose(s) : [" .. namesList(flight.landed) .. "], encore " .. nAir .. " avion(s) en vol : on attend")
 		end
 		return
 	end
@@ -696,27 +659,6 @@ local function GCI_Launch(friendSideName, base_name, base, flight_n, flightInter
 		local pointC = GetOffsetPoint( tgtPoint, bearing, distBaseTarget)
 		local alt_C = land.getHeight({ x = pointC.x, y = pointC.y }) + 1000				--[GCI-3] cale sur le relief
 
-		--17/12/2026 (TEST) : un lancement sur deux sans CustomIntercept
-		local testSansCint = false
-		if GCI_TEST_ALTERNE then
-			gciTestCount = gciTestCount + 1
-			testSansCint = (gciTestCount % 2 == 1)
-		end
-		local cintCommand
-		if testSansCint then
-			cintCommand = string.format("env.info(%q)", "DCE_GCI_TEST " .. tostring(selectInterName) .. " : W2 atteint, sans CustomIntercept")
-		else
-			cintCommand = string.format(
-				"CustomIntercept(%q, %q, %q, %s, %s, %s)", -- %q : noms avec apostrophe acceptes
-				tostring(target_name),
-				tostring(selectInterName),
-				tostring(friendSideName),
-				tostring(speed or 0),
-				tostring(pointC.x or 0),
-				tostring(pointC.y or 0)
-			)
-		end
-
 		local planDeVol = {													--define mission for interceptor group
 			id = 'Mission',
 			params = {
@@ -750,7 +692,7 @@ local function GCI_Launch(friendSideName, base_name, base, flight_n, flightInter
 													["id"] = "Script",
 													["params"] =
 													{
-														["command"] = string.format("if campL and campL.debug then env.info(%q) end", "DCE_interceptPlanDeVol W1 A " .. tostring(selectInterName)), -- %q + debug seulement
+														["command"] = string.format("env.info(%q)", "DCE_interceptPlanDeVol W1 A " .. tostring(selectInterName)), -- %q : nom protege
 													},
 												},
 											},
@@ -788,8 +730,27 @@ local function GCI_Launch(friendSideName, base_name, base, flight_n, flightInter
 													["id"] = "Option",
 													["params"] =
 													{
-														["value"] = (not GCI_TEST_SANS_BINGO) and 2 or false,	--17/12/2026 (TEST) : false = pas de RTB au bingo
+														["value"] = 2,
 														["name"] = 6,
+													},
+												},
+											},
+										},
+										[4] = {	-- 19/12/2026 : sans cette option, l'ailier peut partir tout droit apres l'atterrissage du leader (tests du 17 au 19/12)
+											["number"] = 5,
+											["auto"] = false,
+											["id"] = "WrappedAction",
+											["name"] = "autoriser l'echange de position dans la formation",
+											["enabled"] = true,
+											["params"] =
+											{
+												["action"] =
+												{
+													["id"] = "Option",
+													["params"] =
+													{
+														["value"] = true,
+														["name"] = 35,
 													},
 												},
 											},
@@ -835,7 +796,7 @@ local function GCI_Launch(friendSideName, base_name, base, flight_n, flightInter
 													["id"] = "Script",
 													["params"] =
 													{
-														["command"] = string.format("if campL and campL.debug then env.info(%q) end", "DCE_interceptPlanDeVol W2 A " .. tostring(selectInterName)), -- %q + debug seulement
+														["command"] = string.format("env.info(%q)", "DCE_interceptPlanDeVol W2 A " .. tostring(selectInterName)), -- %q : nom protege
 													},
 												},
 											},
@@ -851,7 +812,15 @@ local function GCI_Launch(friendSideName, base_name, base, flight_n, flightInter
 												["action"] = {
 													["id"] = "Script",
 													["params"] = {
-														["command"] = cintCommand,		--17/12/2026 : CustomIntercept, ou log seul en mode test
+														["command"] = string.format(
+															"CustomIntercept(%q, %q, %q, %s, %s, %s)",	-- 19/12/2026 : %q, un nom avec apostrophe ne casse plus la commande
+															tostring(target_name),
+															tostring(selectInterName),
+															tostring(friendSideName),
+															tostring(speed or 0),
+															tostring(pointC.x or 0),
+															tostring(pointC.y or 0)
+														),
 													},
 												},
 											},
@@ -870,7 +839,7 @@ local function GCI_Launch(friendSideName, base_name, base, flight_n, flightInter
 													["id"] = "Script",
 													["params"] =
 													{
-														["command"] = string.format("if campL and campL.debug then env.info(%q) end", "DCE_interceptPlanDeVol W2 C " .. tostring(selectInterName)), -- %q + debug seulement
+														["command"] = string.format("env.info(%q)", "DCE_interceptPlanDeVol W2 C " .. tostring(selectInterName)), -- %q : nom protege
 													},
 												},
 											},
@@ -910,7 +879,7 @@ local function GCI_Launch(friendSideName, base_name, base, flight_n, flightInter
 													["id"] = "Script",
 													["params"] =
 													{
-														["command"] = string.format("if campL and campL.debug then env.info(%q) end", "DCE_interceptPlanDeVol W3 D " .. tostring(selectInterName)), -- %q + debug seulement
+														["command"] = string.format("env.info(%q)", "DCE_interceptPlanDeVol W3 D " .. tostring(selectInterName)), -- %q : nom protege
 
 													},
 												},
@@ -950,7 +919,7 @@ local function GCI_Launch(friendSideName, base_name, base, flight_n, flightInter
 													},
 												},
 												["stopCondition"] = {
-													["duration"] = testSansCint and 300 or GCI_ORBIT_DURATION,	--17/12/2026 : duree comptee a partir du debut de l'orbite
+													["time"] = current_time + 3600,
 												}
 											}
 										},
@@ -995,10 +964,10 @@ local function GCI_Launch(friendSideName, base_name, base, flight_n, flightInter
 		end
 
 		Controller.setTask(ctr, planDeVol)															--activate task with mission for interceptor group
+		-- 19/12/2026 : option 35 (echange de position dans la formation), aussi pour un vol recycle (recycleBuildData vide les taches de la route)
+		local okOpt, errOpt = pcall(function() ctr:setOption(35, true) end)
+		if not okOpt then env.info("DCE_GCI ERREUR option 35 " .. tostring(selectInterName) .. " : " .. tostring(errOpt)) end
 		rlog("M1", selectInterName .. " plan d'interception pose (essai " .. assignAttempts .. ", cible " .. tostring(target_name) .. ", cap " .. tostring(bearing) .. ")")
-		if GCI_TEST_ALTERNE then
-			env.info("DCE_GCI_TEST " .. tostring(selectInterName) .. " lancement " .. gciTestCount .. " : " .. (testSansCint and "SANS CustomIntercept (plan GCI seul, orbite 300 s)" or "AVEC CustomIntercept (RTB immediat si CINT_TEST_RTB_IMMEDIAT)"))
-		end
 
 		if campL and campL.debug and io then															--[AUDIT-6] io teste avant utilisation
 			--export custom mission log
