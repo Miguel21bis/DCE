@@ -900,6 +900,15 @@ Data_divers = {
 		hCruise = 9144,
 	},
 
+	["A-7E-Corsair-II"] = 	{				--Mod
+		instrumentUnits = "imperial",
+		requiredModules = true,						--itsModule
+		moduleName = "A-7E-Corsair-II",					--self_ID 
+		folderModName = "A-7E-Corsair-II",
+		vCruise = 245,		--TODO a confirmer
+		hCruise = 5486.4,
+	},
+
 	["vwv_crusader"] = 	{				--Mod
 		instrumentUnits = "imperial",
 		requiredModules = true,						--itsModule
@@ -984,6 +993,15 @@ Data_divers = {
 		hCruise = 6000,
 	},
 	
+	
+	["A-37B-Dragonfly"] = 	{							--name, next to DisplayName
+		instrumentUnits = "imperial",
+		moduleName = "A-37B-Dragonfly",		--self_ID 
+		folderModName = "A-37B-Dragonfly",
+		playable = false,
+		vCruise = 125,						--V_opt
+		hCruise = 6000,
+	},
 
 	["MQ-9 Reaper"] = 	{
 		instrumentUnits = "imperial",
@@ -3911,31 +3929,133 @@ local function extractFailuresA2(aircraft)
 end
 
 
+-- ===================================== BLOC A : make_stub + nettoyage =================================
+
+-- Valeur "joker" du bac a sable : tout champ inconnu d'un mod devient un stub (appelable, indexable).
+local stubMeta = {}
+
 local function make_stub()
-    local t = {}
-
-    local mt = {
-        __index = function(self, k)
-            local v = make_stub()
-            rawset(self, k, v)
-            return v
-        end,
-
-        __call = function(...)
-            return make_stub()
-        end
-    }
-
-    return setmetatable(t, mt)
+    return setmetatable({}, stubMeta)
 end
 
+-- texte d'un stub dans une concatenation (un chemin construit avec un stub sera simplement illisible, et note dans le log)
+local function stubText(x)
+    if type(x) == "table" and getmetatable(x) == stubMeta then return "<stub>" end
+    return tostring(x)
+end
+
+local function isStub(x)
+    return type(x) == "table" and getmetatable(x) == stubMeta
+end
+
+stubMeta.__index = function(self, k)
+    -- cles numeriques : seule la 1 existe, sinon ipairs(stub) ne se terminerait jamais
+    if type(k) == "number" and k ~= 1 then return nil end
+    local v = make_stub()
+    rawset(self, k, v)
+    return v
+end
+stubMeta.__call     = function() return make_stub() end
+stubMeta.__concat   = function(a, b) return stubText(a) .. stubText(b) end
+stubMeta.__tostring = function() return "<stub>" end
+stubMeta.__add      = function() return make_stub() end
+stubMeta.__sub      = function() return make_stub() end
+stubMeta.__mul      = function() return make_stub() end
+stubMeta.__div      = function() return make_stub() end
+stubMeta.__mod      = function() return make_stub() end
+stubMeta.__pow      = function() return make_stub() end
+stubMeta.__unm      = function() return make_stub() end
+stubMeta.__lt       = function() return false end
+stubMeta.__le       = function() return false end
 
 
--- --rempli le reste des variables en allant chercher elle meme dans le bon repertoire mod
--- --si la table possede dataDiscovery = true
--- --exemple, si dans planeData, il y a moduleName = "h60_a37_dragonfly",		--self_ID 
--- -- le chemin : C:\Users\miguel\Saved Games\DCS\Mods\aircraft\h60_a37_dragonfly
--- --donc camp.path..\DCS\Mods\aircraft\h60_a37_dragonfly
+-- ---------- nettoyage des valeurs venues du bac a sable ----------
+
+-- copie profonde sans aucun stub (ni valeur, ni cle) ; flag.had passe a true si un stub a ete rencontre
+local function stripStubs(v, seen, flag, depth)
+    if isStub(v) then flag.had = true; return nil end
+    if type(v) ~= "table" then return v end
+    if depth > 8 then return nil end
+    if seen[v] then return seen[v] end
+    local out = {}
+    seen[v] = out
+    for k, val in pairs(v) do
+        if isStub(k) then
+            flag.had = true
+        else
+            local c = stripStubs(val, seen, flag, depth + 1)
+            if c ~= nil then out[k] = c end
+        end
+    end
+    return out
+end
+
+-- cles entieres d'une table, triees (une copie nettoyee peut avoir des trous, ipairs s'arreterait)
+local function sortedIntKeys(t)
+    local keys = {}
+    for k in pairs(t) do
+        if type(k) == "number" then keys[#keys + 1] = k end
+    end
+    table.sort(keys)
+    return keys
+end
+
+-- liste de Tasks : renvoyee telle quelle si aucun stub dedans, sinon copie sans les stubs (nil si plus rien)
+local function cleanTasks(list)
+    if type(list) ~= "table" or isStub(list) then return nil end
+    local hasStub = false
+    for _, t in ipairs(list) do
+        if isStub(t) then hasStub = true; break end
+    end
+    if not hasStub then return list end
+    local out = {}
+    for _, t in ipairs(list) do
+        if not isStub(t) then out[#out + 1] = t end
+    end
+    if #out == 0 then return nil end
+    return out
+end
+
+-- HumanRadio : tel quel si aucun stub ; sinon copie nettoyee, gardee seulement si min/max sont de vrais nombres
+local function cleanHumanRadio(r)
+    if type(r) ~= "table" or isStub(r) then return nil end
+    local flag = { had = false }
+    local c = stripStubs(r, {}, flag, 0)
+    if not flag.had then return r end
+    if type(c) == "table" and type(c.minFrequency) == "number" and type(c.maxFrequency) == "number" then
+        return c
+    end
+    return nil
+end
+
+-- panelRadio : tel quel si aucun stub ; sinon copie nettoyee, ne garde que les radios ayant au moins une plage min/max numerique
+local function cleanPanelRadio(p)
+    if type(p) ~= "table" or isStub(p) then return nil end
+    local flag = { had = false }
+    local c = stripStubs(p, {}, flag, 0)
+    if not flag.had then return p end
+    if type(c) ~= "table" then return nil end
+
+    local out = {}
+    for _, i in ipairs(sortedIntKeys(c)) do
+        local radio = c[i]
+        if type(radio) == "table" and type(radio.range) == "table" then
+            local ranges = {}
+            for _, j in ipairs(sortedIntKeys(radio.range)) do
+                local r = radio.range[j]
+                if type(r) == "table" and type(r.min) == "number" and type(r.max) == "number" then
+                    ranges[#ranges + 1] = r
+                end
+            end
+            if #ranges > 0 then
+                radio.range = ranges
+                out[#out + 1] = radio
+            end
+        end
+    end
+    if #out == 0 then return nil end
+    return out
+end
 
 local function getDcsRootFromExe()
     if not arg or type(arg[-1]) ~= "string" then
@@ -3952,6 +4072,8 @@ end
 
 
 
+-- ===================================== BLOC B : fonction =============================================
+
 -- Appel sans argument : comportement historique (modules de la campagne uniquement).
 -- Appel avec opts (utilisé par DCEM_Function) :
 --   opts.allModules      = true  -> tous les modules de Data_divers qui ont un folderModName
@@ -3960,9 +4082,10 @@ end
 --   opts.pathDCS         = "C:/.../DCS World/"      (sinon pathDCS env, exe luae, camp.path_dcs)
 --   opts.pathSavedGames  = "C:/.../Saved Games/DCS/" (sinon pathSavedGames env, camp.path)
 --   opts.stats           = {}    -> rempli : dcsRoot, savedGames, scanned, files, missing
---   opts.detail          = {}    -> rempli : detail[planeType] = texte de diagnostic (chemin, fichier lu, avions trouvés)
+--   opts.detail          = {}    -> rempli : detail[planeType] = texte de diagnostic (chemin, fichier lu, avions trouvés, erreurs)
 --   opts.tasksInfo       = {}    -> rempli : tasksInfo[planeType] = { fileRead, found, err, tasks }
 --                                   tasks = copie de la liste Tasks de l'entry.lua (nil si l'avion n'en déclare pas).
+--                                   err contient maintenant aussi les erreurs des dofile du mod (fichier:ligne: message).
 --                                   Ne modifie JAMAIS Data_divers.Tasks (contrairement à l'appel sans radioOnly) :
 --                                   permet à DCEM_Function de lire les Tasks de tous les modules sans effet de bord.
 function DataCompilation_DataDiscoveryA2(opts)
@@ -3973,6 +4096,8 @@ function DataCompilation_DataDiscoveryA2(opts)
 	local stats      = opts.stats
 	local detail     = opts.detail
 	local tasksInfo  = opts.tasksInfo
+
+	local sandboxMaxInstr = 20000000		-- garde-fou : au-delà, le script du mod est interrompu (boucle infinie probable)
 
 	local function log(msg)
 		if type(AddLog) == "function" then AddLog(msg) end
@@ -4006,6 +4131,26 @@ function DataCompilation_DataDiscoveryA2(opts)
 			return f
 		end
 		return loadfile(path, "t", env)
+	end
+
+	-- exécute une fonction du mod avec un garde-fou d'instructions ; renvoie ok, résultat-ou-message d'erreur
+	-- (le message d'erreur Lua contient déjà "fichier:ligne:")
+	local function runGuarded(fn)
+		local canHook = (type(debug) == "table" and type(debug.sethook) == "function" and type(debug.gethook) == "function")
+		local oldHook, oldMask, oldCount
+		if canHook then
+			oldHook, oldMask, oldCount = debug.gethook()
+			debug.sethook(function()
+				error("sandbox: limite d'instructions depassee (boucle infinie ?)", 0)
+			end, "", sandboxMaxInstr)
+		end
+
+		local ok, res = pcall(fn)
+
+		if canHook then
+			if oldHook then debug.sethook(oldHook, oldMask, oldCount) else debug.sethook() end
+		end
+		return ok, res
 	end
 
 	-- plusieurs types d'avion partagent le même entry.lua (F14, A-10, L-39 ...) :
@@ -4129,24 +4274,51 @@ function DataCompilation_DataDiscoveryA2(opts)
 			return task
 		end
 
+		-- journal de ce module : erreurs de l'entry.lua et de tous ses dofile
+		local info = { loaded = false, err = nil, dofileErrors = {} }
+
+		local function noteDofileError(msg)
+			local list = info.dofileErrors
+			if #list < 20 then list[#list + 1] = msg end
+			log("DataDiscoveryA2 [" .. tostring(planeType) .. "] dofile: " .. msg)
+		end
+
 		-- add_aircraft DOIT rester réel
 		local collected = {}
 		env.add_aircraft = function(def)
 			if type(def) ~= "table" then
 				return
 			end
+			-- avion construit sur un stub (fichier de base introuvable) : on le recopie en table normale,
+			-- seuls les vrais champs posés par le mod restent (un champ absent vaut nil, pas un stub)
+			if isStub(def) then
+				local plain = {}
+				for k, v in pairs(def) do
+					if not isStub(k) and not isStub(v) then plain[k] = v end
+				end
+				def = plain
+				info.recovered = (info.recovered or 0) + 1
+				log("DataDiscoveryA2 ["..tostring(planeType).."] avion '"..tostring(plain.Name).."' recupere partiellement (fichier(s) de base introuvable(s))")
+			end
 			table.insert(collected, def)
 		end
 
-		-- dofile sandboxé
+		-- dofile sandboxé : en cas d'échec l'erreur est notée et un STUB est renvoyé (et non nil),
+		-- pour qu'un fichier sans intérêt pour DCE n'empêche pas de lire le reste du mod
 		env.dofile = function(path)
-			local f = loadWithEnv(path, env)
-			if not f then
-				return nil
+			if type(path) ~= "string" then
+				noteDofileError("chemin invalide (" .. stubText(path) .. ")")
+				return make_stub()
 			end
-			local ok, res = pcall(f)
+			local f, loadErr = loadWithEnv(path, env)
+			if not f then
+				noteDofileError("illisible: " .. tostring(loadErr))
+				return make_stub()
+			end
+			local ok, res = runGuarded(f)
 			if not ok then
-				return nil
+				noteDofileError(tostring(res))
+				return make_stub()
 			end
 			return res
 		end
@@ -4161,10 +4333,9 @@ function DataCompilation_DataDiscoveryA2(opts)
 		})
 
 		-- chargement entry.lua
-		local info = { loaded = false, err = nil }
 		local chunk, loadErr = loadWithEnv(fullPath, env)
 		if chunk then
-			local ok, err = pcall(chunk)
+			local ok, err = runGuarded(chunk)
 			info.loaded = true
 			if not ok then
 				info.err = tostring(err)
@@ -4175,6 +4346,19 @@ function DataCompilation_DataDiscoveryA2(opts)
 			info.err = tostring(loadErr)
 			log("ERROR: entry.lua not found for "..tostring(planeType).." at path: "..tostring(fullPath))
 			if stats then stats.missing = stats.missing + 1 end
+		end
+
+		-- les erreurs des dofile sont ajoutées au message (visible dans tasksInfo / detail)
+		if #info.dofileErrors > 0 then
+			local txt = "dofile: " .. table.concat(info.dofileErrors, " ; ")
+			if #txt > 1500 then txt = string.sub(txt, 1, 1500) .. "..." end
+			info.err = info.err and (info.err .. " | " .. txt) or txt
+		end
+
+		-- entry lu sans aucune erreur mais aucun avion déclaré : à signaler aussi
+		if info.loaded and #collected == 0 and not info.err then
+			info.err = "entry.lua lu sans erreur mais add_aircraft jamais appele"
+			log("DataDiscoveryA2 ["..tostring(planeType).."] "..info.err)
 		end
 
 		-- même si entry.lua a échoué en cours de route, on garde les avions déjà déclarés
@@ -4256,24 +4440,28 @@ function DataCompilation_DataDiscoveryA2(opts)
 				if isWantedAircraft(aircraft, wanted) then
 					matched = true
 
-					if aircraft.Tasks and not radioOnly then
-						dst.Tasks = aircraft.Tasks
+					local tasksOk = cleanTasks(aircraft.Tasks)
+
+					if tasksOk and not radioOnly then
+						dst.Tasks = tasksOk
 					end
 
 					-- copie à plat de la liste (sans toucher à Data_divers), pour DCEM_Function
-					if tasksInfo and type(aircraft.Tasks) == "table" then
+					if tasksInfo and tasksOk then
 						foundTasks = {}
-						for _, t in ipairs(aircraft.Tasks) do
+						for _, t in ipairs(tasksOk) do
 							foundTasks[#foundTasks + 1] = t
 						end
 					end
 
-					if aircraft.HumanRadio then
-						dst.HumanRadio = aircraft.HumanRadio
+					local humanRadioOk = cleanHumanRadio(aircraft.HumanRadio)
+					if humanRadioOk then
+						dst.HumanRadio = humanRadioOk
 					end
 
-					if aircraft.panelRadio then
-						dst.panelRadio = aircraft.panelRadio
+					local panelRadioOk = cleanPanelRadio(aircraft.panelRadio)
+					if panelRadioOk then
+						dst.panelRadio = panelRadioOk
 					end
 
 					-- FAILURES
@@ -4338,8 +4526,6 @@ function DataCompilation_DataDiscoveryA2(opts)
 		end
 	end
 end
-
-
 
 
 

@@ -4,11 +4,13 @@
 
 
 if not versionDCE then versionDCE = {} end
-versionDCE["db_loadouts/db_loadouts_Mods.lua"] = "1.3.205"
+versionDCE["db_loadouts/db_loadouts_Mods.lua"] = "1.3.207"
 
 -- modification M66_a		add Runway Attack
 -- modification M65_a		add AirGroundAttackTask Mbot s file
 
+-- V207 - A-7E Corsair II Mod 
+-- V206 - A-37B Dragonfly Mod 
 -- V205 - F-8E Crusader Mod and F-111C update
 -- V204 - Mig-17F Fuel tanks
 -- V203 - F-111C update
@@ -414,7 +416,7 @@ db_loadouts = {
 				country = {
 					[1] = "USA",
 				},
-				attributes =  { "" },
+				attributes =  {},
 				code_loadout =  { "NAM" },
 				weaponType = "Rockets",
 				expend = "Auto",
@@ -455,7 +457,7 @@ db_loadouts = {
 				country = {
 					[1] = "USA",
 				},
-				attributes =  { "" },
+				attributes =  {},
 				code_loadout =  { "NAM" },
 				weaponType = "Rockets",
 				expend = "Auto",
@@ -501,7 +503,7 @@ db_loadouts = {
 				country = {
 					[1] = "USA",
 				},
-				attributes =  { "" },
+				attributes =  {},
 				code_loadout =  { "NAM" },
 				weaponType = "Rockets",
 				expend = "Auto",
@@ -548,7 +550,7 @@ db_loadouts = {
 				country = {
 					[1] = "USA",
 				},
-				attributes =  { "" },
+				attributes =  {"soft"},
 				code_loadout =  { "NAM" },
 				weaponType = "Bombs",
 				expend = "All",
@@ -636,9 +638,9 @@ db_loadouts = {
 				country = {
 					[1] = "USA",
 				},
-				attributes =  { "" },
+				attributes =  {"soft"},
 				code_loadout =  { "NAM" },
-				weaponType = "Bombs",
+				weaponType = "Rockets",
 				expend = "All",
 				night = true,
 				adverseWeather = true,
@@ -692,7 +694,7 @@ db_loadouts = {
 				country = {
 					[1] = "USA",
 				},
-				attributes =  { "" },
+				attributes =  {},
 				code_loadout =  { "NAM" },
 				weaponType = "Rockets",
 				expend = "Auto",
@@ -771,7 +773,7 @@ db_loadouts = {
 				country = {
 					[1] = "USA",
 				},
-				attributes =  { "" },
+				attributes =  {"soft"},
 				code_loadout =  { "NAM" },
 				weaponType = "Bombs",
 				expend = "All",
@@ -943,7 +945,7 @@ db_loadouts = {
 				country = {
 					[1] = "USA",
 				},
-				attributes =  { "" },
+				attributes =  {"soft"},
 				code_loadout =  { "NAM" },
 				weaponType = "Rockets",
 				expend = "Auto",
@@ -1159,7 +1161,7 @@ db_loadouts = {
 					Escort = true,
 					["Escort Jammer"] = true,
 				},
-				attributes =  { "Bridges", "Structure" },
+				attributes =  { "Bridge", "Structure" },
 				country = {
 					[1] = "USA",
 				},
@@ -2015,7 +2017,7 @@ db_loadouts = {
 	["vwv_mig21pfm"] = {
 		CAP = {
 			["NAM - AA CAP  AA-2B*2"] = {
-				attributes =  { "" },
+				attributes =  {},
 				code_loadout =  { "NAM" },
 				adverseWeather = true,
 				range = 500000,
@@ -2045,7 +2047,7 @@ db_loadouts = {
 				},
 			},
 			["NAM - AA CAP  AA-2B*4"] = {
-				attributes =  { "" },
+				attributes =  {},
 				code_loadout =  { "NAM" },
 				adverseWeather = true,
 				range = 500000,
@@ -2217,7 +2219,7 @@ db_loadouts = {
 	["vwv_mig21mf"] = {
 		CAP = {
 			["NAM - AA CAP  AA-2B*2"] = {
-				attributes =  { "" },
+				attributes =  {},
 				code_loadout =  { "NAM" },
 				adverseWeather = true,
 				range = 500000,
@@ -2247,7 +2249,7 @@ db_loadouts = {
 				},
 			},
 			["NAM - AA CAP  AA-2B*4"] = {
-				attributes =  { "" },
+				attributes =  {},
 				code_loadout =  { "NAM" },
 				adverseWeather = true,
 				range = 500000,
@@ -2669,7 +2671,7 @@ db_loadouts = {
 					Escort = true,
 					["Escort Jammer"] = true,
 				},
-				attributes =  { "Bridges", "Structure" },
+				attributes =  { "Bridge", "Structure" },
 				country = {
 					[1] = "USA",
 				},
@@ -2739,7 +2741,7 @@ db_loadouts = {
 					Escort = true,
 					["Escort Jammer"] = true,
 				},
-				attributes =  { "Bridges", "Structure" },
+				attributes =  { "Bridge", "Structure" },
 				country = {
 					[1] = "USA",
 				},
@@ -4825,6 +4827,866 @@ db_loadouts = {
 					fuel = 2467.5454273299,
 					flare = 30,
 					ammo_type = 1,
+					chaff = 30,
+					gun = 100,
+				},
+			},
+		},
+	},
+	["A-7E-Corsair-II"] = {
+		["SEAD"] = {
+			["NAM - A-7E - SEAD - Shrike*2 - Mk-20 Rockeye*2 - AIM-9D(J)*2 - FT*2"] = {
+				attributes =  { },
+				country = {
+					[1] = "USA",
+				},
+				code_loadout =  { "NAM" },
+				restrictedCondition = "restricted_loadoutnam3",      --restricted_loadoutnam3
+				attackType = "Dive",
+				adverseWeather = true,
+				range = 600000,
+				firepower = 1,
+				vCruise = 250,
+				sortie_rate = 6,
+				stores = {
+					pylons = {
+				[1] = {
+					["CLSID"] = "{LAU_34_AGM_45A}",
+					["num"] = 8,
+					["settings"] = {
+						["EAS_bypass_ctrl"] = 1,
+						["NFP_PRESID"] = "AGM_45",
+						["NFP_PRESVER"] = 1,
+						["NFP_rfgu_type"] = 1,
+						["rf_lower_limit_ctrl_Mk22Mod2"] = 4800000000,
+						["rf_upper_limit_ctrl_Mk22Mod2"] = 5200000000,
+						["smoke_marker"] = 0,
+					},
+				},
+				[2] = {
+					["CLSID"] = "{LAU_34_AGM_45A}",
+					["num"] = 1,
+					["settings"] = {
+						["EAS_bypass_ctrl"] = 1,
+						["NFP_PRESID"] = "AGM_45",
+						["NFP_PRESVER"] = 1,
+						["NFP_rfgu_type"] = 5,
+						["rf_lower_limit_ctrl_Mk25"] = 4000000000,
+						["rf_upper_limit_ctrl_Mk25"] = 6000000000,
+						["smoke_marker"] = 0,
+					},
+				},
+				[3] = {
+					["CLSID"] = "{HB_A6E_AERO1D}",
+					["num"] = 6,
+				},
+				[4] = {
+					["CLSID"] = "{HB_A6E_AERO1D}",
+					["num"] = 3,
+				},
+				[5] = {
+					["CLSID"] = "{A7E_SW_AIM-9D}",
+					["num"] = 5,
+				},
+				[6] = {
+					["CLSID"] = "{A7E_SW_AIM-9D}",
+					["num"] = 4,
+				},
+				[7] = {
+					["CLSID"] = "{ADD3FAE1-EBF6-4EF9-8EFC-B36B5DDF1E6B}",
+					["num"] = 7,
+					["settings"] = {
+						["NFP_PRESID"] = "MDRN_CC_A_Mk20",
+						["NFP_PRESVER"] = 2,
+						["NFP_fuze_type_nose"] = "Mk339Mod1",
+						["function_delay_ctrl_00_Mk339Mod1"] = 1.2,
+						["function_delay_ctrl_01_Mk339Mod1"] = 4,
+					},
+				},
+				[8] = {
+					["CLSID"] = "{ADD3FAE1-EBF6-4EF9-8EFC-B36B5DDF1E6B}",
+					["num"] = 2,
+					["settings"] = {
+						["NFP_PRESID"] = "MDRN_CC_A_Mk20",
+						["NFP_PRESVER"] = 2,
+						["NFP_fuze_type_nose"] = "Mk339Mod1",
+						["function_delay_ctrl_00_Mk339Mod1"] = 1.2,
+						["function_delay_ctrl_01_Mk339Mod1"] = 4,
+					},
+				},
+					},
+					fuel = 4552,
+					flare = 30,
+					chaff = 30,
+					gun = 100,
+				},
+			},
+		},
+		Strike = {
+			["NAM - A-7E - AG - Rocket Pod Zuni 4*4 - AIM-9D(J)*2 - FT*2"] = {
+				minscore = 0.3,
+				support = {
+					SEAD = true,
+					Escort = true,
+					["Escort Jammer"] = true,
+				},
+				attributes =  { "soft", "Parked Aircraft", "SAM" },
+				country = {
+					[1] = "USA",
+				},
+				code_loadout =  { "NAM" },
+				weaponType = "Rockets",
+				expend = "All",
+				night = true,
+				range = 600000,
+				firepower = 1,
+				vCruise = 250,
+				vAttack = 350,
+				hCruise = 4500,
+				hAttack = 4500,
+				LDSD = true,
+				sortie_rate = 6,
+				stores = {
+					pylons = {
+				[1] = {
+					["CLSID"] = "{F3EFE0AB-E91A-42D8-9CA2-B63C91ED570A}",
+					["num"] = 8,
+				},
+				[2] = {
+					["CLSID"] = "{F3EFE0AB-E91A-42D8-9CA2-B63C91ED570A}",
+					["num"] = 1,
+				},
+				[3] = {
+					["CLSID"] = "{HB_A6E_AERO1D}",
+					["num"] = 6,
+				},
+				[4] = {
+					["CLSID"] = "{HB_A6E_AERO1D}",
+					["num"] = 3,
+				},
+				[5] = {
+					["CLSID"] = "{A7E_SW_AIM-9D}",
+					["num"] = 5,
+				},
+				[6] = {
+					["CLSID"] = "{A7E_SW_AIM-9D}",
+					["num"] = 4,
+				},
+				[7] = {
+					["CLSID"] = "{F3EFE0AB-E91A-42D8-9CA2-B63C91ED570A}",
+					["num"] = 7,
+				},
+				[8] = {
+					["CLSID"] = "{F3EFE0AB-E91A-42D8-9CA2-B63C91ED570A}",
+					["num"] = 2,
+				},
+					},
+					fuel = 4552,
+					flare = 30,
+					chaff = 30,
+					gun = 100,
+				},
+			},
+			["NAM - A-7E - AG - Rocket Pod 19*4 - AIM-9D(J)*2 - FT*2"] = {
+				minscore = 0.3,
+				support = {
+					SEAD = true,
+					Escort = true,
+					["Escort Jammer"] = true,
+				},
+				attributes =  { "soft", "Parked Aircraft", "SAM" },
+				country = {
+					[1] = "USA",
+				},
+				code_loadout =  { "NAM" },
+				weaponType = "Rockets",
+				expend = "All",
+				night = true,
+				range = 600000,
+				firepower = 1,
+				vCruise = 250,
+				vAttack = 350,
+				hCruise = 4500,
+				hAttack = 4500,
+				LDSD = true,
+				sortie_rate = 6,
+				stores = {
+					pylons = {
+				[1] = {
+					["CLSID"] = "{LAU3_FFAR_MK5HEAT}",
+					["num"] = 8,
+				},
+				[2] = {
+					["CLSID"] = "{LAU3_FFAR_MK5HEAT}",
+					["num"] = 1,
+				},
+				[3] = {
+					["CLSID"] = "{HB_A6E_AERO1D}",
+					["num"] = 6,
+				},
+				[4] = {
+					["CLSID"] = "{HB_A6E_AERO1D}",
+					["num"] = 3,
+				},
+				[5] = {
+					["CLSID"] = "{A7E_SW_AIM-9D}",
+					["num"] = 5,
+				},
+				[6] = {
+					["CLSID"] = "{A7E_SW_AIM-9D}",
+					["num"] = 4,
+				},
+				[7] = {
+					["CLSID"] = "{LAU3_FFAR_MK5HEAT}",
+					["num"] = 7,
+				},
+				[8] = {
+					["CLSID"] = "{LAU3_FFAR_MK5HEAT}",
+					["num"] = 2,
+				},
+					},
+					fuel = 4552,
+					flare = 30,
+					chaff = 30,
+					gun = 100,
+				},
+			},
+			["NAM - A-7E - AG - Mk-82LD*12 - AIM-9D(J)*2 - FT*2"] = {
+				minscore = 0.3,
+				support = {
+					SEAD = true,
+					Escort = true,
+					["Escort Jammer"] = true,
+				},
+				attributes =  { "soft", "Parked Aircraft", "SAM" },
+				country = {
+					[1] = "USA",
+				},
+				code_loadout =  { "NAM" },
+				weaponType = "Bombs",
+				expend = "All",
+				night = true,
+				range = 600000,
+				firepower = 1,
+				vCruise = 250,
+				vAttack = 350,
+				hCruise = 4500,
+				hAttack = 4500,
+				sortie_rate = 6,
+				stores = {
+					pylons = {
+				[1] = {
+					["CLSID"] = "{A7E-3-MK82}",
+					["num"] = 8,
+					["settings"] = {
+						["00_prfx_arm_delay_ctrl_M904E4"] = 4,
+						["00_prfx_function_delay_ctrl_M904E4"] = 0,
+						["01_prfx_arm_delay_ctrl_M905"] = 4,
+						["01_prfx_function_delay_ctrl_M905"] = 0,
+						["NFP_PRESID"] = "MDRN_B_A_GPLD",
+						["NFP_PRESVER"] = 2,
+						["NFP_VIS_DrawArgNo_57"] = 0,
+						["NFP_fuze_type_nose"] = "M904E4",
+						["NFP_fuze_type_tail"] = "M905",
+					},
+				},
+				[2] = {
+					["CLSID"] = "{A7E-3-MK82}",
+					["num"] = 1,
+					["settings"] = {
+						["00_prfx_arm_delay_ctrl_M904E4"] = 4,
+						["00_prfx_function_delay_ctrl_M904E4"] = 0,
+						["01_prfx_arm_delay_ctrl_M905"] = 4,
+						["01_prfx_function_delay_ctrl_M905"] = 0,
+						["NFP_PRESID"] = "MDRN_B_A_GPLD",
+						["NFP_PRESVER"] = 2,
+						["NFP_VIS_DrawArgNo_57"] = 0,
+						["NFP_fuze_type_nose"] = "M904E4",
+						["NFP_fuze_type_tail"] = "M905",
+					},
+				},
+				[3] = {
+					["CLSID"] = "{A7E-3-MK82}",
+					["num"] = 7,
+					["settings"] = {
+						["00_prfx_arm_delay_ctrl_M904E4"] = 4,
+						["00_prfx_function_delay_ctrl_M904E4"] = 0,
+						["01_prfx_arm_delay_ctrl_M905"] = 4,
+						["01_prfx_function_delay_ctrl_M905"] = 0,
+						["NFP_PRESID"] = "MDRN_B_A_GPLD",
+						["NFP_PRESVER"] = 2,
+						["NFP_VIS_DrawArgNo_57"] = 0,
+						["NFP_fuze_type_nose"] = "M904E4",
+						["NFP_fuze_type_tail"] = "M905",
+					},
+				},
+				[4] = {
+					["CLSID"] = "{A7E-3-MK82}",
+					["num"] = 2,
+					["settings"] = {
+						["00_prfx_arm_delay_ctrl_M904E4"] = 4,
+						["00_prfx_function_delay_ctrl_M904E4"] = 0,
+						["01_prfx_arm_delay_ctrl_M905"] = 4,
+						["01_prfx_function_delay_ctrl_M905"] = 0,
+						["NFP_PRESID"] = "MDRN_B_A_GPLD",
+						["NFP_PRESVER"] = 2,
+						["NFP_VIS_DrawArgNo_57"] = 0,
+						["NFP_fuze_type_nose"] = "M904E4",
+						["NFP_fuze_type_tail"] = "M905",
+					},
+				},
+				[5] = {
+					["CLSID"] = "{HB_A6E_AERO1D}",
+					["num"] = 6,
+				},
+				[6] = {
+					["CLSID"] = "{HB_A6E_AERO1D}",
+					["num"] = 3,
+				},
+				[7] = {
+					["CLSID"] = "{A7E_SW_AIM-9D}",
+					["num"] = 5,
+				},
+				[8] = {
+					["CLSID"] = "{A7E_SW_AIM-9D}",
+					["num"] = 4,
+				},
+					},
+					fuel = 4552,
+					flare = 30,
+					chaff = 30,
+					gun = 100,
+				},
+			},
+			["NAM - A-7E - AG - Mk-83LD*8 - AIM-9D(J)*2 - FT*2"] = {
+				minscore = 0.3,
+				support = {
+					SEAD = true,
+					Escort = true,
+					["Escort Jammer"] = true,
+				},
+				attributes =  { "Bridge", "Structure" },
+				country = {
+					[1] = "USA",
+				},
+				code_loadout =  { "NAM" },
+				weaponType = "Bombs",
+				expend = "All",
+				night = true,
+				range = 600000,
+				firepower = 1,
+				vCruise = 250,
+				vAttack = 350,
+				hCruise = 4500,
+				hAttack = 4500,
+				sortie_rate = 6,
+				stores = {
+					pylons = {
+				[1] = {
+					["CLSID"] = "{A7E-2-MK83}",
+					["num"] = 8,
+					["settings"] = {
+						["00_prfx_arm_delay_ctrl_M904E4"] = 4,
+						["00_prfx_function_delay_ctrl_M904E4"] = 0,
+						["01_prfx_arm_delay_ctrl_M905"] = 4,
+						["01_prfx_function_delay_ctrl_M905"] = 0,
+						["NFP_PRESID"] = "MDRN_B_A_GPLD",
+						["NFP_PRESVER"] = 2,
+						["NFP_VIS_DrawArgNo_57"] = 0,
+						["NFP_fuze_type_nose"] = "M904E4",
+						["NFP_fuze_type_tail"] = "M905",
+					},
+				},
+				[2] = {
+					["CLSID"] = "{A7E-2-MK83}",
+					["num"] = 1,
+					["settings"] = {
+						["00_prfx_arm_delay_ctrl_M904E4"] = 4,
+						["00_prfx_function_delay_ctrl_M904E4"] = 0,
+						["01_prfx_arm_delay_ctrl_M905"] = 4,
+						["01_prfx_function_delay_ctrl_M905"] = 0,
+						["NFP_PRESID"] = "MDRN_B_A_GPLD",
+						["NFP_PRESVER"] = 2,
+						["NFP_VIS_DrawArgNo_57"] = 0,
+						["NFP_fuze_type_nose"] = "M904E4",
+						["NFP_fuze_type_tail"] = "M905",
+					},
+				},
+				[3] = {
+					["CLSID"] = "{A7E-2-MK83}",
+					["num"] = 7,
+					["settings"] = {
+						["00_prfx_arm_delay_ctrl_M904E4"] = 4,
+						["00_prfx_function_delay_ctrl_M904E4"] = 0,
+						["01_prfx_arm_delay_ctrl_M905"] = 4,
+						["01_prfx_function_delay_ctrl_M905"] = 0,
+						["NFP_PRESID"] = "MDRN_B_A_GPLD",
+						["NFP_PRESVER"] = 2,
+						["NFP_VIS_DrawArgNo_57"] = 0,
+						["NFP_fuze_type_nose"] = "M904E4",
+						["NFP_fuze_type_tail"] = "M905",
+					},
+				},
+				[4] = {
+					["CLSID"] = "{A7E-2-MK83}",
+					["num"] = 2,
+					["settings"] = {
+						["00_prfx_arm_delay_ctrl_M904E4"] = 4,
+						["00_prfx_function_delay_ctrl_M904E4"] = 0,
+						["01_prfx_arm_delay_ctrl_M905"] = 4,
+						["01_prfx_function_delay_ctrl_M905"] = 0,
+						["NFP_PRESID"] = "MDRN_B_A_GPLD",
+						["NFP_PRESVER"] = 2,
+						["NFP_VIS_DrawArgNo_57"] = 0,
+						["NFP_fuze_type_nose"] = "M904E4",
+						["NFP_fuze_type_tail"] = "M905",
+					},
+				},
+				[5] = {
+					["CLSID"] = "{HB_A6E_AERO1D}",
+					["num"] = 6,
+				},
+				[6] = {
+					["CLSID"] = "{HB_A6E_AERO1D}",
+					["num"] = 3,
+				},
+				[7] = {
+					["CLSID"] = "{A7E_SW_AIM-9D}",
+					["num"] = 5,
+				},
+				[8] = {
+					["CLSID"] = "{A7E_SW_AIM-9D}",
+					["num"] = 4,
+				},
+					},
+					fuel = 4552,
+					flare = 30,
+					chaff = 30,
+					gun = 100,
+				},
+			},
+			["NAM - A-7E - AG - Mk-84LD*4 - AIM-9D(J)*2 - FT*2"] = {
+				minscore = 0.3,
+				support = {
+					SEAD = true,
+					Escort = true,
+					["Escort Jammer"] = true,
+				},
+				attributes =  { "Bridge", "Structure" },
+				country = {
+					[1] = "USA",
+				},
+				code_loadout =  { "NAM" },
+				weaponType = "Bombs",
+				expend = "All",
+				range = 600000,
+				firepower = 1,
+				vCruise = 250,
+				vAttack = 350,
+				hCruise = 4500,
+				hAttack = 4500,
+				sortie_rate = 6,
+				stores = {
+					pylons = {
+				[1] = {
+					["CLSID"] = "{AB8B8299-F1CC-4359-89B5-2172E0CF4A5A}",
+					["num"] = 8,
+					["settings"] = {
+						["00_prfx_arm_delay_ctrl_M904E4"] = 4,
+						["00_prfx_function_delay_ctrl_M904E4"] = 0,
+						["01_prfx_arm_delay_ctrl_M905"] = 4,
+						["01_prfx_function_delay_ctrl_M905"] = 0,
+						["NFP_PRESID"] = "MDRN_B_A_GPLD",
+						["NFP_PRESVER"] = 2,
+						["NFP_VIS_DrawArgNo_57"] = 0,
+						["NFP_fuze_type_nose"] = "M904E4",
+						["NFP_fuze_type_tail"] = "M905",
+					},
+				},
+				[2] = {
+					["CLSID"] = "{AB8B8299-F1CC-4359-89B5-2172E0CF4A5A}",
+					["num"] = 1,
+					["settings"] = {
+						["00_prfx_arm_delay_ctrl_M904E4"] = 4,
+						["00_prfx_function_delay_ctrl_M904E4"] = 0,
+						["01_prfx_arm_delay_ctrl_M905"] = 4,
+						["01_prfx_function_delay_ctrl_M905"] = 0,
+						["NFP_PRESID"] = "MDRN_B_A_GPLD",
+						["NFP_PRESVER"] = 2,
+						["NFP_VIS_DrawArgNo_57"] = 0,
+						["NFP_fuze_type_nose"] = "M904E4",
+						["NFP_fuze_type_tail"] = "M905",
+					},
+				},
+				[3] = {
+					["CLSID"] = "{AB8B8299-F1CC-4359-89B5-2172E0CF4A5A}",
+					["num"] = 7,
+					["settings"] = {
+						["00_prfx_arm_delay_ctrl_M904E4"] = 4,
+						["00_prfx_function_delay_ctrl_M904E4"] = 0,
+						["01_prfx_arm_delay_ctrl_M905"] = 4,
+						["01_prfx_function_delay_ctrl_M905"] = 0,
+						["NFP_PRESID"] = "MDRN_B_A_GPLD",
+						["NFP_PRESVER"] = 2,
+						["NFP_VIS_DrawArgNo_57"] = 0,
+						["NFP_fuze_type_nose"] = "M904E4",
+						["NFP_fuze_type_tail"] = "M905",
+					},
+				},
+				[4] = {
+					["CLSID"] = "{AB8B8299-F1CC-4359-89B5-2172E0CF4A5A}",
+					["num"] = 2,
+					["settings"] = {
+						["00_prfx_arm_delay_ctrl_M904E4"] = 4,
+						["00_prfx_function_delay_ctrl_M904E4"] = 0,
+						["01_prfx_arm_delay_ctrl_M905"] = 4,
+						["01_prfx_function_delay_ctrl_M905"] = 0,
+						["NFP_PRESID"] = "MDRN_B_A_GPLD",
+						["NFP_PRESVER"] = 2,
+						["NFP_VIS_DrawArgNo_57"] = 0,
+						["NFP_fuze_type_nose"] = "M904E4",
+						["NFP_fuze_type_tail"] = "M905",
+					},
+				},
+				[5] = {
+					["CLSID"] = "{HB_A6E_AERO1D}",
+					["num"] = 6,
+				},
+				[6] = {
+					["CLSID"] = "{HB_A6E_AERO1D}",
+					["num"] = 3,
+				},
+				[7] = {
+					["CLSID"] = "{A7E_SW_AIM-9D}",
+					["num"] = 5,
+				},
+				[8] = {
+					["CLSID"] = "{A7E_SW_AIM-9D}",
+					["num"] = 4,
+				},
+					},
+					fuel = 4552,
+					flare = 30,
+					chaff = 30,
+					gun = 100,
+				},
+			},
+			["NAM - A-7E - AG - Mk-82 Snakeye*12 - AIM-9D(J)*2 - FT*2"] = {
+				minscore = 0.3,
+				support = {
+					SEAD = true,
+					Escort = true,
+					["Escort Jammer"] = true,
+				},
+				attributes =  { "soft", "Parked Aircraft", "SAM" },
+				country = {
+					[1] = "USA",
+				},
+				code_loadout =  { "NAM" },
+				weaponType = "Bombs",
+				expend = "All",
+				range = 600000,
+				firepower = 1,
+				vCruise = 250,
+				vAttack = 350,
+				hCruise = 4500,
+				hAttack = 100,
+				sortie_rate = 6,
+				stores = {
+					pylons = {
+				[1] = {
+					["CLSID"] = "{A7E-3-MK82SE}",
+					["num"] = 8,
+					["settings"] = {
+						["00_prfx_arm_delay_ctrl_M904E4"] = 4,
+						["00_prfx_function_delay_ctrl_M904E4"] = 0,
+						["01_prfx_arm_delay_ctrl_M905"] = 4,
+						["01_prfx_function_delay_ctrl_M905"] = 0,
+						["NFP_PRESID"] = "MDRN_B_A_GPHD",
+						["NFP_PRESVER"] = 2,
+						["NFP_VIS_DrawArgNo_57"] = 0,
+						["NFP_fuze_type_nose"] = "M904E4",
+						["NFP_fuze_type_tail"] = "M905",
+					},
+				},
+				[2] = {
+					["CLSID"] = "{A7E-3-MK82SE}",
+					["num"] = 1,
+					["settings"] = {
+						["00_prfx_arm_delay_ctrl_M904E4"] = 4,
+						["00_prfx_function_delay_ctrl_M904E4"] = 0,
+						["01_prfx_arm_delay_ctrl_M905"] = 4,
+						["01_prfx_function_delay_ctrl_M905"] = 0,
+						["NFP_PRESID"] = "MDRN_B_A_GPHD",
+						["NFP_PRESVER"] = 2,
+						["NFP_VIS_DrawArgNo_57"] = 0,
+						["NFP_fuze_type_nose"] = "M904E4",
+						["NFP_fuze_type_tail"] = "M905",
+					},
+				},
+				[3] = {
+					["CLSID"] = "{A7E-3-MK82SE}",
+					["num"] = 7,
+					["settings"] = {
+						["00_prfx_arm_delay_ctrl_M904E4"] = 4,
+						["00_prfx_function_delay_ctrl_M904E4"] = 0,
+						["01_prfx_arm_delay_ctrl_M905"] = 4,
+						["01_prfx_function_delay_ctrl_M905"] = 0,
+						["NFP_PRESID"] = "MDRN_B_A_GPHD",
+						["NFP_PRESVER"] = 2,
+						["NFP_VIS_DrawArgNo_57"] = 0,
+						["NFP_fuze_type_nose"] = "M904E4",
+						["NFP_fuze_type_tail"] = "M905",
+					},
+				},
+				[4] = {
+					["CLSID"] = "{A7E-3-MK82SE}",
+					["num"] = 2,
+					["settings"] = {
+						["00_prfx_arm_delay_ctrl_M904E4"] = 4,
+						["00_prfx_function_delay_ctrl_M904E4"] = 0,
+						["01_prfx_arm_delay_ctrl_M905"] = 4,
+						["01_prfx_function_delay_ctrl_M905"] = 0,
+						["NFP_PRESID"] = "MDRN_B_A_GPHD",
+						["NFP_PRESVER"] = 2,
+						["NFP_VIS_DrawArgNo_57"] = 0,
+						["NFP_fuze_type_nose"] = "M904E4",
+						["NFP_fuze_type_tail"] = "M905",
+					},
+				},
+				[5] = {
+					["CLSID"] = "{HB_A6E_AERO1D}",
+					["num"] = 6,
+				},
+				[6] = {
+					["CLSID"] = "{HB_A6E_AERO1D}",
+					["num"] = 3,
+				},
+				[7] = {
+					["CLSID"] = "{A7E_SW_AIM-9D}",
+					["num"] = 5,
+				},
+				[8] = {
+					["CLSID"] = "{A7E_SW_AIM-9D}",
+					["num"] = 4,
+				},
+					},
+					fuel = 4552,
+					flare = 30,
+					chaff = 30,
+					gun = 100,
+				},
+			},
+			["NAM - A-7E - AG - Mk-20 Rockeye*4 - AIM-9D(J)*2 - FT*2"] = {
+				minscore = 0.3,
+				support = {
+					SEAD = true,
+					Escort = true,
+					["Escort Jammer"] = true,
+				},
+				attributes =  { "soft", "Parked Aircraft", "SAM" },
+				restrictedCondition = "restricted_loadoutnam3",      --restricted_loadoutnam3
+				country = {
+					[1] = "USA",
+				},
+				code_loadout =  { "NAM" },
+				weaponType = "Bombs",
+				expend = "All",
+				night = true,
+				range = 600000,
+				firepower = 1,
+				vCruise = 250,
+				vAttack = 350,
+				hCruise = 4500,
+				hAttack = 4500,
+				sortie_rate = 6,
+				stores = {
+					pylons = {
+				[1] = {
+					["CLSID"] = "{ADD3FAE1-EBF6-4EF9-8EFC-B36B5DDF1E6B}",
+					["num"] = 8,
+					["settings"] = {
+						["NFP_PRESID"] = "MDRN_CC_A_Mk20",
+						["NFP_PRESVER"] = 2,
+						["NFP_fuze_type_nose"] = "Mk339Mod1",
+						["function_delay_ctrl_00_Mk339Mod1"] = 1.2,
+						["function_delay_ctrl_01_Mk339Mod1"] = 4,
+					},
+				},
+				[2] = {
+					["CLSID"] = "{ADD3FAE1-EBF6-4EF9-8EFC-B36B5DDF1E6B}",
+					["num"] = 1,
+					["settings"] = {
+						["NFP_PRESID"] = "MDRN_CC_A_Mk20",
+						["NFP_PRESVER"] = 2,
+						["NFP_fuze_type_nose"] = "Mk339Mod1",
+						["function_delay_ctrl_00_Mk339Mod1"] = 1.2,
+						["function_delay_ctrl_01_Mk339Mod1"] = 4,
+					},
+				},
+				[3] = {
+					["CLSID"] = "{ADD3FAE1-EBF6-4EF9-8EFC-B36B5DDF1E6B}",
+					["num"] = 7,
+					["settings"] = {
+						["NFP_PRESID"] = "MDRN_CC_A_Mk20",
+						["NFP_PRESVER"] = 2,
+						["NFP_fuze_type_nose"] = "Mk339Mod1",
+						["function_delay_ctrl_00_Mk339Mod1"] = 1.2,
+						["function_delay_ctrl_01_Mk339Mod1"] = 4,
+					},
+				},
+				[4] = {
+					["CLSID"] = "{ADD3FAE1-EBF6-4EF9-8EFC-B36B5DDF1E6B}",
+					["num"] = 2,
+					["settings"] = {
+						["NFP_PRESID"] = "MDRN_CC_A_Mk20",
+						["NFP_PRESVER"] = 2,
+						["NFP_fuze_type_nose"] = "Mk339Mod1",
+						["function_delay_ctrl_00_Mk339Mod1"] = 1.2,
+						["function_delay_ctrl_01_Mk339Mod1"] = 4,
+					},
+				},
+				[5] = {
+					["CLSID"] = "{HB_A6E_AERO1D}",
+					["num"] = 6,
+				},
+				[6] = {
+					["CLSID"] = "{HB_A6E_AERO1D}",
+					["num"] = 3,
+				},
+				[7] = {
+					["CLSID"] = "{A7E_SW_AIM-9D}",
+					["num"] = 5,
+				},
+				[8] = {
+					["CLSID"] = "{A7E_SW_AIM-9D}",
+					["num"] = 4,
+				},
+					},
+					fuel = 4552,
+					flare = 30,
+					chaff = 30,
+					gun = 100,
+				},
+			},			
+			["NAM - A-7E - AG - Walleye I*2 - AIM-9D(J)*2 - FT*2"] = {
+				minscore = 0.3,
+				support = {
+					Escort = true,
+					SEAD = true,
+				},
+				country = {
+					[1] = "USA",
+				},
+				attributes =  { "Bridge", "Structure" },
+				restrictedCondition = "restricted_loadoutnam3",      --restricted_loadoutnam3
+				code_loadout =  { "NAM" },
+				weaponType = "ASM",
+				expend = "Auto",
+				attackType = "Dive",
+				range = 600000,
+				firepower = 1,
+				vCruise = 250,
+				vAttack = 300,
+				hCruise = 4500,
+				hAttack = 4500,
+				standoff = 5000,
+				LDSD = true,
+				sortie_rate = 6,
+				stores = {
+					pylons = {
+				[1] = {
+					["CLSID"] = "{AGM_62_I}",
+					["num"] = 8,
+				},
+				[2] = {
+					["CLSID"] = "{AGM_62_I}",
+					["num"] = 1,
+				},
+				[3] = {
+					["CLSID"] = "{HB_A6E_AERO1D}",
+					["num"] = 6,
+				},
+				[4] = {
+					["CLSID"] = "{HB_A6E_AERO1D}",
+					["num"] = 3,
+				},
+				[5] = {
+					["CLSID"] = "{A7E_SW_AIM-9D}",
+					["num"] = 5,
+				},
+				[6] = {
+					["CLSID"] = "{A7E_SW_AIM-9D}",
+					["num"] = 4,
+				},
+					},
+					fuel = 4552,
+					flare = 30,
+					chaff = 30,
+					gun = 100,
+				},
+			},			
+			["NAM - A-7E - AG - AGM-65A Maverick*4 - AIM-9D(J)*2 - FT*2"] = {
+				minscore = 0.3,
+				support = {
+					Escort = true,
+					SEAD = true,
+				},
+				country = {
+					[1] = "USA",
+				},
+				attributes =  { "SAM", "soft" },
+				restrictedCondition = "restricted_loadoutnam4",      --restricted_loadoutnam4
+				code_loadout =  { "NAM" },
+				weaponType = "ASM",
+				expend = "Auto",
+				attackType = "Dive",
+				range = 600000,
+				firepower = 1,
+				vCruise = 250,
+				vAttack = 300,
+				hCruise = 4500,
+				hAttack = 4500,
+				standoff = 5000,
+				LDSD = true,
+				sortie_rate = 6,
+				stores = {
+					pylons = {
+				[1] = {
+					["CLSID"] = "LAU_117_AGM_65A",
+					["num"] = 8,
+				},
+				[2] = {
+					["CLSID"] = "LAU_117_AGM_65A",
+					["num"] = 1,
+				},
+				[3] = {
+					["CLSID"] = "{HB_A6E_AERO1D}",
+					["num"] = 6,
+				},
+				[4] = {
+					["CLSID"] = "{HB_A6E_AERO1D}",
+					["num"] = 3,
+				},
+				[5] = {
+					["CLSID"] = "{A7E_SW_AIM-9D}",
+					["num"] = 5,
+				},
+				[6] = {
+					["CLSID"] = "{A7E_SW_AIM-9D}",
+					["num"] = 4,
+				},
+				[7] = {
+					["CLSID"] = "LAU_117_AGM_65A",
+					["num"] = 7,
+				},
+				[8] = {
+					["CLSID"] = "LAU_117_AGM_65A",
+					["num"] = 2,
+				},
+					},
+					fuel = 4552,
+					flare = 30,
 					chaff = 30,
 					gun = 100,
 				},
@@ -8498,7 +9360,321 @@ db_loadouts = {
 				},
 			},
 		},	
-	},		
+	},
+	["A-37B-Dragonfly"] = {
+		Strike = {
+			["NAM - AG - Mk-82 Snakeyes*4 - FT*2"] = {
+				minscore = 0.3,
+				support = {
+					Escort = true,
+					SEAD = true,
+					["Escort Jammer"] = true,
+				},
+				country = {
+					[1] = "USA",
+				},
+				attributes =  { "soft" },
+				code_loadout =  { "NAM" },
+				weaponType = "Bombs",
+				expend = "All",
+				range = 500000,
+				firepower = 1,
+				vCruise = 245,
+				vAttack = 277.5,
+				hCruise = 4572,
+				hAttack = 100,
+				LDSD = true,
+				sortie_rate = 6,
+				stores = {
+					pylons = {
+				[1] = {
+					["CLSID"] = "{A37-Tank100-R3}",
+					["num"] = 7,
+				},
+				[2] = {
+					["CLSID"] = "{A37-Tank100-L3}",
+					["num"] = 2,
+				},
+				[3] = {
+					["CLSID"] = "{Mk82SNAKEYE}",
+					["num"] = 6,
+					["settings"] = {
+						["00_prfx_arm_delay_ctrl_M904E4"] = 4,
+						["00_prfx_function_delay_ctrl_M904E4"] = 0,
+						["01_prfx_arm_delay_ctrl_M905"] = 4,
+						["01_prfx_function_delay_ctrl_M905"] = 0,
+						["NFP_PRESID"] = "MDRN_B_A_GPHD",
+						["NFP_PRESVER"] = 2,
+						["NFP_VIS_DrawArgNo_57"] = 0,
+						["NFP_fuze_type_nose"] = "M904E4",
+						["NFP_fuze_type_tail"] = "M905",
+					},
+				},
+				[4] = {
+					["CLSID"] = "{Mk82SNAKEYE}",
+					["num"] = 3,
+					["settings"] = {
+						["00_prfx_arm_delay_ctrl_M904E4"] = 4,
+						["00_prfx_function_delay_ctrl_M904E4"] = 0,
+						["01_prfx_arm_delay_ctrl_M905"] = 4,
+						["01_prfx_function_delay_ctrl_M905"] = 0,
+						["NFP_PRESID"] = "MDRN_B_A_GPHD",
+						["NFP_PRESVER"] = 2,
+						["NFP_VIS_DrawArgNo_57"] = 0,
+						["NFP_fuze_type_nose"] = "M904E4",
+						["NFP_fuze_type_tail"] = "M905",
+					},
+				},
+				[5] = {
+					["CLSID"] = "{Mk82SNAKEYE}",
+					["num"] = 5,
+					["settings"] = {
+						["00_prfx_arm_delay_ctrl_M904E4"] = 4,
+						["00_prfx_function_delay_ctrl_M904E4"] = 0,
+						["01_prfx_arm_delay_ctrl_M905"] = 4,
+						["01_prfx_function_delay_ctrl_M905"] = 0,
+						["NFP_PRESID"] = "MDRN_B_A_GPHD",
+						["NFP_PRESVER"] = 2,
+						["NFP_VIS_DrawArgNo_57"] = 0,
+						["NFP_fuze_type_nose"] = "M904E4",
+						["NFP_fuze_type_tail"] = "M905",
+					},
+				},
+				[6] = {
+					["CLSID"] = "{Mk82SNAKEYE}",
+					["num"] = 4,
+					["settings"] = {
+						["00_prfx_arm_delay_ctrl_M904E4"] = 4,
+						["00_prfx_function_delay_ctrl_M904E4"] = 0,
+						["01_prfx_arm_delay_ctrl_M905"] = 4,
+						["01_prfx_function_delay_ctrl_M905"] = 0,
+						["NFP_PRESID"] = "MDRN_B_A_GPHD",
+						["NFP_PRESVER"] = 2,
+						["NFP_VIS_DrawArgNo_57"] = 0,
+						["NFP_fuze_type_nose"] = "M904E4",
+						["NFP_fuze_type_tail"] = "M905",
+					},
+				},
+					},
+					fuel = 1183,
+					flare = 20,
+					chaff = 0,
+					gun = 100,
+				},
+			},
+			["NAM - AG - Mk-81 Snakeyes*6 - FT*2"] = {
+				minscore = 0.3,
+				support = {
+					Escort = true,
+					SEAD = true,
+					["Escort Jammer"] = true,
+				},
+				country = {
+					[1] = "USA",
+				},
+				attributes =  { "soft" },
+				code_loadout =  { "NAM" },
+				weaponType = "Bombs",
+				expend = "All",
+				range = 500000,
+				firepower = 1,
+				vCruise = 245,
+				vAttack = 277.5,
+				hCruise = 4572,
+				hAttack = 100,
+				LDSD = true,
+				sortie_rate = 6,
+				stores = {
+					pylons = {
+				[1] = {
+					["CLSID"] = "{A37-Tank100-R3}",
+					["num"] = 7,
+				},
+				[2] = {
+					["CLSID"] = "{A37-Tank100-L3}",
+					["num"] = 2,
+				},
+				[3] = {
+					["CLSID"] = "{A37-MK81-SE}",
+					["num"] = 6,
+				},
+				[4] = {
+					["CLSID"] = "{A37-MK81-SE}",
+					["num"] = 3,
+				},
+				[5] = {
+					["CLSID"] = "{A37-MK81-SE}",
+					["num"] = 8,
+				},
+				[6] = {
+					["CLSID"] = "{A37-MK81-SE}",
+					["num"] = 1,
+				},
+				[7] = {
+					["CLSID"] = "{A37-MK81-SE}",
+					["num"] = 5,
+				},
+				[8] = {
+					["CLSID"] = "{A37-MK81-SE}",
+					["num"] = 4,
+				},
+					},
+					fuel = 1183,
+					flare = 20,
+					chaff = 0,
+					gun = 100,
+				},
+			},
+			["NAM - AG - Mk-20 Rockeyes*4 - FT*2"] = {
+				minscore = 0.3,
+				support = {
+					Escort = true,
+					SEAD = true,
+					["Escort Jammer"] = true,
+				},
+				country = {
+					[1] = "USA",
+				},
+				attributes =  { "soft" },
+				code_loadout =  { "NAM" },
+				weaponType = "Bombs",
+				expend = "All",
+				attackType = "Dive",
+				range = 500000,
+				firepower = 1,
+				vCruise = 245,
+				vAttack = 277.5,
+				hCruise = 5486.4,
+				hAttack = 4572,
+				LDSD = true,
+				sortie_rate = 6,
+				stores = {
+					pylons = {
+				[1] = {
+					["CLSID"] = "{ADD3FAE1-EBF6-4EF9-8EFC-B36B5DDF1E6B}",
+					["num"] = 6,
+					["settings"] = {
+						["NFP_PRESID"] = "MDRN_CC_A_Mk20",
+						["NFP_PRESVER"] = 2,
+						["NFP_fuze_type_nose"] = "Mk339Mod1",
+						["function_delay_ctrl_00_Mk339Mod1"] = 1.2,
+						["function_delay_ctrl_01_Mk339Mod1"] = 4,
+					},
+				},
+				[2] = {
+					["CLSID"] = "{ADD3FAE1-EBF6-4EF9-8EFC-B36B5DDF1E6B}",
+					["num"] = 3,
+					["settings"] = {
+						["NFP_PRESID"] = "MDRN_CC_A_Mk20",
+						["NFP_PRESVER"] = 2,
+						["NFP_fuze_type_nose"] = "Mk339Mod1",
+						["function_delay_ctrl_00_Mk339Mod1"] = 1.2,
+						["function_delay_ctrl_01_Mk339Mod1"] = 4,
+					},
+				},
+				[3] = {
+					["CLSID"] = "{ADD3FAE1-EBF6-4EF9-8EFC-B36B5DDF1E6B}",
+					["num"] = 5,
+					["settings"] = {
+						["NFP_PRESID"] = "MDRN_CC_A_Mk20",
+						["NFP_PRESVER"] = 2,
+						["NFP_fuze_type_nose"] = "Mk339Mod1",
+						["function_delay_ctrl_00_Mk339Mod1"] = 1.2,
+						["function_delay_ctrl_01_Mk339Mod1"] = 4,
+					},
+				},
+				[4] = {
+					["CLSID"] = "{ADD3FAE1-EBF6-4EF9-8EFC-B36B5DDF1E6B}",
+					["num"] = 4,
+					["settings"] = {
+						["NFP_PRESID"] = "MDRN_CC_A_Mk20",
+						["NFP_PRESVER"] = 2,
+						["NFP_fuze_type_nose"] = "Mk339Mod1",
+						["function_delay_ctrl_00_Mk339Mod1"] = 1.2,
+						["function_delay_ctrl_01_Mk339Mod1"] = 4,
+					},
+				},
+				[5] = {
+					["CLSID"] = "{A37-Tank100-R3}",
+					["num"] = 7,
+				},
+				[6] = {
+					["CLSID"] = "{A37-Tank100-L3}",
+					["num"] = 2,
+				},
+					},
+					fuel = 1183,
+					flare = 20,
+					chaff = 0,
+					gun = 100,
+				},
+			},
+			["NAM - AG - Rockets - FT*2"] = {
+				minscore = 0.3,
+				support = {
+					Escort = true,
+					SEAD = true,
+					["Escort Jammer"] = true,
+				},
+				country = {
+					[1] = "USA",
+				},
+				attributes =  { "soft" },
+				code_loadout =  { "NAM" },
+				weaponType = "Rockets",
+				expend = "All",
+				attackType = "Dive",
+				range = 500000,
+				firepower = 1,
+				vCruise = 245,
+				vAttack = 277.5,
+				hCruise = 5486.4,
+				hAttack = 4572,
+				LDSD = true,
+				sortie_rate = 6,
+				stores = {
+					pylons = {
+				[1] = {
+					["CLSID"] = "{LAU3_FFAR_MK5HEAT}",
+					["num"] = 7,
+				},
+				[2] = {
+					["CLSID"] = "{LAU3_FFAR_MK5HEAT}",
+					["num"] = 2,
+				},
+				[3] = {
+					["CLSID"] = "{LAU3_FFAR_MK5HEAT}",
+					["num"] = 6,
+				},
+				[4] = {
+					["CLSID"] = "{LAU3_FFAR_MK5HEAT}",
+					["num"] = 3,
+				},
+				[5] = {
+					["CLSID"] = "{A37-Tank100-R1}",
+					["num"] = 5,
+				},
+				[6] = {
+					["CLSID"] = "{A37-Tank100-L1}",
+					["num"] = 4,
+				},
+				[7] = {
+					["CLSID"] = "{LAU68_FFAR_MK5HEAT}",
+					["num"] = 8,
+				},
+				[8] = {
+					["CLSID"] = "{LAU68_FFAR_MK5HEAT}",
+					["num"] = 1,
+				},
+					},
+					fuel = 1183,
+					flare = 20,
+					chaff = 0,
+					gun = 100,
+				},
+			},
+		},	
+	},
 	["vwv_rf101b"] = {
 		Reconnaissance = {
 			["Reco NAM Voodoo High"] = {

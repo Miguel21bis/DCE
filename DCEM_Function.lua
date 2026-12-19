@@ -822,7 +822,8 @@ local okTasks, errTasks = pcall(function()
                 elseif not info.fileRead then
                     reason = "entry.lua missing or unreadable (" .. tostring(info.err) .. ")"
                 elseif not info.found then
-                    reason = "aircraft '" .. tostring(m.inherited_All_Mod_From or planeType) .. "' not found in entry.lua"
+                    -- reason = "aircraft '" .. tostring(m.inherited_All_Mod_From or planeType) .. "' not found in entry.lua"
+                    reason = "aircraft '" .. tostring(m.inherited_All_Mod_From or planeType) .. "' not found in entry.lua" .. (info.err and (" | " .. tostring(info.err)) or "")
                 end
             end
 
