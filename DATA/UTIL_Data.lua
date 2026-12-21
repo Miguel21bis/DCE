@@ -29,6 +29,9 @@ Refueling = "Refueling"
 AWACS = "AWACS"
 SEAD = "SEAD"
 Transport = "Transport"
+SAR = "SAR"
+CSAR = "CSAR"
+LaserIllumination = "Laser Illumination"
 
 
 Data_configuration = {
@@ -857,6 +860,9 @@ Data_divers = {
 		},
 		vCruise = 205.5,	--TODO a confirmer
 		hCruise = 5315.2,
+		addTasks = {                     -- defined in db_units_planes.lua
+			aircraft_task("Escort Jammer"),
+		},
 	},
 
 	["Bronco-OV-10A"] = 	{				--Mod
@@ -1001,6 +1007,9 @@ Data_divers = {
 		EPLRS_Capacity = false,
 		playable = false,
 		laserDesignator = true,
+		addTasks = {                     -- defined in db_units_planes.lua
+			aircraft_task(LaserIllumination),
+		},
 	},
 
 	["B-1B"] = 	{
@@ -1353,6 +1362,9 @@ Data_divers = {
 			isReceiver = true,
 
 		},
+		addTasks = {
+			aircraft_task(LaserIllumination),
+		},
 		playable = true,
 		vCruise = 220,
 		hCruise = 9140,
@@ -1364,6 +1376,9 @@ Data_divers = {
 		datalinks = {
 			type = "Link16",
 			isDonnor = true,
+		},
+		addTasks = {
+			aircraft_task(LaserIllumination),
 		},
 		vCruise = 220,
 		hCruise = 9140,
@@ -1530,6 +1545,8 @@ Data_divers = {
 			aircraft_task(CAS),
 			aircraft_task(GroundAttack),
 			aircraft_task(Transport),
+			aircraft_task(SAR),
+			aircraft_task(CSAR),
 	  	},
 		playable = true,
 		vCruise = 55,	--TODO a verifier
@@ -1637,6 +1654,10 @@ Data_divers = {
 		vCruise = 40,	--TODO a verifier
 		hCruise = 500,
 		hHover = 2500,	--OGE m MSL
+		addTasks = {
+			aircraft_task(SAR),
+			aircraft_task(CSAR),
+		},
 	},
 	["vwv_sh2f"] = {--mod
 		instrumentUnits = "imperial",
@@ -1653,6 +1674,25 @@ Data_divers = {
 		hCruise = 200,
 		vCruise = 75, -- (m/s, ≈ 270 km/h)
 		hHover = 2500,	--OGE m MSL (a confirmer)
+		addTasks = {
+			aircraft_task(SAR),
+			aircraft_task(CSAR),
+		},
+	},
+	["OH-6A"] = {
+		instrumentUnits = "imperial",
+		requiredModules = true,						--itsModule
+		folderModName = "OH-6A",
+		addTasks = {                     -- defined in db_units_planes.lua
+			-- aircraft_task(Transport), --31
+			-- aircraft_task(Reconnaissance),
+			-- aircraft_task(CAS),
+		addTasks = {
+			aircraft_task(CAS),
+			aircraft_task(AFAC),
+		},
+		},
+		playable = true,
 	},
 	["CH-47D"] = {
 		instrumentUnits = "imperial",
@@ -1662,6 +1702,10 @@ Data_divers = {
 		},
 		hCruise = 200,
 		vCruise = 75, -- (m/s, ≈ 270 km/h)
+		addTasks = {
+			aircraft_task(SAR),
+			aircraft_task(CSAR),
+		},
 	},
 	["CH-47Fbl1"] = {
 		instrumentUnits = "imperial",
@@ -1671,15 +1715,27 @@ Data_divers = {
 		hCruise = 200,
 		vCruise = 75, -- (m/s, ≈ 270 km/h)
 		hHover = 2500,	--OGE m MSL (a confirmer)
+		addTasks = {
+			aircraft_task(SAR),
+			aircraft_task(CSAR),
+		},
 	},
 	["SH-60B"] = {
 		instrumentUnits = "imperial",
 		vCruise = 65,
 		hCruise = 500,
+		addTasks = {
+			aircraft_task(SAR),
+			aircraft_task(CSAR),
+		},
 	},
 	["UH-60L"] = {
 		instrumentUnits = "imperial",
 		requiredModules = true,						--itsModule
+		addTasks = {
+			aircraft_task(SAR),
+			aircraft_task(CSAR),
+		},
 	},
 	["OH58D"] = {
 		instrumentUnits = "imperial",
@@ -1689,16 +1745,10 @@ Data_divers = {
 		hCruise = 150,
 		vCruise = 65, -- (m/s, ≈ 235 km/h)
 	},
-	["OH-6A"] = {
-		instrumentUnits = "imperial",
-		requiredModules = true,						--itsModule
-		folderModName = "OH-6A",
-		addTasks = {                     -- defined in db_units_planes.lua
-			-- aircraft_task(Transport), --31
-			-- aircraft_task(Reconnaissance),
-			aircraft_task(CAS),
-		},
-		playable = true,
+
+
+	["AH-64D"] = {
+		hHover = 3505,
 	},
 	["AH-64D_BLK_II"] = {
 		folderModName = "AH-64D",
@@ -1907,6 +1957,9 @@ Data_divers = {
 		EPLRS_Capacity = false,
 		vCruise = 190,
 		hCruise = 6938,
+		addTasks = {                     -- defined in db_units_planes.lua
+			aircraft_task(LaserIllumination),
+		},
 	},
 	["Su-25"] = {
 		instrumentUnits = "russian",
@@ -2009,6 +2062,8 @@ Data_divers = {
 			aircraft_task(CAS),
 			aircraft_task(Transport),
 			aircraft_task(AntishipStrike),
+			aircraft_task(SAR),
+			aircraft_task(CSAR),
 		},
 		vCruise = 63,
 		hCruise = 50,
@@ -2020,6 +2075,11 @@ Data_divers = {
 		hCruise = 150,    -- m  (vol basse altitude typique)
 		vCruise = 75,     -- m/s  (≈ 270 km/h)
 		hHover = 1400,	--OGE m MSL (valeur provisoire, ancien 1500 sur Mi-24P dans IsHelicopter)
+		addTasks = {
+			aircraft_task(SAR),
+			aircraft_task(CSAR),
+			aircraft_task(Escort),
+		},
 	},
 	["Mi-24P"] = {
 		instrumentUnits = "russian",
@@ -2029,6 +2089,14 @@ Data_divers = {
 		hCruise = 150,    -- m  (vol basse altitude typique)
 		vCruise = 75,     -- m/s  (≈ 270 km/h)
 		hHover = 1400,	--OGE m MSL (valeur provisoire)
+		addTasks = {
+			aircraft_task(SAR),
+			aircraft_task(CSAR),
+			aircraft_task(Escort),
+		},
+	},
+	["Mi-26"] = {
+		hHover = 1500,
 	},
 	["Mi-28N"] = {
 		instrumentUnits = "russian",
@@ -2047,12 +2115,7 @@ Data_divers = {
 		folderModName = "Ka-50",
 	},
 
-	["AH-64D"] = {
-		hHover = 3505,
-	},
-	["Mi-26"] = {
-		hHover = 1500,
-	},
+
 
 
 	["E-3A"] = {

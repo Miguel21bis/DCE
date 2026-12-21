@@ -3531,17 +3531,16 @@ end
 WargameFarpSync()		--pose / retire les FARP du wargame AVANT les triggers de campagne
 
 --go through campaign triggers
-for triggerName, trigger in pairs(camp_triggers) do								--iterate through triggers
+--go through campaign triggers
+for triggerName, trigger in pairs(camp_triggers) do                             --iterate through triggers
 
 	if debugKT then print("DcCT 00 trigger_name: "..tostring(triggerName).." trigger.name: "..tostring(trigger.name)) end
 
 	DbgCurrentTrigger = triggerName	-- DIAG
 
-	if trigger.active then														--trigger is active
+	if trigger.active then                                                      --trigger is active
 
 		if debugKT then print("DcCT 01 if trigger.active: trigger.condition: "..tostring(trigger.condition)) end
-
-		-- _affiche(camp.date, "camp.date: ")
 
 		local campDate = dateToInt(camp.date)
 
@@ -3553,7 +3552,12 @@ for triggerName, trigger in pairs(camp_triggers) do								--iterate through tri
 		end
 
 		local conditionStr = trigger.condition
-		-- Remplace campMod.RepairMinimumDestroyed par une valeur numérique (exemple : 20)
+		if type(conditionStr) ~= "string" then
+			AddLog("DcCT ERREUR trigger |"..tostring(trigger.name or triggerName).."| : condition absente ou n'est pas un texte (trigger ignore)")
+			conditionStr = "false"
+		end
+
+		-- Remplace campMod.RepairMinimumDestroyed par une valeur numérique (exemple : 20)
 		if string.find(conditionStr, "campMod.RepairMinimumDestroyed", 1, true) then
 			conditionStr = string.gsub(
 				conditionStr,
@@ -3562,24 +3566,41 @@ for triggerName, trigger in pairs(camp_triggers) do								--iterate through tri
 			)
 		end
 
+		local condition, condErr = loadstring("if " .. conditionStr .." then return true end")	--make a function from the string condition
+		if not condition then
+			AddLog("DcCT ERREUR syntaxe dans la CONDITION du trigger |"..tostring(trigger.name or triggerName).."| : "..tostring(condErr).." -> "..tostring(conditionStr))
+		end
 
-		local condition = loadstring("if " .. conditionStr .." then return true end")	--make a function from the string condition
-		if type(condition) == "function" and condition() then							--if the trigger condition is true
+		if type(condition) == "function" and condition() then                   --if the trigger condition is true
 
 			if debugKT then print(" -> :DcCT 02 passe  condition()trigger_name: "..tostring(trigger.name)) end
 
-			if type(trigger.action) == "table" then								--multiple actions
-				for i,action in ipairs(trigger.action) do
-					if debugKT then print(" 	---> : "..tostring(trigger.action[i])) end
-					local f = loadstring(action)()								--run the trigger action
+			-- lance une action ; si son texte est invalide, on le signale dans la BugList au lieu de planter le script
+			local function runAction(actionStr)
+				if type(actionStr) ~= "string" then
+					AddLog("DcCT ERREUR trigger |"..tostring(trigger.name or triggerName).."| : une action n'est pas un texte ("..type(actionStr)..")")
+					return
 				end
-			else																--single action
-				if debugKT then print(" 	---> : "..tostring(trigger.action)) end
-				local f = loadstring(trigger.action)()							--run the trigger action
+				local f, actErr = loadstring(actionStr)
+				if not f then
+					AddLog("DcCT ERREUR syntaxe dans une ACTION du trigger |"..tostring(trigger.name or triggerName).."| : "..tostring(actErr).." -> "..actionStr)
+					return
+				end
+				f()                                                             --run the trigger action
 			end
-			
-			if trigger.once then												--trigger should only fire once
-				trigger.active = false											--set trigger inactive
+
+			if type(trigger.action) == "table" then                             --multiple actions
+				for i,action in ipairs(trigger.action) do
+					if debugKT then print("     ---> : "..tostring(trigger.action[i])) end
+					runAction(action)
+				end
+			else                                                                --single action
+				if debugKT then print("     ---> : "..tostring(trigger.action)) end
+				runAction(trigger.action)
+			end
+
+			if trigger.once then                                                --trigger should only fire once
+				trigger.active = false                                          --set trigger inactive
 				if debugKT then print(" -> :DcCT 03 passe  trigger.active = false: "..tostring(trigger.name)) end
 			end
 

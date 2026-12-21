@@ -769,12 +769,26 @@ local totalPlanePerTask = {
 
 --check le Loadout pour voir s'il y a des erreurs
 -- require("Active/Loadouts_archive")
-local error = 0
+local nbError = 0
 local debugTempFLIGHT
+
+-- les erreurs sont regroupees : une ligne par (type d'avion, tache, pays), avec la liste des squads concernes
+local loadoutErrors = {}
+local loadoutErrorOrder = {}
+
+local function noteLoadoutError(code, side, unit, task, txt)
+	local key = code.."|"..tostring(unit.type).."|"..tostring(task).."|"..tostring(unit.country)
+	local e = loadoutErrors[key]
+	if not e then
+		e = {txt = txt, squads = {}}
+		loadoutErrors[key] = e
+		table.insert(loadoutErrorOrder, key)
+	end
+	table.insert(e.squads, tostring(unit.name).." ("..tostring(side)..")")
+	nbError = nbError + 1
+end
+
 for side, units in pairs(oob_air) do
--- db_loadouts = {
-	-- ["AV8BNA"] = {
-		-- ["Anti-ship Strike"] = {
 
 	for unitN, unit in pairs(units) do
 		if not unit.inactive then
@@ -819,29 +833,20 @@ for side, units in pairs(oob_air) do
 											end
 										end
 									else
-										-- print("AtoG error_A unit.type: |"..unit.type.."| not found in db_loadouts")
-										print("AtoG error_A: no task |"..tostring(task).."| in the loadout for this unit:? "..tostring(unit.type).."|")
-										error = error + 1
+										noteLoadoutError("A", side, unit, task, "AtoG error_A: le loadout |"..tostring(loadout_name).."| n'est pas une table, avion |"..tostring(unit.type).."| tache |"..tostring(task).."|")
 									end
 								end
 
 							elseif task ~= "Spotter" then
-
-								debugTempFLIGHT = "AtoG error_B: no task |"..tostring(task).."| in the loadout for this unit:? "..tostring(unit.type).."|"
-								AddLog(debugTempFLIGHT)
-								error = error + 1
+								noteLoadoutError("B", side, unit, task, "AtoG error_B: avion |"..tostring(unit.type).."| : aucun loadout pour la tache |"..tostring(task).."|")
 							end
 
 						else
-							debugTempFLIGHT = "AtoG error_C: |"..unit.type.."| not found in db_loadouts. A problem with the campaigns_code_loadout code? |"..tostring(camp.code_loadout).."|"
-							AddLog(debugTempFLIGHT)
-							error = error + 1
+							noteLoadoutError("C", side, unit, task, "AtoG error_C: avion |"..tostring(unit.type).."| absent de db_loadouts. Probleme avec campaigns_code_loadout ? |"..tostring(camp.code_loadout).."|")
 						end
 
 						if not foundTaskAndCountry then
-							debugTempFLIGHT = "AtoG error_D: |"..unit.type.."| |"..task.."| not found in db_loadouts for this country: |"..tostring(unit.country).."|"
-							AddLog(debugTempFLIGHT)
-							error = error + 1
+							noteLoadoutError("D", side, unit, task, "AtoG error_D: avion |"..tostring(unit.type).."| tache |"..tostring(task).."| : aucun loadout pour le pays |"..tostring(unit.country).."|")
 						end
 					end
 				end
@@ -850,30 +855,38 @@ for side, units in pairs(oob_air) do
 	end
 end
 
-if error >= 1 then
+if nbError >= 1 then
 
-	debugTempFLIGHT = "AtoG error: ".." With so many errors using the Central loadout, there may be a custom loadout in the /Init folder \n "
-	.."To do this, set the \"selectLoadout\" variable to \"init\" in the conf_mod"
+	if Debug and Debug.debug then
+		-- en debug : tous les details, une ligne par combinaison avec les squads concernes
+		table.sort(loadoutErrorOrder)
+		for _, key in ipairs(loadoutErrorOrder) do
+			local e = loadoutErrors[key]
+			AddLog(e.txt.." | squads : "..table.concat(e.squads, ", "))
+		end
+		debugTempFLIGHT = "AtoG loadouts : "..nbError.." erreur(s) en tout. Un loadout manquant peut etre ajoute dans /Init (selectLoadout = \"init\" dans conf_mod)"
+	else
+		debugTempFLIGHT = "AtoG loadouts : "..nbError.." erreur(s) (le detail est donne en mode debug)"
+	end
 
 	AddLog(debugTempFLIGHT)
 
 	local loadout_str = "Loadouts_archive = " .. TableSerialization(LoadoutsList, 0)	--make a string
-	local loadoutFile = io.open("Active/Loadouts_archive.lua", "w") or error("Failed to open debug file")
-	loadoutFile:write(loadout_str)																--save new data
-	loadoutFile:close()
+	local loadoutFile = io.open("Active/Loadouts_archive.lua", "w")
+	if loadoutFile then
+		loadoutFile:write(loadout_str)															--save new data
+		loadoutFile:close()
+	end
 
 	if BugList and type(BugList) == "table" and #BugList >= 1 then
 		local table_Str = "BugList = " .. TableSerialization(BugList, 0)
-		local bugFile = io.open("Debug/BugList.lua", "w") or error("Failed to open debug file")
-		bugFile:write(table_Str)
-		bugFile:close()
+		local bugFile = io.open("Debug/BugList.lua", "w")
+		if bugFile then
+			bugFile:write(table_Str)
+			bugFile:close()
+		end
 	end
 
-	-- os.execute('start "BugList" "notepad.exe" "Debug/BugList.lua"')			--open the BugList file with notepad
-
-	-- print("Read the Debug/BugList.lua file for more information about errors.")
-
-	-- os.execute 'pause'
 end
 
 local function table_move(src, start, stop, dest, tbl)
@@ -2986,53 +2999,7 @@ end
 
 MultipackSurplus()		--MULTIPACK_SURPLUS : a appeler une fois la table construite
 
--- local priorityRef = {
--- 	blue =0,
--- 	red = 0,
--- }
--- local newDraftByPriority = {
--- 	blue = {},
--- 	red = {},
--- }
 
--- --creation du targetlist par ordre de priorité
--- local targetListPrio = {
--- 	blue = {},
--- 	red = {},
--- }
--- local targetListPrioCheck = {
--- 	blue = {},
--- 	red = {},
--- }
--- local targetNamePrio = {
--- 	blue = {},
--- 	red = {},
--- }
--- for targetSide, targets in pairs(tgtList_Gen) do
--- 	for targetN, target in pairs(targets) do
--- 		if not target.inactive and target.ATO then  --and (target.task == "Strike" or  target.task == "Anti-ship Strike" or target.task == "Runway Attack")
-
--- 			--util pour eviter de cibler les memes target
--- 			if not targetNamePrio[targetSide][target.priority] then targetNamePrio[targetSide][target.priority] = {} end
--- 			local tempValue = {
--- 				name = target.titleName,
--- 				check = false,
--- 				priority = target.priority,
--- 			}
--- 			table.insert(targetNamePrio[targetSide][target.priority], tempValue)
-
--- 			--necessaire pour trier par ordre de priorité
--- 			if not targetListPrioCheck[targetSide][target.priority] then
--- 				table.insert(targetListPrio[targetSide], target.priority)
--- 				targetListPrioCheck[targetSide][target.priority] = true
--- 			end
-
--- 			if priorityRef[targetSide] < target.priority  then
--- 				priorityRef[targetSide] = target.priority
--- 			end
--- 		end
--- 	end
--- end
 
 for targetSide, targets in pairs(tgtList_Gen) do
 
