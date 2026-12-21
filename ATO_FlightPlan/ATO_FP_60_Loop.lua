@@ -1434,7 +1434,9 @@ local function WpAttackPrep(flight, f, role, altRole, is_helicopter, pn, w, wayp
 				elevBase = db_airbases[flight[f].base].elevation
 			end
 			if waypoints[1]["alt"] < elevBase + 500 then
-				AddLog("AtoFP Spawn alt trop basse "..tostring(waypoints[1]["alt"]).." ("..tostring(waypoints[1]["alt_type"])..") -> "..tostring(elevBase + 500 + ((pn-1) * 200) + (altRole * 50)).." BARO "..tostring(flight[f].name))
+				if Debug and Debug.debug then
+					AddLog("AtoFP Spawn alt trop basse "..tostring(waypoints[1]["alt"]).." ("..tostring(waypoints[1]["alt_type"])..") -> "..tostring(elevBase + 500 + ((pn-1) * 200) + (altRole * 50)).." BARO "..tostring(flight[f].name))
+				end
 				waypoints[1]["alt"] = elevBase + 500 + ((pn-1) * 200) + (altRole * 50)
 				waypoints[1]["alt_type"] = "BARO"
 			end
@@ -5705,7 +5707,7 @@ local function HeliFinish(flight, f, p, sideName, group, groupName, groupRTB, is
 		.. " | spawn: " .. spawnTxt .. " (" .. tostring(info.src or "pas de calcul de relief") .. ")"
 	if info.relief then txt = txt .. " | relief utilise " .. tostring(info.relief) end
 	if info.capped then txt = txt .. " | PLAFONNE a " .. tostring(ceiling) .. " (besoin " .. tostring(info.capped) .. ")" end
-	AddLog(txt)
+	if Debug and Debug.debug then AddLog(txt) end
 
 	-- objectif au-dessus du plafond du type : signale (pas interdit pour l'instant)
 	local tgt = fl.target

@@ -106,11 +106,20 @@ function HeliCeilingOf(unitType, loadout)
 	return nil
 end
 
---altitude (m) de la cible, nil si inconnue
+--altitude (m) de la cible : elevation (LL_Positions), sinon pos.altiLand / z (pilote ejecte),
+--sinon relief DCE_ReliefData autour de la cible (max sur ~300 m : on prefere le sommet), sinon nil (inconnue)
 function HeliTargetAlt(target)
 	if target.elevation then return target.elevation end
 	if target.pos and target.pos.altiLand then return target.pos.altiLand end
 	if target.z then return target.z end
+
+	if ReliefAround and target.x and target.y then
+		local theatre = (mission and mission.theatre) or (camp and camp.theatre)
+		if theatre then
+			local ok, h = pcall(ReliefAround, theatre, target.x, target.y, 300)
+			if ok and type(h) == "number" then return h end
+		end
+	end
 	return nil
 end
 
@@ -151,7 +160,9 @@ local function HeliCeilingOk(draftContext, currentLoadout, target, unit)
 		local key = "alt|"..tostring(target.titleName)
 		if not heliLogged[key] then
 			heliLogged[key] = true
-			AddLog("AtoG HELI plafond : altitude inconnue pour la cible "..tostring(target.titleName).." (pas de filtre)")
+			if Debug and Debug.debug then
+				print("AtoG HELI plafond : altitude inconnue pour la cible "..tostring(target.titleName).." (ni LL_Positions, ni relief : pas de filtre)")
+			end
 		end
 		return true
 	end
@@ -186,6 +197,7 @@ local function HeliCeilingOk(draftContext, currentLoadout, target, unit)
 	rejectStep(draftContext, "heliCeiling", "heli_target_above_ceiling", data, "BLOCK_A", SafeGetLine())
 	return false
 end
+
 
 
 function checkAttributeEligibility(draftContext, currentLoadout, target, draftId, unit, isDebugModeA3)

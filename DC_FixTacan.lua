@@ -4,9 +4,14 @@
 --  * navires : seule l'unite numero 1 du groupe (celle de l'unitId de la balise) porte TACAN et ICLS ; les autres ne comptent pas
 --  * FARP : la balise ActivateBeacon (TACAN, avec un "channel" : un homing n'en a pas) est sur l'heliport ou sur un vehicule
 --    dont le nom commence par la racine du nom du FARP ("FARP-London-TACAN" -> "FARP London"). Jamais de rattachement par distance.
+--  * ALIAS : une base de db_airbases peut avoir un aliasName (ex. Kiruna = "Udorn" dans une campagne Vietnam jouee sur Kola).
+--    La balise de la mission porte le nom alias ("Udorn-TACAN") : la racine de l'alias renvoie donc vers la cle db_airbases
+--    (sinon on aurait deux proprietaires pour la meme base, et de faux doublons)
+--  * entrees db_airbases "inactive" : ignorees pour les doublons
 --  * doublon sur un FARP avec balise dans la mission : on change channel + frequency (mission + oob_ground) et db_airbases[].TACAN
 --  * FARP de la mission sans aucune balise TACAN mais avec un TACAN dans db_airbases : ce TACAN est supprime de db_airbases (fausse annonce)
---  * doublon non modifiable (aerodrome, navire, entree db_airbases sans balise dans la mission, plus de canal libre) : AddLog + print
+--    (BugList seulement si ce TACAN n'est pas partage avec une autre base : FARP collee a un aerodrome = meme balise, normal)
+--  * doublon non modifiable : BugList seulement s'il y a une vraie balise dans la mission ; une entree db_airbases seule reste en debug
 -- Appel : Include("DC_FixTacan.lua") juste apres Include("DC_UpdateOOBGround.lua")
 
 local tacanMaxChannel = 126
@@ -113,7 +118,7 @@ end
 function FixDuplicateTacan()
 	if not (mission and mission.coalition) then return end
 
-	-- 1) racines de noms : FARP de la mission (cle = nom du groupe heliport = cle db_airbases) et cles de db_airbases
+	-- 1) racines de noms : FARP de la mission (cle = nom du groupe heliport = cle db_airbases), cles de db_airbases et alias
 	local farpKeys = {}		-- nom du groupe heliport -> true
 	local roots = {}		-- racine -> cle (le FARP de la mission l'emporte sur db_airbases)
 	for _, side in pairs(mission.coalition) do
@@ -138,6 +143,13 @@ function FixDuplicateTacan()
 		for key in pairs(db_airbases) do
 			local r = tacanRoot(key)
 			if r ~= "" and not roots[r] then roots[r] = key end
+		end
+		-- alias : "Udorn-TACAN" (nom de la mission) -> cle db_airbases "Kiruna"
+		for key, base in pairs(db_airbases) do
+			if type(base) == "table" and type(base.aliasName) == "string" then
+				local r = tacanRoot(base.aliasName)
+				if r ~= "" and not roots[r] then roots[r] = key end
+			end
 		end
 	end
 
@@ -211,6 +223,17 @@ function FixDuplicateTacan()
 
 	local nRemoved = 0
 
+	-- TACAN identique porte par une autre base de db_airbases (FARP collee a un aerodrome : meme balise, normal)
+	local function tacanSharedInDb(name, n, l)
+		for key, b in pairs(db_airbases) do
+			if key ~= name and type(b) == "table" and not b.inactive then
+				local n2, l2 = tacanParse(b.TACAN)
+				if n2 == n and l2 == l then return key end
+			end
+		end
+		return nil
+	end
+
 	-- 3) db_airbases : valeurs presentes sans balise dans la mission (comptent dans les doublons, mais non modifiables)
 	if db_airbases then
 		for name, base in pairs(db_airbases) do
@@ -218,11 +241,16 @@ function FixDuplicateTacan()
 				local n, l = tacanParse(type(base) == "table" and base.TACAN)
 				if n and farpKeys[name] and not items[name] then
 					--FARP present dans la mission, sans aucune balise TACAN : l'annonce de db_airbases est fausse (briefing, canaux tankers)
-					tacanLog("FARP |"..name.."| db_airbases.TACAN "..tostring(base.TACAN).." supprime : aucune balise TACAN dans la mission", true)
+					local shared = tacanSharedInDb(name, n, l)
+					if shared then
+						tacanLog("FARP |"..name.."| db_airbases.TACAN "..tostring(base.TACAN).." supprime : aucune balise dans la mission (meme TACAN que |"..shared.."|, normal)", false)
+					else
+						tacanLog("FARP |"..name.."| db_airbases.TACAN "..tostring(base.TACAN).." supprime : aucune balise TACAN dans la mission", true)
+					end
 					base.TACAN = nil
 					base.tacan = nil
 					nRemoved = nRemoved + 1
-				elseif n then
+				elseif n and not base.inactive then
 					local it = items[name]
 					if not it then
 						it = {name = name, farp = false, params = {}, groups = {}}
@@ -241,7 +269,7 @@ function FixDuplicateTacan()
 	local function rank(it)
 		if canFix(it) then return 2 end			--FARP modifiable : cede sa place
 		if #it.params > 0 then return 0 end		--aerodrome, navire... avec balise dans la mission
-		return 1									--entree db_airbases seule
+		return 1								--entree db_airbases seule
 	end
 	table.sort(order, function(a, b)
 		local ra, rb = rank(items[a]), rank(items[b])
@@ -309,9 +337,12 @@ function FixDuplicateTacan()
 				end
 			else
 				nImpossible = nImpossible + 1
-				local why = "hors FARP"
-				if #it.params == 0 then why = "entree db_airbases sans ActivateBeacon dans la mission" end
-				tacanLog("|"..name.."| ("..why..", non modifiable) TACAN "..key.." en doublon avec |"..used[key].."|, NON CORRIGE", true)
+				if #it.params > 0 then
+					tacanLog("|"..name.."| (hors FARP, non modifiable) TACAN "..key.." en doublon avec |"..used[key].."|, NON CORRIGE", true)
+				else
+					--entree db_airbases seule : aucune balise reelle dans la mission, rien d'emis -> debug seulement
+					tacanLog("|"..name.."| (entree db_airbases sans balise dans la mission) TACAN "..key.." en doublon avec |"..used[key].."|", false)
+				end
 			end
 		end
 	end
@@ -336,7 +367,8 @@ function FixDuplicateTacan()
 		if not it.farp and #it.params > 0 and type(base) == "table" and base.TACAN and it.num then
 			local n, l = tacanParse(base.TACAN)
 			if n and (n ~= it.num or l ~= it.letter) then
-				tacanLog("|"..name.."| balise mission "..it.num..it.letter.." mais db_airbases.TACAN "..tostring(base.TACAN).." (non modifie)", true)
+				local alias = (type(base.aliasName) == "string") and (" (alias "..base.aliasName..")") or ""
+				tacanLog("|"..name.."|"..alias.." balise mission "..it.num..it.letter.." mais db_airbases.TACAN "..tostring(base.TACAN).." (non modifie)", true)
 			end
 		end
 	end

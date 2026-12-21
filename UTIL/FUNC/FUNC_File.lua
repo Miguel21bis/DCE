@@ -439,7 +439,7 @@ function LoadFileAndUpdate(from)
 	end
 	local repairTotal = #repairNames
 	if repairTotal > 0 then
-		AddLog("LoadFileAndUpdate: roster/score manquants sur "..repairTotal.." squad(s) -> valeurs par defaut creees")
+		if Debug.debug then print("LoadFileAndUpdate: roster/score manquants sur "..repairTotal.." squad(s) -> valeurs par defaut creees") end
 		-- le detail (noms des squads) reste disponible en mode debug seulement
 		if Debug.debug then
 			print("LoadFileAndUpdate roster/score crees pour : "..table.concat(repairNames, ", "))

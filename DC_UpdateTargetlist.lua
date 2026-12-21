@@ -1633,7 +1633,8 @@ end
 do
 	local nbTotal = 0
 	for k, liste in pairs(targetPosTemp) do nbTotal = nbTotal + #liste end
-	AddLog("DC_UT targetPos : "..nbTotal.." position(s) demandee(s) a DCS (lat, lon, elevation), dont "..nbPosIncompletes.." entree(s) LL_Positions incomplete(s) (sans lat, lon ou elevation)")
+	local txtUT = "DC_UT targetPos : "..nbTotal.." position(s) demandee(s) a DCS (lat, lon, elevation), dont "..nbPosIncompletes.." entree(s) LL_Positions incomplete(s) (sans lat, lon ou elevation)"
+	if nbPosIncompletes > 0 then AddLog(txtUT) elseif Debug.debug then print(txtUT) end
 end
 
 camp.targetPos = targetPosTemp

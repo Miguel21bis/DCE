@@ -199,9 +199,30 @@ table.sort(Playable_Num)
 --******************************************************************--
 --******************************************************************--
 
-local all_PlaneHeli = {}
+-- types qui servent de base a d'autres (heritage) et ne sont pas jouables : jamais proposes dans l'editeur
+local isBaseOnly = {}
+for _, value in pairs(Data_divers) do
+    if type(value) == "table" then
+        for _, key in ipairs({ "inheritedFrom", "inherited_APA_From", "inherited_All_Mod_From" }) do
+            local parent = value[key]
+            if parent and Data_divers[parent] and not Data_divers[parent].playable then
+                isBaseOnly[parent] = true
+            end
+        end
+    end
+end
+-- un type qui se designe lui-meme comme parent (ex. F-14B) est un vrai type
 for planeType, value in pairs(Data_divers) do
-    all_PlaneHeli[#all_PlaneHeli + 1] = planeType
+    if type(value) == "table" and value.inherited_All_Mod_From == planeType then
+        isBaseOnly[planeType] = nil
+    end
+end
+
+local all_PlaneHeli = {}
+for planeType in pairs(Data_divers) do
+    if not isBaseOnly[planeType] then
+        all_PlaneHeli[#all_PlaneHeli + 1] = planeType
+    end
 end
 
 table.sort(all_PlaneHeli)

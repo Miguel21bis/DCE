@@ -24,7 +24,7 @@ Data_AddPropAircraft = {
 
 	["A-7E-Corsair-II"] = 					--Mod	
 	{
-		["A7E_BOMB_CCIP"] = false,
+		["A7E_BOMB_CCIP"] = true,
 		["A7E_ILS_FREQUENCY"] = 0,
 		["A7E_ICLS_RECEIVER"] = false,
 		["A7E_MAVERICK"] = false,

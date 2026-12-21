@@ -153,7 +153,7 @@ TaskByPlane = {
 		["MirageF1"] = true,			--Mod
 
 		["B-1B"] = true,
-		["B-52H"] = true,
+		-- ["B-52H"] = true,
 
 		["H-6J"] = true,
 		["tu_22D"] = true,				--Mod
@@ -208,7 +208,7 @@ TaskByPlane = {
 		["A-10A"] = true,
 		["vwv_a1_skyraider"] = true,	--Mod
 		["AV8BNA"] = true,
-		["B-52H"] = true,
+		-- ["B-52H"] = true,
 
 		["H-6J"] = true,
 
@@ -273,7 +273,7 @@ TaskByPlane = {
 		["AV8BNA"] = true,
 
 		["B-1B"] = true,
-		["B-52H"] = true,
+		-- ["B-52H"] = true,
 
 		["H-6J"] = true,
 		["tu_22D"] = true,				--Mod
@@ -338,7 +338,7 @@ TaskByPlane = {
 		["AV8BNA"] = true,
 
 		["B-1B"] = true,
-		["B-52H"] = true,
+		-- ["B-52H"] = true,
 
 		["H-6J"] = true,
 		["tu_22D"] = true,					--Mod
@@ -410,7 +410,7 @@ TaskByPlane = {
 		["Tornado IDS"] = true,
 
 		["B-1B"] = true,
-		["B-52H"] = true,
+		-- ["B-52H"] = true,
 
 		["H-6J"] = true,
 		["tu_22D"] = true,				--Mod
@@ -907,6 +907,7 @@ Data_divers = {
 		folderModName = "A-7E-Corsair-II",
 		vCruise = 245,		--TODO a confirmer
 		hCruise = 5486.4,
+		playable = true,
 	},
 
 	["vwv_crusader"] = 	{				--Mod
@@ -914,14 +915,6 @@ Data_divers = {
 		requiredModules = true,						--itsModule
 		moduleName = "tetet_crusader",
 		folderModName = "[VWV] F-8",
-		-- playable = true,
-		-- radio = {
-		-- 	frequency = 127.5,  -- Radio Freq
-		-- 	editable = true,
-		-- 	minFrequency = 100.000,
-		-- 	maxFrequency = 156.000,
-		-- 	modulation = MODULATION_AM
-		-- },
 		vCruise = 245,		--TODO a confirmer
 		hCruise = 5486.4,
 	},
@@ -988,7 +981,7 @@ Data_divers = {
 		instrumentUnits = "imperial",
 		moduleName = "h60_a37_dragonfly",		--self_ID 
 		folderModName = "[VWV] A-37",
-		playable = false,
+		playable = true,
 		vCruise = 125,						--V_opt
 		hCruise = 6000,
 	},
@@ -998,7 +991,7 @@ Data_divers = {
 		instrumentUnits = "imperial",
 		moduleName = "A-37B-Dragonfly",		--self_ID 
 		folderModName = "A-37B-Dragonfly",
-		playable = false,
+		playable = true,
 		vCruise = 125,						--V_opt
 		hCruise = 6000,
 	},
@@ -1022,9 +1015,9 @@ Data_divers = {
 		hCruise = 9150,
 		heavyBomber = true,
 	},
+
 	["B-52H"] = 	{
-		instrumentUnits = "imperial",
-		folderModName = "b-52h",
+
 		EPLRS_Capacity = false,
 		datalinks = {
 			type = "Link16",
@@ -1190,6 +1183,9 @@ Data_divers = {
 		playable = true,
 		folderModName = "F-8E-Crusader",
 		add_aircraftFileName = "Aircraft.lua",
+		addTasks = {                     -- defined in db_units_planes.lua
+			aircraft_task("Escort"),
+		},
 	},
 	["F-14"] = 	{--Common aircraft definitions
 		instrumentUnits = "imperial",
@@ -1571,6 +1567,7 @@ Data_divers = {
 		folderModName = "[VWV] H-2",
 		vCruise = 40,	--TODO a verifier
 		hCruise = 500,
+		hHover = 2500,	--OGE m MSL (a confirmer)
 	},
 	["uh2b"] = {--mod
 		instrumentUnits = "imperial",
@@ -1580,6 +1577,7 @@ Data_divers = {
 		folderModName = "[VWV] H-2",
 		vCruise = 40,	--TODO a verifier
 		hCruise = 500,
+		hHover = 2500,	--OGE m MSL (a confirmer)
 	},
 	["uh2c"] = {--mod
 		instrumentUnits = "imperial",
@@ -1589,6 +1587,7 @@ Data_divers = {
 		folderModName = "[VWV] H-2",
 		vCruise = 40,	--TODO a verifier
 		hCruise = 500,
+		hHover = 2500,	--OGE m MSL (a confirmer)
 	},
 	["sh2f"] = {--mod
 		instrumentUnits = "imperial",
@@ -1607,6 +1606,7 @@ Data_divers = {
 		folderModName = "[VWV] UH-2A",
 		vCruise = 40,	--TODO a verifier
 		hCruise = 500,
+		hHover = 2500,	--OGE m MSL (a confirmer)
 	},
 	["vwv_uh2b"] = {--mod
 		instrumentUnits = "imperial",
@@ -1616,6 +1616,7 @@ Data_divers = {
 		folderModName = "[VWV] UH-2B",
 		vCruise = 40,	--TODO a verifier
 		hCruise = 500,
+		hHover = 2500,	--OGE m MSL (a confirmer)
 	},
 	["vwv_uh2c"] = {--mod
 		instrumentUnits = "imperial",
@@ -1626,6 +1627,7 @@ Data_divers = {
 		savedGameMod = true,
 		vCruise = 40,	--TODO a verifier
 		hCruise = 500,
+		hHover = 2500,	--OGE m MSL (a confirmer)
 	},
 	["SH-3D"] = {--mod
 		instrumentUnits = "imperial",
@@ -1641,6 +1643,7 @@ Data_divers = {
 		moduleName = "vwv_sh2f",
 		folderModName = "[VWV] SH-2F",
 		requiredModules = true,						--itsModule
+		hHover = 2500,	--OGE m MSL (a confirmer)
 	},
 	["vwv_ch46d"] = {
 		instrumentUnits = "imperial",
@@ -1649,6 +1652,7 @@ Data_divers = {
 		folderModName = "[VWV] CH-46D",
 		hCruise = 200,
 		vCruise = 75, -- (m/s, ≈ 270 km/h)
+		hHover = 2500,	--OGE m MSL (a confirmer)
 	},
 	["CH-47D"] = {
 		instrumentUnits = "imperial",
@@ -1666,6 +1670,7 @@ Data_divers = {
 		folderModName = "CH-47F",
 		hCruise = 200,
 		vCruise = 75, -- (m/s, ≈ 270 km/h)
+		hHover = 2500,	--OGE m MSL (a confirmer)
 	},
 	["SH-60B"] = {
 		instrumentUnits = "imperial",
@@ -3949,8 +3954,7 @@ local function isStub(x)
 end
 
 stubMeta.__index = function(self, k)
-    -- cles numeriques : seule la 1 existe, sinon ipairs(stub) ne se terminerait jamais
-    if type(k) == "number" and k ~= 1 then return nil end
+    -- toute cle donne un stub (Foo[2].x ne plante pas) ; ipairs(stub) est neutralise dans le bac a sable (env.ipairs)
     local v = make_stub()
     rawset(self, k, v)
     return v
@@ -4056,6 +4060,10 @@ local function cleanPanelRadio(p)
     if #out == 0 then return nil end
     return out
 end
+
+-- =====================================  =================================
+
+
 
 local function getDcsRootFromExe()
     if not arg or type(arg[-1]) ~= "string" then
@@ -4197,15 +4205,33 @@ function DataCompilation_DataDiscoveryA2(opts)
 				end
 
 				if stats then table.insert(stats.helicoAdded, name) end
-				log("DataDiscoveryA2: helico ajoute a IsHelicopter : " .. name .. " (scan de " .. tostring(planeType) .. ")")
 			end
 		end
 	end
 
-	local function isWantedAircraft(aircraft, wanted)
+	-- chemin absolu : "C:/..." , "C:\\..." ou commencant par / ou \\
+	local function isAbsolutePath(p)
+		return p:match("^%a:[/\\]") ~= nil or p:match("^[/\\]") ~= nil
+	end
+
+	-- vrai si le chemin vise <racine DCS>/Scripts/Database/ (donnees du jeu, pas celles d'un mod)
+	local function isDcsCoreDatabase(p)
+		local q = p:gsub("\\", "/"):lower():gsub("^%./", "")
+		if path_dcs then
+			local root = path_dcs:gsub("\\", "/"):lower()
+			if q:sub(1, #root) == root then q = q:sub(#root + 1) end
+		end
+		return q:sub(1, 17) == "scripts/database/"
+	end
+
+	local function isWantedAircraft(aircraft, wanted, onlyOne)
 		local name = aircraft.Name or aircraft.self_ID
-		if not name or not wanted then
+		if not wanted then
 			return false
+		end
+		if not name then
+			-- avion recupere dont le Name venait d'un fichier introuvable : accepte s'il est seul dans son module
+			return (onlyOne == true) and (aircraft.DceRecoveredNoName == true)
 		end
 		return wanted == name
 	end
@@ -4219,7 +4245,13 @@ function DataCompilation_DataDiscoveryA2(opts)
 
 		-- Lua standard
 		env.pairs    = pairs
-		env.ipairs   = ipairs
+		-- ipairs sur un stub : liste vide (sinon boucle sans fin en Lua 5.2+, ou ipairs respecte __index)
+		env.ipairs   = function(t)
+			if isStub(t) then
+				return function() return nil end, t, 0
+			end
+			return ipairs(t)
+		end
 		env.next     = next
 		env.tonumber = tonumber
 		env.tostring = tostring
@@ -4269,7 +4301,7 @@ function DataCompilation_DataDiscoveryA2(opts)
 		env.__DEBUG__        = false
 
 		--code original
-		env.db_path = (path_dcs or "") .. "Scripts/Database"
+		env.db_path = (path_dcs or "") .. "Scripts/Database/"
 		env.aircraft_task = function(task)
 			return task
 		end
@@ -4280,7 +4312,6 @@ function DataCompilation_DataDiscoveryA2(opts)
 		local function noteDofileError(msg)
 			local list = info.dofileErrors
 			if #list < 20 then list[#list + 1] = msg end
-			log("DataDiscoveryA2 [" .. tostring(planeType) .. "] dofile: " .. msg)
 		end
 
 		-- add_aircraft DOIT rester réel
@@ -4296,9 +4327,9 @@ function DataCompilation_DataDiscoveryA2(opts)
 				for k, v in pairs(def) do
 					if not isStub(k) and not isStub(v) then plain[k] = v end
 				end
+				if plain.Name == nil and plain.self_ID == nil then plain.DceRecoveredNoName = true end
 				def = plain
 				info.recovered = (info.recovered or 0) + 1
-				log("DataDiscoveryA2 ["..tostring(planeType).."] avion '"..tostring(plain.Name).."' recupere partiellement (fichier(s) de base introuvable(s))")
 			end
 			table.insert(collected, def)
 		end
@@ -4310,7 +4341,21 @@ function DataCompilation_DataDiscoveryA2(opts)
 				noteDofileError("chemin invalide (" .. stubText(path) .. ")")
 				return make_stub()
 			end
+			-- base de donnees du jeu (Scripts/Database de DCS) : sans interet pour DCE, on ne la charge pas
+			if isDcsCoreDatabase(path) then
+				return make_stub()
+			end
 			local f, loadErr = loadWithEnv(path, env)
+			-- chemin relatif introuvable : on essaie depuis la racine DCS, puis depuis le dossier du mod
+			if not f and not isAbsolutePath(path) then
+				local rel = (path:gsub("^%.[/\\]", ""))
+				if path_dcs then
+					f = loadWithEnv(path_dcs .. rel, env)
+				end
+				if not f and modRoot then
+					f = loadWithEnv(withSlash(modRoot) .. rel, env)
+				end
+			end
 			if not f then
 				noteDofileError("illisible: " .. tostring(loadErr))
 				return make_stub()
@@ -4339,7 +4384,6 @@ function DataCompilation_DataDiscoveryA2(opts)
 			info.loaded = true
 			if not ok then
 				info.err = tostring(err)
-				log("ERROR loading entry.lua for "..tostring(planeType)..": "..tostring(err))
 			end
 			if stats then stats.files = stats.files + 1 end
 		else
@@ -4355,10 +4399,10 @@ function DataCompilation_DataDiscoveryA2(opts)
 			info.err = info.err and (info.err .. " | " .. txt) or txt
 		end
 
-		-- entry lu sans aucune erreur mais aucun avion déclaré : à signaler aussi
+		-- entry lu sans aucune erreur mais aucun avion déclaré : à signaler aussi (dans tasksInfo, et dans le BugList
+		-- seulement si l'avion cherché n'est pas trouvé, voir discoverPlane)
 		if info.loaded and #collected == 0 and not info.err then
 			info.err = "entry.lua lu sans erreur mais add_aircraft jamais appele"
-			log("DataDiscoveryA2 ["..tostring(planeType).."] "..info.err)
 		end
 
 		-- même si entry.lua a échoué en cours de route, on garde les avions déjà déclarés
@@ -4369,17 +4413,50 @@ function DataCompilation_DataDiscoveryA2(opts)
 		return collected
 	end
 
+	-- modules CoreMods/tech qui declarent des avions (init.lua ou entry.lua) : a completer si DCS en ajoute
+	local techMods = { "HeavyMetalCore" }
+	local techIndex = nil		-- nom d'avion -> { fullPath, modRoot }, construit une seule fois
+
+	local function findInTech(aircraftName)
+		if not path_dcs then return nil end
+		if not techIndex then
+			techIndex = {}
+			for _, modName in ipairs(techMods) do
+				local modRoot = path_dcs .. "CoreMods/tech/" .. modName
+				for _, file in ipairs({ "init.lua", "entry.lua" }) do
+					local fp = modRoot .. "/" .. file
+					local f = io.open(fp, "r")
+					if f then
+						f:close()
+						local ok, collected = pcall(loadEntry, fp, modRoot, "tech:" .. modName)
+						if ok and type(collected) == "table" then
+							for _, aircraft in ipairs(collected) do
+								local n = aircraft.Name or aircraft.self_ID
+								if type(n) == "string" and not techIndex[n] then
+									techIndex[n] = { fullPath = fp, modRoot = modRoot }
+								end
+							end
+						end
+						break
+					end
+				end
+			end
+		end
+		return techIndex[aircraftName]
+	end
+
 	local function discoverPlane(planeType, planeData)
 
 		local folderModName = planeData.folderModName
-		if type(folderModName) ~= "string" then return end
+		local techHit = findInTech(planeData.inherited_All_Mod_From or planeType)
+		if type(folderModName) ~= "string" and not techHit then return end
 
 		if stats then stats.scanned = stats.scanned + 1 end
 
 		local fullPath, modRoot
 
 		-- Construire le chemin CoreMods
-		if path_dcs then
+		if path_dcs and type(folderModName) == "string" then
 			fullPath = path_dcs .. "CoreMods/aircraft/" .. folderModName .. "/entry.lua"
 
 			if planeData.add_aircraftFileName then
@@ -4396,6 +4473,13 @@ function DataCompilation_DataDiscoveryA2(opts)
 				modRoot = path_dcs .. "CoreMods/aircraft/" .. folderModName
 				f0:close()
 			end
+
+		end
+
+		-- avion declare par un module CoreMods/tech (ex. B-52H dans HeavyMetalCore)
+		if not modRoot and techHit then
+			fullPath = techHit.fullPath
+			modRoot  = techHit.modRoot
 		end
 
 		if not modRoot then
@@ -4437,7 +4521,7 @@ function DataCompilation_DataDiscoveryA2(opts)
 			local wanted = dst.inherited_All_Mod_From or planeType
 
 			if wanted then
-				if isWantedAircraft(aircraft, wanted) then
+				if isWantedAircraft(aircraft, wanted, #collected == 1) then
 					matched = true
 
 					local tasksOk = cleanTasks(aircraft.Tasks)
@@ -4479,6 +4563,14 @@ function DataCompilation_DataDiscoveryA2(opts)
 			end
 		end
 
+		-- l'avion cherché n'a pas été lu : seule situation où les erreurs du mod méritent une ligne dans le BugList
+		if not matched then
+			local infoN = cacheInfo[fullPath]
+			if infoN and infoN.loaded and infoN.err then
+				log("DataDiscoveryA2 [" .. tostring(planeType) .. "] avion non trouve : " .. tostring(infoN.err))
+			end
+		end
+
 		if tasksInfo then
 			local infoT = cacheInfo[fullPath] or {}
 			tasksInfo[planeType] = {
@@ -4508,7 +4600,7 @@ function DataCompilation_DataDiscoveryA2(opts)
 
 	for planeType, planeData in pairs(Data_divers) do
 		if allModules or (AircraftInCampaign and AircraftInCampaign[planeType]) then
-			if planeData.folderModName then
+			if planeData.folderModName or findInTech(planeData.inherited_All_Mod_From or planeType) then
 				if allModules then
 					-- un module qui pose problème ne doit pas empêcher la lecture des autres
 					local ok, err = pcall(discoverPlane, planeType, planeData)
