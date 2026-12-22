@@ -1684,13 +1684,8 @@ Data_divers = {
 		requiredModules = true,						--itsModule
 		folderModName = "OH-6A",
 		addTasks = {                     -- defined in db_units_planes.lua
-			-- aircraft_task(Transport), --31
-			-- aircraft_task(Reconnaissance),
-			-- aircraft_task(CAS),
-		addTasks = {
 			aircraft_task(CAS),
 			aircraft_task(AFAC),
-		},
 		},
 		playable = true,
 	},
@@ -4684,47 +4679,64 @@ end
 
 
 
+-- UTIL_Data.lua : REMPLACE la fonction DataCompilation_TaskByPlane en entier.
+-- Changements :
+--  1) SAR et CSAR deviennent de vraies taches : TaskByPlane["SAR"] et ["CSAR"] sont crees ici,
+--     aircraft_task(SAR) / aircraft_task(CSAR) dans Tasks / addTasks sont donc acceptes.
+--  2) correction : un addTasks deja present ne coupe plus la lecture des addTasks suivants
+--     (l'ancien "if found then break end" sortait de la boucle au premier doublon).
+--  3) une tache inconnue (ou qui n'est pas un texte) est ignoree et loggee, sans planter.
+--  4) en debug : liste des helicos qui ont Transport mais pas SAR et/ou CSAR declares
+--     (aide pour l'option B : plus aucun SAR/CSAR automatique via Transport, a l'etape 2).
+--  5) le print "DEBUG ... version tolerante" de controle est retire.
 
 --rempli la table TaskByPlane avec les Tasks qui ne sont rempli que dans Data_divers
 function DataCompilation_TaskByPlane()
 
-	-- On parcourt chaque entrée de Data_divers
+	-- taches declarees "a part" : absentes de la table statique TaskByPlane
+	TaskByPlane["SAR"] = TaskByPlane["SAR"] or {}
+	TaskByPlane["CSAR"] = TaskByPlane["CSAR"] or {}
+
+	-- 1) addTasks : on les ajoute a Tasks quand elles n'y sont pas deja
 	for planeName, planeData in pairs(Data_divers) do
 
-		-- Si cette entrée contient des tâches à ajouter
 		if planeData.addTasks then
-			-- On clone la table principale pour pouvoir comparer sans modifier l'original
-			local clonePlaneData = DeepCopy(planeData)
 
-			-- On parcourt chaque tâche à ajouter
-			for _, newTask in pairs(planeData.addTasks) do
-				local found = false
-
-				-- On cherche si cette tâche existe déjà dans la copie
-				if clonePlaneData.Tasks then
-					for _, existingTask in pairs(clonePlaneData.Tasks) do
-						if existingTask == newTask then
-							found = true
-							break
-						end
-					end
+			local deja = {}
+			if planeData.Tasks then
+				for _, task in pairs(planeData.Tasks) do
+					deja[task] = true
 				end
-				if found then break end
+			end
 
-				-- Si la tâche n'existe pas encore, on l'ajoute
-				if not found then
+			for _, newTask in pairs(planeData.addTasks) do
+				if not deja[newTask] then
 					planeData.Tasks = planeData.Tasks or {}
 					table.insert(planeData.Tasks, newTask)
+					deja[newTask] = true
 				end
 			end
 		end
 	end
 
+	-- 2) chaque tache de chaque avion est inscrite dans TaskByPlane
+	local unknownSeen = {}
+
 	for planeType, planeData in pairs(Data_divers) do
 		if planeData.Tasks then
 			for taskN, task in pairs(planeData.Tasks) do
 				-- print("DataCompilation_TaskByPlane: planeType "..planeType.." task "..tostring(task))
-				if not TaskByPlane[task][planeType] then
+				if type(task) ~= "string" or type(TaskByPlane[task]) ~= "table" then
+					--tache inconnue de TaskByPlane (faute de nom ?) : on l'ignore pour cet avion, sans planter
+					local label = (type(task) == "string") and task or ("<"..type(task)..">")
+					local key = tostring(planeType).."|"..label
+					if not unknownSeen[key] then
+						unknownSeen[key] = true
+						local txt = "UTIL_Data DataCompilation_TaskByPlane: l'avion |"..tostring(planeType).."| declare la tache |"..label.."| absente de TaskByPlane, ignoree (Tasks/addTasks de Data_divers)"
+						print(txt)
+						if AddLog then AddLog(txt) end
+					end
+				elseif not TaskByPlane[task][planeType] then
 					TaskByPlane[task][planeType] = true
 				end
 			end
@@ -4738,7 +4750,25 @@ function DataCompilation_TaskByPlane()
 
 		end
 	end
+
+	-- 3) debug : helicos Transport sans SAR et/ou CSAR declares (a completer dans Data_divers avant l'etape 2)
+	if Debug and Debug.debug and type(IsHelicopter) == "table" then
+		local transport = TaskByPlane["Transport"] or {}
+		local manque = {}
+		for planeType in pairs(IsHelicopter) do
+			if transport[planeType] and not (TaskByPlane["SAR"][planeType] and TaskByPlane["CSAR"][planeType]) then
+				manque[#manque + 1] = planeType
+			end
+		end
+		if #manque > 0 then
+			table.sort(manque)
+			local txt = "UTIL_Data DataCompilation_TaskByPlane: helicos Transport sans SAR et/ou CSAR declare(s) : "..table.concat(manque, ", ")
+			print(txt)
+			if AddLog then AddLog(txt) end
+		end
+	end
 end
+
 
 Preset_AAA = {
     [1] = {

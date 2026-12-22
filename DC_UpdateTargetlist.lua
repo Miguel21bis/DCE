@@ -358,30 +358,243 @@ end
 -- 	["WWII Armour and Technics"] = "WWII Armour and Technics",
 -- }, -- end of ["requiredModules"]
 
-local function checkRequiredModules()
-	if  type(tabTemplates) == "table" then
-		for i = 1 , #tabTemplates do
-			dofile("Templates/"..tabTemplates[i])
+-- ============================================================================================
+-- DC_UpdateTargetlist.lua : REMPLACE la fonction "local function checkRequiredModules()" en entier
+-- (de la ligne "local function checkRequiredModules()" jusqu'a son "end" avec "return false").
+-- Le commentaire "-- ["requiredModules"] = ..." au-dessus peut rester.
+-- L'appel "checkRequiredModules()" juste en dessous reste identique, rien d'autre a changer.
+--
+-- Avant : la fonction relisait la liste LOCALE tabTemplates, vide a cet endroit du fichier
+--         (elle n'est remplie que plus bas, et seulement en debug) -> les modules des templates
+--         deja actives n'etaient jamais remis dans ListRequiredModules, donc plus dans le .miz.
+-- Apres : on retrouve les templates ACTIVES grace a la marque groupe.templateSource laissee dans
+--         oob_ground par Action.TemplateActive (elle est sauvee dans Active/oob_ground.lua, donc
+--         elle survit d'une mission a l'autre), on relit le requiredModules de chaque .stm
+--         (une seule lecture par fichier, gardee en cache) et on remplit ListRequiredModules.
+-- ============================================================================================
 
-			if staticTemplate.requiredModules then
-				for key, value in pairs(staticTemplate.requiredModules) do
-					local entry = {
-						["name"] = tostring(value),
-						["origine"] = {
-							"Template: "..tabTemplates[i],
-						}
-					}
-					if ListRequiredModules[value] then
-						table.insert(ListRequiredModules[value].origine, "Template: "..tabTemplates[i] )
-					else
-						ListRequiredModules[value] = entry
+-- cache : fichier template -> liste des noms de modules requis (le .stm n'est lu qu'une fois)
+TemplateModulesCache = TemplateModulesCache or {}
+
+local function readTemplateModules(file)
+	local cached = TemplateModulesCache[file]
+	if cached then return cached end
+
+	local list = {}
+	local oldStaticTemplate = staticTemplate			--dofile ecrase ce global : on le remet comme on l'a trouve
+	staticTemplate = nil
+
+	local ok, err = pcall(dofile, "Templates/"..file)
+	if not ok then
+		AddLog("DC_UT requiredModules : template |"..tostring(file).."| illisible, ses modules requis sont ignores : "..tostring(err))
+	elseif type(staticTemplate) == "table" and type(staticTemplate.requiredModules) == "table" then
+		for _, value in pairs(staticTemplate.requiredModules) do
+			list[#list + 1] = tostring(value)
+		end
+		table.sort(list)
+	end
+
+	staticTemplate = oldStaticTemplate
+	TemplateModulesCache[file] = list
+	return list
+end
+
+local retroTagCache = {}		--fichier .stm -> { [nomDeGroupe] = true }
+
+--noms des groupes sol d'un .stm (une seule lecture par fichier et par process)
+local function readTemplateGroupNames(file)
+	local cached = retroTagCache[file]
+	if cached then return cached end
+
+	local names = {}
+	local oldStaticTemplate = staticTemplate
+	staticTemplate = nil
+
+	local ok, err = pcall(dofile, "Templates/"..file)
+	if not ok then
+		AddLog("DC_UT RetroTag : template |"..tostring(file).."| illisible, ignore : "..tostring(err))
+	elseif type(staticTemplate) == "table" and type(staticTemplate.coalition) == "table" then
+		for _, coalition in pairs(staticTemplate.coalition) do
+			for _, country in pairs(coalition.country or {}) do
+				for _, classname in ipairs({ "vehicle", "ship", "static" }) do
+					local class = country[classname]
+					if type(class) == "table" and type(class.group) == "table" then
+						for _, group in pairs(class.group) do
+							if type(group) == "table" and type(group.name) == "string" then
+								names[group.name] = true
+							end
+						end
 					end
 				end
 			end
 		end
 	end
+
+	staticTemplate = oldStaticTemplate
+	retroTagCache[file] = names
+	return names
+end
+
+--fichiers .stm cites dans camp_triggers : Action.TemplateActive("a.stm") ou ({"a.stm", "b.stm"})
+local function templateFilesFromTriggers()
+	local files, seen = {}, {}
+	if type(camp_triggers) ~= "table" then return files end
+
+	for _, trigger in pairs(camp_triggers) do
+		if type(trigger) == "table" and type(trigger.action) == "table" then
+			for _, actionStr in pairs(trigger.action) do
+				if type(actionStr) == "string" and string.find(actionStr, "TemplateActive", 1, true) then
+					for _, quote in ipairs({ '"', "'" }) do
+						for file in string.gmatch(actionStr, quote.."([^"..quote.."]-%.stm)"..quote) do
+							if not seen[file] then
+								seen[file] = true
+								files[#files + 1] = file
+							end
+						end
+					end
+				end
+			end
+		end
+	end
+
+	table.sort(files)
+	return files
+end
+
+function RetroTagTemplates()
+	if camp.templateRetroTagDone then return end
+	if type(camp_triggers) ~= "table" or type(oob_ground) ~= "table" then return end	--rien a lire : on retentera
+
+	local files = templateFilesFromTriggers()
+	if #files == 0 then
+		camp.templateRetroTagDone = true
+		return
+	end
+
+	--noms des groupes de la mission de base : un groupe de meme nom y est un groupe de base, pas un import
+	local baseNames = {}
+	if type(mission) == "table" and type(mission.coalition) == "table" then
+		for _, side in pairs(mission.coalition) do
+			for _, country in pairs(side.country or {}) do
+				for _, class in pairs(country) do
+					if type(class) == "table" and type(class.group) == "table" then
+						for _, group in pairs(class.group) do
+							if type(group) == "table" and group.name then baseNames[group.name] = true end
+						end
+					end
+				end
+			end
+		end
+	end
+
+	local nbTagged, nbAmbiguous, nbBase = 0, 0, 0
+
+	for sideName, side in pairs(oob_ground) do
+		if type(side) == "table" then
+			for _, country in pairs(side) do
+				if type(country) == "table" then
+					for _, classname in ipairs({ "vehicle", "ship", "static" }) do
+						local class = country[classname]
+						if type(class) == "table" and type(class.group) == "table" then
+							for _, group in pairs(class.group) do
+								if type(group) == "table" and type(group.name) == "string"
+								and not group.templateSource and not group.wargameFormationId then
+
+									--noms a chercher dans les templates : nom actuel, nom d'origine, nom sans suffixe _T2, _T3
+									local wanted = { group.name }
+									if group.templateOrigName then wanted[#wanted + 1] = group.templateOrigName end
+									local stripped = string.gsub(group.name, "_T%d+$", "")
+									if stripped ~= group.name then wanted[#wanted + 1] = stripped end
+
+									--un nom de la mission de base (sans renommage) = groupe de base : jamais marque
+									if baseNames[group.name] and not group.templateOrigName then
+										local inTemplate = false
+										for _, file in ipairs(files) do
+											if readTemplateGroupNames(file)[group.name] then inTemplate = true break end
+										end
+										if inTemplate then nbBase = nbBase + 1 end
+									else
+										local found = {}
+										for _, file in ipairs(files) do
+											local names = readTemplateGroupNames(file)
+											for _, w in ipairs(wanted) do
+												if names[w] then found[#found + 1] = file break end
+											end
+										end
+
+										if #found == 1 then
+											group.templateSource = found[1]
+											nbTagged = nbTagged + 1
+											if Debug.debug then print("DC_UT RetroTag "..sideName.." |"..group.name.."| <- "..found[1]) end
+										elseif #found > 1 then
+											nbAmbiguous = nbAmbiguous + 1
+											AddLog("DC_UT RetroTag AMBIGU : groupe |"..group.name.."| present dans plusieurs templates ("..table.concat(found, ", ").."), non marque")
+										end
+									end
+								end
+							end
+						end
+					end
+				end
+			end
+		end
+	end
+
+	camp.templateRetroTagDone = true
+	AddLog("DC_UT RetroTag : "..nbTagged.." groupe(s) marque(s) templateSource, "..nbAmbiguous.." ambigu(s), "
+		..nbBase.." ignore(s) car de meme nom qu'un groupe de base_mission ("..#files.." template(s) de camp_triggers examines)")
+end
+
+
+local function checkRequiredModules()
+	--1) fichiers des templates deja actives = ceux dont des groupes portent templateSource dans oob_ground
+	local files = {}
+	for _, side in pairs(oob_ground) do
+		if type(side) == "table" then
+			for _, country in pairs(side) do
+				if type(country) == "table" then
+					for _, class in pairs(country) do
+						if type(class) == "table" and type(class.group) == "table" then
+							for _, group in pairs(class.group) do
+								if type(group) == "table" and type(group.templateSource) == "string" then
+									files[group.templateSource] = true
+								end
+							end
+						end
+					end
+				end
+			end
+		end
+	end
+
+	local sortedFiles = {}
+	for file in pairs(files) do sortedFiles[#sortedFiles + 1] = file end
+	table.sort(sortedFiles)
+
+	--2) leurs modules requis -> ListRequiredModules (meme structure qu'avant : name + origine)
+	local nbModules = 0
+	for _, file in ipairs(sortedFiles) do
+		for _, moduleName in ipairs(readTemplateModules(file)) do
+			local origine = "Template: "..file
+			if ListRequiredModules[moduleName] then
+				table.insert(ListRequiredModules[moduleName].origine, origine)
+			else
+				ListRequiredModules[moduleName] = {
+					["name"] = moduleName,
+					["origine"] = { origine },
+				}
+				nbModules = nbModules + 1
+			end
+		end
+	end
+
+	if Debug.debug and #sortedFiles > 0 then
+		AddLog("DC_UT requiredModules : "..#sortedFiles.." template(s) actif(s) dans oob_ground ("..table.concat(sortedFiles, ", ").."), "..nbModules.." module(s) requis ajoute(s)")
+	end
+
 	return false
 end
+
 
 
 checkRequiredModules()

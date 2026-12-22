@@ -2477,6 +2477,10 @@ Action = {}
 
 		--groupe deja dans oob_ground : on ne change que la route et la position des unites (ids et noms inchanges)
 		local function mergeGroup(existing, groupData)
+			if not existing.templateSource then
+				existing.templateSource = file
+			end
+
 			if groupData.route then
 				existing.route = groupData.route
 			end
@@ -2500,6 +2504,7 @@ Action = {}
 				end
 			end
 		end
+
 
 		-- cree une table identifiant des noms de pays
 		local countryNameToN = {
