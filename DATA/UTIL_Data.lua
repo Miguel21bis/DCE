@@ -580,12 +580,8 @@ TaskByPlane = {
 	},
 
 	["SEAD"] = {
-		-- ["AJS37"] = true,
-
 		["Tornado GR4"] = true,
-		["Tornado IDS"] = true,
-
-		-- ["A-4E-C"] = true,				--Mod				 
+		["Tornado IDS"] = true,			 
 
 		["AV8BNA"] = true,
 		["F-4E"] = true,
@@ -914,6 +910,7 @@ Data_divers = {
 		vCruise = 245,		--TODO a confirmer
 		hCruise = 5486.4,
 		playable = true,
+		refuellingReceptacleType = "drogue"
 	},
 
 	["vwv_crusader"] = 	{				--Mod
@@ -1195,6 +1192,7 @@ Data_divers = {
 		addTasks = {                     -- defined in db_units_planes.lua
 			aircraft_task("Escort"),
 		},
+		refuellingReceptacleType = "drogue"
 	},
 	["F-14"] = 	{--Common aircraft definitions
 		instrumentUnits = "imperial",
