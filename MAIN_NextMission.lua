@@ -1086,6 +1086,11 @@ Include("DC_Briefing.lua")
 Include("DC_RadioAudit.lua")   -- audit radio -> Debug/RadioAudit.log
 Include("DC_Final_steps.lua")
 
+--trace des vols : signale une valeur inconnue (ici, avant l'ecriture de Debug/BugList.lua)
+if mission_ini.flightTrack and mission_ini.flightTrack ~= true and mission_ini.flightTrack ~= "all" then
+	AddLog("MainNM WARNING: unknown flightTrack value in conf_mod (" .. tostring(mission_ini.flightTrack) .. "), no track recorded")
+end
+
 -- Écrit toujours le fichier (jamais de suppression) pour éviter tout état
 -- ambigu si un programme externe (antivirus, indexeur, sync) a brièvement
 -- verrouillé le fichier au moment d'un os.remove().
@@ -1699,7 +1704,8 @@ local campL = {
 	MsgForPlayerInMsn = MsgForPlayerInMsn,
 	wargame_convoys = WG_ConvoysData or nil,	--convois logistiques wargame pour cette mission (nil si absent/non activé)
 	wargame_airlift = WG_AirliftData or nil,	--logistique aerienne wargame (zones, vols IA, charges) pour cette mission
-	flightTrack = mission_ini.flightTrack and true or false,	--trace des vols joueurs (conf_mod) : lu par DCE_InGame
+	flightTrack = (mission_ini.flightTrack == true or mission_ini.flightTrack == "all"),	--trace des vols (conf_mod) : lu par DCE_InGame
+	flightTrackMode = (mission_ini.flightTrack == true and "players") or (mission_ini.flightTrack == "all" and "all") or "none",	--"none" | "players" | "all"
 	-- if not camp.missionHistory then camp.missionHistory = {} end
 	-- camp.missionHistory[camp.mission] = camp.date
 }

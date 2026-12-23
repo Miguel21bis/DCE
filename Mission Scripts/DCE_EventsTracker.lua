@@ -1456,24 +1456,33 @@ do
 	end
 
 	-- demarrage (appele une fois, sous pcall, en bas du fichier)
+	-- campL.flightTrackMode : "none" | "players" (joueurs / clients) | "all"
+	-- absent (ancien .miz) : flightTrack true -> "players", sinon "none"
 	function FlightTracks.start()
-		if campL and campL.flightTrack == false then
-			wantPlayers = false
-			wantAI = false
+		local mode = campL and campL.flightTrackMode
+		if mode ~= "none" and mode ~= "players" and mode ~= "all" then
+			if campL and campL.flightTrack == true then
+				mode = "players"
+			else
+				mode = "none"
+			end
 		end
+		wantPlayers = (mode ~= "none")
+		wantAI = (mode == "all")
 
-		if not wantPlayers and not wantAI then
+		local path = PathDCE .. "MissionTracks.txt"
+		local f, err = io.open(path, "w") -- "w" : fichier vide a chaque chargement, meme en "none"
+		if not f then
+			logErr("FlightTracks ouverture " .. tostring(path), err)
+			return
+		end
+		if mode == "none" then
+			f:close()
 			return
 		end
 		if type(coalition.getPlayers) ~= "function" or type(coalition.getGroups) ~= "function" then
 			logErr("FlightTracks", "inactif : fonction coalition.getPlayers / getGroups absente")
-			return
-		end
-
-		local path = PathDCE .. "MissionTracks.txt"
-		local f, err = io.open(path, "w")					-- "w" : fichier vide a chaque chargement de mission
-		if not f then
-			logErr("FlightTracks ouverture " .. tostring(path), err)
+			f:close()
 			return
 		end
 		f:write("H;1\n")
