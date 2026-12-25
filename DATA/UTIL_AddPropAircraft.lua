@@ -10,12 +10,6 @@ if Debug.debug then print("START UTIL_AddPropAircraft.lua  =-=-=-=-=-=-=-=-=-=-=
 
 Data_AddPropAircraft = {
 
-	["A-10C_2"] = 
-	{
-		["SADL_TN"] = "0164",
-		["VoiceCallsignLabel"] = "BR",
-		["VoiceCallsignNumber"] = "53",
-	},
 	["A-4E-C"] = {							--A-4E-C	Mod	
 		["CBU2BATPP"] = 0,
 		["HideECMPanel"] = false,
@@ -27,12 +21,52 @@ Data_AddPropAircraft = {
         ["CBU2ATPP"] = 0,
         ["Auto_Catapult_Power"] = false,
 	},
+
+	["A-7E-Corsair-II"] = 					--Mod	
+	{
+		["A7E_BOMB_CCIP"] = true,
+		["A7E_ILS_FREQUENCY"] = 0,
+		["A7E_ICLS_RECEIVER"] = false,
+		["A7E_MAVERICK"] = false,
+		["A7E_STORED_INS_ALIGNMENT"] = true,
+		["A7E_ICLS_CHANNEL"] = 0,
+		["A7E_ILS_RECEIVER"] = false,
+	},
+
+	["A-10C_2"] = 
+	{
+		["SADL_TN"] = "0164",
+		["VoiceCallsignLabel"] = "BR",
+		["VoiceCallsignNumber"] = "53",
+	},
+
 	["AJS-37"] = {							--AJS-37 Viggen
 		["Rb04GroupTarget"] = 3,
 		["WeapSafeHeight"] = 1,
 		["Rb04VinkelHopp"] = 0,
 		["MissionGeneratorSetting"] = 0,
 	},
+	["A-37B-Dragonfly"] = 					--Mod
+	{
+		["SoloFlight"] = false,
+		["A37_Crew_1_Moustache"] = 0,
+		["A37_Crew_1_Vest"] = 0,
+		["A37_Crew_0_Glasses"] = 1,
+		["A37_Crew_0_Helmet"] = 0,
+		["A37_Crew_0_Visor"] = 1,
+		["A37_Crew_0_VestStyle"] = 0,
+		["A37_Crew_0_Moustache"] = 0,
+		["A37_Crew_1_Helmet"] = 0,
+		["A37_Crew_0_Mask"] = 0,
+		["A37_Crew_1_Glasses"] = 1,
+		["NetCrewControlPriority"] = 0,
+		["A37_Crew_1_Mask"] = 0,
+		["A37_Crew_0_Suit"] = 0,
+		["A37_Crew_1_Suit"] = 0,
+		["A37_Crew_1_VestStyle"] = 0,
+		["A37_Crew_1_Visor"] = 1,
+		["A37_Crew_0_Vest"] = 0,
+	}, -- end of ["AddPropAircraft"]
 	["AV8BNA"] = {							--Harrier
 		["ClockTime"] = 1,
 		["EWDispenserBR"] = 2,
@@ -131,6 +165,9 @@ Data_AddPropAircraft = {
 		["FlareBurst"] = 0,
 		["LaserCode10"] = 8,
 		["ChaffBurst"] = 0,
+	},
+	["F-8E-Crusader"] = {							--Crusader
+		["F8E_RWR_RETROFIT"] = false,
 	},
 	["F-14"] = {							--Tomcat A/B
 		["LGB100"] = 6,

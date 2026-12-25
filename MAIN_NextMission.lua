@@ -10,7 +10,7 @@
 -- Reglages dans MemTrace (actif = false coupe tout).
 if not MemTrace then
 	MemTrace = {
-		actif   = false,					--false = plus aucune ligne [MEM]
+		actif   = false,				--false = plus aucune ligne [MEM]
 		fichier = "Debug/Memory.log",	--log DEDIE a la memoire (uniquement des lignes [MEM]) ; nil = pas d'ecriture disque
 		console = true,					--false = rien dans la console, tout reste dans le fichier
 		top     = 12,					--nb de gros globaux listes dans un snapshot (0 = pas de liste, plus rapide)
@@ -368,7 +368,7 @@ local misStr = zipFile:unzReadAllCurrentFile()
 local misStrFunc = loadstring(misStr)()
 --déjà appeler par LoadFileAndUpdate(), et ceci ecrase le mission["start_time"]
 --attention, pour que la mission ne démarre pas a l'heure de base_mission, il faut ça:
-mission["start_time"] = camp.time																--set mission start time
+mission["start_time"] = camp.time							--set mission start time
 
 
 zipFile:unzLocateFile('options')
@@ -480,7 +480,7 @@ end
 local addTriggersZOne
 local destN = 0
 for scen_name, scen in pairs(oob_scen) do									--iterate through destroyed scenery objects
-	if destN <= 5 and scen.x and scen.y then																--destroyed scenery object has x and z coordinates
+	if destN <= 5 and scen.x and scen.y then															--destroyed scenery object has x and z coordinates
 
 		local isForest = false
 		if scen.sceneryTypeName and string.find(scen.sceneryTypeName, "FOREST")  then
@@ -623,7 +623,7 @@ local function addFileTrigger(filename, cond0, predicate1, predicate2)
 	mapResource["ResKey_Action_" .. mission.maxDictId] = filename
 	mission.trig.funcStartup[trig_n] = "if mission.trig.conditions[" .. trig_n .. "]() then mission.trig.actions[" .. trig_n .. "]() end"
 	mission.trig.flag[trig_n] = true
-	mission.trig.conditions[trig_n] = cond																						--"return(true)"
+	mission.trig.conditions[trig_n] = cond																				--"return(true)"
 	--							[1] = "a_do_script_file(getValueResourceByKey(\"ResKey_Action_6\"));",
 	if predicate2 == "a_out_sound_c" then
 		mission.trig.actions[trig_n] = "a_out_sound_c(\"\", getValueResourceByKey(\"ResKey_Action_" .. mission.maxDictId .. "\"), 0);"
@@ -684,7 +684,7 @@ function AddFileTriggerTempo(arg_filename, arg_time, arg_predicat0, arg_actionPr
 				}
 			}
 			--ref:		a_do_script(\"ctld.JTACAutoLase('JTAC1', 1688, true,\\\"all\\\",1)\");a_do_script(\"ctld.JTACAutoLase(
-			s = s.."a_do_script(\\\"ctld.JTACAutoLase(\\\\'\"..value.NameJTAC..\"\\\\', 1688, true,\\\"all\\\",1));"
+			s = s.."a_do_script(\\\"ctld.JTACAutoLase(\\\\'"..value.NameJTAC.."\\\\', 1688, true,\\\"all\\\",1));"
 		end
 
 		table.insert(table_trigrulesAction, trigrulesAction)
@@ -783,15 +783,44 @@ local function makePayloadRestricted()
 end
 
 
-addFileTrigger("DCE_Util_Common.lua")																-- Chantier A DCE InGame : utilitaires génériques (avant tout le reste)
+
+-- Reglages internes (modifies par DCE_Manager, pas dans conf_mod)
+SCAN_RELIEF = false								-- true : DCE_ScanRelief.lua est injecte et lance au debut de la mission (il ecrase DATA\DCE_ReliefData_<theatre>.lua)
+INJECT_RELIEF_IN_MIZ = true						-- true : ancien fichier de relief injecte dans le .miz (DCE_Altitude l'y lit encore) ; passer a false apres validation, puis supprimer les lignes protegees ci-dessous
+
+addFileTrigger("DCE_Util_Common.lua")							-- Chantier A DCE InGame : utilitaires génériques (avant tout le reste)
+addFileTrigger("DCE_Altitude.lua")								-- Custom_Altitude (sorti de DCE_CustomTasksScript), dépend de DCE_Util_Common
+
+if os.getenv("DCEM_SCAN_RELIEF") == "1" then SCAN_RELIEF = true end
+
+if SCAN_RELIEF then
+	addFileTrigger("DCE_ScanRelief.lua")							-- outil de creation de la grille : lance a MISSION START, ecrit dans DATA
+end
+
+--relief : donnees du theatre (DCE_ReliefData_<theatre>.lua), injectees seulement si le fichier existe dans Mission Scripts
+--ReliefDataFile reste nil si le theatre n'a pas de fichier : ni trigger, ni ajout au .miz, aucune erreur
+ReliefDataFile = nil
+if INJECT_RELIEF_IN_MIZ then		--ancien chemin : a supprimer en entier quand INJECT_RELIEF_IN_MIZ passe a false
+	local theatreName = mission.theatre				--nom DCS d'origine, avec majuscule ("Caucasus", "Kola") : meme ecriture que les noms de fichiers
+	if type(theatreName) == "string" and theatreName ~= "" then
+		local fileName = "DCE_ReliefData_"..theatreName..".lua"
+		local f = io.open("../../../ScriptsMod."..VersionPackageICM.."/Mission Scripts/"..fileName, "rb")
+		if f then
+			f:close()
+			ReliefDataFile = fileName
+		end
+	end
+end
+if ReliefDataFile then addFileTrigger(ReliefDataFile) end
+
 addFileTrigger("DCE_Convoys.lua")       -- Logistics wargame : spawn convois depuis campL.wargame_convoys
 addFileTrigger("camp_status.lua")
 addFileTrigger("DCE_Airlift.lua")       -- Logistics wargame : logistique aerienne (zones, stationnaire IA, menu F10 joueur)
-addFileTrigger("DCE_RadioF10.lua")																-- Renomme depuis AddCommandRadioF10.lua
-addFileTrigger("DCE_Background.lua")																-- Chantier B2 DCE InGame : sous-systèmes tâche de fond (avoidArea, EWR, CarrierDeckMonitor...)
+addFileTrigger("DCE_RadioF10.lua")														-- Renomme depuis AddCommandRadioF10.lua
+addFileTrigger("DCE_Background.lua")														-- Chantier B2 DCE InGame : sous-systèmes tâche de fond (avoidArea, EWR, CarrierDeckMonitor...)
 addFileTrigger("DCE_EventsTracker.lua")
-addFileTrigger("Fuel_Check.lua")																				-- Norman99 Modification	M57
-addFileTrigger("ATC_ShutUp_GENERIC.lua")																		-- Psyko Modification		M59
+addFileTrigger("Fuel_Check.lua")																			-- Norman99 Modification	M57
+addFileTrigger("ATC_ShutUp_GENERIC.lua")													-- Psyko Modification		M59
 addFileTrigger("GCIdata.lua")
 addFileTrigger("DCE_GCIscript.lua")
 addFileTrigger("DCE_ARM_Defence_Script.lua")
@@ -799,12 +828,12 @@ addFileTrigger("DCE_CustomTasksScript.lua")
 addFileTrigger("DCE_CarrierIntoWindScript.lua")
 addFileTrigger("DCE_Pedro.lua")
 addFileTrigger("DCE_SAR.lua")
-addFileTrigger("DCE_Cercle_City.lua")
+-- addFileTrigger("DCE_Cercle_City.lua")						-- systeme Cercle City arrete pour l'instant (voir aussi le zipAddFile plus bas)
 addFileTrigger("DCE_AirGroundAttackScript.lua")
 addFileTrigger("DCE_bombOnRunway.lua")
 addFileTrigger("beacon.ogg", nil, nil, "a_out_sound_c")
 addFileTrigger("beaconsilent.ogg", nil, nil, "a_out_sound_c")
--- AddFileTrigger("CG_ArtySpotter.lua")																		--https://www.digitalcombatsimulator.com/fr/files/3339128/
+-- AddFileTrigger("CG_ArtySpotter.lua")										--https://www.digitalcombatsimulator.com/fr/files/3339128/
 
 
 
@@ -832,9 +861,9 @@ end
 --weather
 mission.weather = WeatherParams
 
-camp.SC_FullPlaneOnDeck = mission_ini.SC_FullPlaneOnDeck																-- modification M37.d SuperCarrier
-camp.CV_Vmax = Data_configuration.CV_Vmax																			-- modification M37.d SuperCarrier
-camp.CV_windDeck = Data_configuration.CV_windDeck																	-- modification M37.d SuperCarrier
+camp.SC_FullPlaneOnDeck = mission_ini.SC_FullPlaneOnDeck															-- modification M37.d SuperCarrier
+camp.CV_Vmax = Data_configuration.CV_Vmax													-- modification M37.d SuperCarrier
+camp.CV_windDeck = Data_configuration.CV_windDeck													-- modification M37.d SuperCarrier
 camp.CV_despawnAfterLanding = Data_configuration.CV_despawnAfterLanding												-- modification M18.e despawn (e: option confMod)
 camp.SC_CarrierIntoWind = string.lower(mission_ini.SC_CarrierIntoWind)												-- modification M36.d	MenuRadio request manual TurnIntoWind
 camp.debug = Debug.debug
@@ -981,6 +1010,9 @@ if MissionInstance >= 2 then
 
 end
 
+Include("UTIL_Relief.lua")
+LoadRelief(camp.theatre)										--une fois par generation, avant tout calcul d'altitude ; absent = journal + replis, jamais d'altitude inventee
+
 PayloadRestricted = makePayloadRestricted()
 
 
@@ -988,6 +1020,7 @@ PayloadRestricted = makePayloadRestricted()
 -- dofile("../../../ScriptsMod."..VersionPackageICM.."/DC_UpdateOOBGround.lua")		-- add oob_ground in mission.coalition..... don't forget ^^
 Include("ATO_ThreatEvaluation.lua")
 Include("DC_UpdateOOBGround.lua")
+Include("DC_FixTacan.lua")
 
 
 if ArgTools == "KillTarget" then
@@ -1007,13 +1040,15 @@ end
 
 -- dofile("../../../ScriptsMod." .. VersionPackageICM .. "/ATO_FlightPlan.lua")
 
+   CheckHumanLoadoutsOrStop()	--bloque proprement si le joueur / un client a un avion sans loadout dans cette campagne (voir FUNC_Loadout.lua)
+
    Include("ATO_RouteGenerator.lua")
    Include("ATO_Generator.lua")	--point d'entree : charge les fichiers du dossier ATO_Generator\
 
 	Include("ATO_PlayerAssign.lua")
 
 	if HoDumpATO then HoDumpATO("APRES ATO_PlayerAssign : VERDICT (IA / joueur / client)", true) end
-	
+
 	Include("ATO_Timing.lua")
 	Include("ATO_FlightPlan.lua")
 
@@ -1048,7 +1083,13 @@ end
 Include("DC_StaticAircraft.lua")
 Include("DC_Prune.lua")
 Include("DC_Briefing.lua")
+Include("DC_RadioAudit.lua")   -- audit radio -> Debug/RadioAudit.log
 Include("DC_Final_steps.lua")
+
+--trace des vols : signale une valeur inconnue (ici, avant l'ecriture de Debug/BugList.lua)
+if mission_ini.flightTrack and mission_ini.flightTrack ~= true and mission_ini.flightTrack ~= "all" then
+	AddLog("MainNM WARNING: unknown flightTrack value in conf_mod (" .. tostring(mission_ini.flightTrack) .. "), no track recorded")
+end
 
 -- Écrit toujours le fichier (jamais de suppression) pour éviter tout état
 -- ambigu si un programme externe (antivirus, indexeur, sync) a brièvement
@@ -1069,7 +1110,7 @@ Include("UTIL_Debug.lua")
 camp["groundthreats"] = groundthreats
 
 
-mission.currentKey = 1500000																--not clear how this works but is required for multiplyer clients to be available for selection on mission start
+mission.currentKey = 1500000											--not clear how this works but is required for multiplyer clients to be available for selection on mission start
 
 --########   1   ##############
 --########   1   ##############
@@ -1077,6 +1118,14 @@ mission.currentKey = 1500000																--not clear how this works but is re
 --########   1   ##############
 --########   1   ##############
 
+--unite "piste" (FARP, heliport) : son unitId est aussi l'airdromeId de db_airbases et la cle de son warehouse.
+-- Principe : rien n'est supprime. Les doublons sont corriges PAR GROUPE (par reference, plus par nom) :
+--   la 1ere occurrence (ordre fixe : cote, pays, categorie) garde son id / son nom, les suivantes sont
+--   incrementees : groupId = max+1, max+2...  ;  nom = "<nom>_2", "<nom>_3"...
+--   Les pistes (FARP, heliports) et les unites qui ont un warehouse gardent leur unitId : c'est l'autre
+--   unite qui est renumerotee. Les noms des pistes et des navires ne sont jamais renommes.
+-- Les locals groupId / uniId / name sont conserves : le bloc "########   2" juste apres les reaffecte.
+--=====================================================================================================
 --unite "piste" (FARP, heliport) : son unitId est aussi l'airdromeId de db_airbases et la cle de son warehouse.
 --Il ne doit jamais etre change : en cas de doublon, c'est l'AUTRE unite qui est renumerotee.
 function IsPisteUnit(unit)
@@ -1086,192 +1135,169 @@ end
 local groupId = {}
 local uniId = {}
 local name = {}
-local groupIdError = {}
-local minGroupId = 999999
-local maxGroupId = 0
-local unitIdError = {}
-local minUnitId = 999999
-local maxUnitId = 0
 
-for _, side in pairs(mission.coalition) do
-	for _, country_ in pairs(side.country) do
-		for _, categorie_ in pairs(country_) do
-			if type(categorie_) == "table" and categorie_.group then
-				for _, group in pairs(categorie_) do
-					for _, group_ in pairs(group) do
+do
+	--cles triees : meme resultat a chaque passe (pairs() n'a pas d'ordre fixe)
+	local function sortedKeys(t)
+		local keys = {}
+		for k in pairs(t) do keys[#keys + 1] = k end
+		table.sort(keys, function(a, b)
+			if type(a) == "number" and type(b) == "number" then return a < b end
+			return tostring(a) < tostring(b)
+		end)
+		return keys
+	end
 
-						if group_.groupId > maxGroupId then
-							maxGroupId = group_.groupId
-						end
-						if group_.groupId < minGroupId then
-							minGroupId = group_.groupId
-						end
+	--unite dont l'id ne doit pas changer : piste, ou unite qui a un warehouse
+	local function IsProtected(unit)
+		if IsPisteUnit(unit) then return true end
+		return warehouses and warehouses.warehouses and warehouses.warehouses[unit.unitId] ~= nil
+	end
 
-						if not  name[group_.name] then
-							name[group_.name] = group_.name
-						else
-							-- print("MainNM error, duplicate of |"..categorie.."| name |".. name[group_.name] .."|and|"..tostring(group_.name))
-						end
-
-
-						if not groupId[group_.groupId] then
-							groupId[group_.groupId] = group_.groupId
-						else
-							-- print("MainNM error, duplicate of |"..categorie.."| OLD GroupId |".. GroupId[group_.groupId].."|and|"..tostring(group_.name) )
-
-							table.insert(groupIdError, group_.name )
-						end
-
-						--TODO ajouter ici une condition pour que les unitId des pistes (FARP et autres) ne soient pas changé
-						for _, unit in ipairs(group_.units) do
-
-							if unit.unitId > maxUnitId then
-								maxUnitId = unit.unitId
-							end
-							if unit.unitId < minUnitId then
-								minUnitId = unit.unitId
-							end
-
-							local holder = uniId[unit.unitId]			--unite qui porte deja cet id (table), ou nil
-							if not holder then
-								uniId[unit.unitId] = unit
-							elseif IsPisteUnit(unit) and not IsPisteUnit(holder) then
-								--la piste garde son id : c'est l'unite deja enregistree qui sera renumerotee
-								table.insert(unitIdError, holder.name )
-								uniId[unit.unitId] = unit
-							else
-								-- print("MainNM error, duplicate of |"..tostring(categorie)..| OLD uniId ...)
-								table.insert(unitIdError, unit.name )
-								if IsPisteUnit(unit) then
-									print("MainNM ATTENTION: unitId de piste en double |"..tostring(unit.name).."| id "..tostring(unit.unitId).." (deja porte par une autre piste)")
-								end
-							end
-
-						end
+	--liste a plat de tous les groupes de la mission
+	local groups = {}
+	for _, sideName in ipairs(sortedKeys(mission.coalition)) do
+		local side = mission.coalition[sideName]
+		for _, countryN in ipairs(sortedKeys(side.country)) do
+			local country = side.country[countryN]
+			for _, catName in ipairs(sortedKeys(country)) do
+				local cat = country[catName]
+				if type(cat) == "table" and type(cat.group) == "table" then
+					for _, g in ipairs(cat.group) do
+						groups[#groups + 1] = { g = g, cat = catName, side = sideName }
 					end
 				end
 			end
 		end
 	end
-end
-print()
---renumerote automatiquement le groupId en doublon
-for _ , refName in pairs(groupIdError) do
 
-	local nTentative = 0
-	local found = false
-	local testId = 1
-	if minGroupId > 1 then
-		repeat
-			testId = math.random(1,minGroupId)
-			if not groupId[testId] then
-				found = true
+	local nbGroupId, nbGroupName, nbUnitId, nbUnitName = 0, 0, 0, 0
+	local parCat = {}
+	local function compte(cat) parCat[cat] = (parCat[cat] or 0) + 1 end
+	local function trace(msg) if Debug and Debug.debug then print(msg) end end
+
+	-----------------------------------------------------------------------------------------------
+	-- groupId
+	-----------------------------------------------------------------------------------------------
+	local takenG, seenG, maxG = {}, {}, 0
+	for _, e in ipairs(groups) do
+		local id = e.g.groupId
+		if type(id) == "number" then
+			takenG[id] = true
+			if id > maxG then maxG = id end
+		end
+	end
+	for _, e in ipairs(groups) do
+		local g = e.g
+		if type(g.groupId) ~= "number" or seenG[g.groupId] then
+			local old = g.groupId
+			repeat maxG = maxG + 1 until not takenG[maxG]
+			takenG[maxG] = true
+			g.groupId = maxG
+			nbGroupId = nbGroupId + 1
+			compte(e.cat)
+			trace("MainNM groupId en double renumerote : |"..tostring(g.name).."| "..tostring(old).." -> "..tostring(g.groupId).." ("..e.side.."."..e.cat..")")
+		end
+		seenG[g.groupId] = true
+	end
+
+	-----------------------------------------------------------------------------------------------
+	-- noms de groupes
+	-----------------------------------------------------------------------------------------------
+	local takenN, seenN = {}, {}
+	for _, e in ipairs(groups) do
+		if type(e.g.name) == "string" then takenN[e.g.name] = true end
+	end
+	for _, e in ipairs(groups) do
+		local g = e.g
+		if type(g.name) == "string" then
+			if seenN[g.name] then
+				local old, n, cand = g.name, 2, nil
+				repeat cand = old.."_"..n; n = n + 1 until not takenN[cand]
+				takenN[cand] = true
+				g.name = cand
+				nbGroupName = nbGroupName + 1
+				compte(e.cat)
+				trace("MainNM nom de groupe en double renomme : |"..old.."| -> |"..cand.."| ("..e.side.."."..e.cat..")")
 			end
-			nTentative = nTentative + 1
-		until found or nTentative > 50
+			seenN[g.name] = true
+		end
 	end
 
-	if not found then
-		repeat
-			testId = math.random(minGroupId,maxGroupId)
-			if not groupId[testId] then
-				found = true
-			end
-			nTentative = nTentative + 1
-		until found or nTentative > 500
-	end
-
-	if not found then
-		testId =  maxGroupId + 1
-	end
-
-	if testId > maxGroupId then
-		maxGroupId = testId
-	end
-	if testId < minGroupId then
-		minGroupId = testId
-	end
-
-	--change l'Id dans la mission
-	for _, side in pairs(mission.coalition) do																--iterate through sides
-		for _, country_ in pairs(side.country) do																--iterate through countries
-			for _, categorie_ in pairs(country_) do
-				if type(categorie_) == "table" and categorie_.group then
-					for _, group in pairs(categorie_) do
-						for _, group_ in pairs(group) do
-							if group_.name == refName then
-								-- print("MainNM MISSION update NEW GroupId |"..testId.."| GroupName |".. group_.name)
-								group_.groupId = testId
-							end
-						end
-					end
-				end
+	-----------------------------------------------------------------------------------------------
+	-- unitId (les pistes / warehouses d'abord : ils gardent leur id)
+	-----------------------------------------------------------------------------------------------
+	local takenU, seenU, maxU = {}, {}, 0
+	for _, e in ipairs(groups) do
+		for _, u in ipairs(e.g.units or {}) do
+			if type(u.unitId) == "number" then
+				takenU[u.unitId] = true
+				if u.unitId > maxU then maxU = u.unitId end
 			end
 		end
 	end
-end
-print()
-
---renumerote automatiquement le uniId en doublon
-for _ , refNameB in pairs(unitIdError) do
-
-	local nTentative = 0
-	local found = false
-	local testId = 1
-	if minUnitId > 1 then
-		repeat
-			testId = math.random(1,minUnitId)
-			if not uniId[testId] then
-				found = true
-			end
-			nTentative = nTentative + 1
-		until found or nTentative > 50
-	end
-
-	if not found then
-		repeat
-			testId = math.random(minUnitId,maxUnitId)
-			if not uniId[testId] then
-				found = true
-			end
-			nTentative = nTentative + 1
-		until found or nTentative > 500
-	end
-
-	if not found then
-		testId =  maxUnitId + 1
-	end
-
-	uniId[testId] = testId			--id pris : le doublon suivant ne doit pas tomber dessus
-
-	if testId > maxUnitId then
-		maxUnitId = testId
-	end
-	if testId < minUnitId then
-		minUnitId = testId
-	end
-
-	for _, sideB in pairs(mission.coalition) do																--iterate through sides
-		for _, countryB in pairs(sideB.country) do																--iterate through countries
-			for _, categorieB in pairs(countryB) do
-				if type(categorieB) == "table" and categorieB.group then
-					for _, groupsB in pairs(categorieB) do
-						for _, groupB in pairs(groupsB) do
-
-							for _, unitB in ipairs(groupB.units) do
-								if unitB.name == refNameB then
-									-- print("MainNM update MISSION NEW uniId |"..testId.."| groupName |".. groupB.name.."| unitName |".. unitB.name)
-									unitB.unitId = testId
-
-									-- print("MainNM new uniId? "..tostring(categorieB[_groupB][groupNB].units[unitNB].unitId))
-								end
-							end
-
-						end
-					end
+	for _, e in ipairs(groups) do
+		for _, u in ipairs(e.g.units or {}) do
+			if IsProtected(u) then
+				if seenU[u.unitId] then
+					print("MainNM ATTENTION: unitId de piste/warehouse en double |"..tostring(u.name).."| id "..tostring(u.unitId).." (deja porte par une autre piste)")
 				end
+				seenU[u.unitId] = true
 			end
 		end
+	end
+	for _, e in ipairs(groups) do
+		for _, u in ipairs(e.g.units or {}) do
+			if not IsProtected(u) then
+				if type(u.unitId) ~= "number" or seenU[u.unitId] then
+					local old = u.unitId
+					repeat maxU = maxU + 1 until not takenU[maxU]
+					takenU[maxU] = true
+					u.unitId = maxU
+					nbUnitId = nbUnitId + 1
+					compte(e.cat)
+					trace("MainNM unitId en double renumerote : |"..tostring(u.name).."| (groupe |"..tostring(e.g.name).."|) "..tostring(old).." -> "..tostring(u.unitId))
+				end
+				seenU[u.unitId] = true
+			end
+		end
+	end
+
+	-----------------------------------------------------------------------------------------------
+	-- noms d'unites (pistes et navires : jamais renommes, d'autres tables les referencent par nom)
+	-----------------------------------------------------------------------------------------------
+	local takenUN, seenUN = {}, {}
+	for _, e in ipairs(groups) do
+		for _, u in ipairs(e.g.units or {}) do
+			if type(u.name) == "string" then takenUN[u.name] = true end
+		end
+	end
+	for _, e in ipairs(groups) do
+		for _, u in ipairs(e.g.units or {}) do
+			if type(u.name) == "string" then
+				if seenUN[u.name] and not IsProtected(u) and e.cat ~= "ship" then
+					local old, n, cand = u.name, 2, nil
+					repeat cand = old.."_"..n; n = n + 1 until not takenUN[cand]
+					takenUN[cand] = true
+					u.name = cand
+					nbUnitName = nbUnitName + 1
+					compte(e.cat)
+					trace("MainNM nom d'unite en double renomme : |"..old.."| -> |"..cand.."| (groupe |"..tostring(e.g.name).."|, "..e.side.."."..e.cat..")")
+				end
+				seenUN[u.name] = true
+			end
+		end
+	end
+
+	-----------------------------------------------------------------------------------------------
+	-- resume (visible dans la BugList si quelque chose a ete corrige)
+	-----------------------------------------------------------------------------------------------
+	local total = nbGroupId + nbGroupName + nbUnitId + nbUnitName
+	if total > 0 then
+		local cats = {}
+		for _, c in ipairs(sortedKeys(parCat)) do cats[#cats + 1] = c.."="..parCat[c] end
+		AddLog("MainNM doublons corriges dans la mission : groupId "..nbGroupId..", nom de groupe "..nbGroupName
+			..", unitId "..nbUnitId..", nom d'unite "..nbUnitName.." (par categorie : "..table.concat(cats, ", ")..")")
 	end
 end
 
@@ -1287,8 +1313,8 @@ groupId = {}
 uniId = {}
 name = {}
 
-for _, side in pairs(mission.coalition) do																--iterate through sides
-	for _, country_ in pairs(side.country) do																--iterate through countries
+for _, side in pairs(mission.coalition) do															--iterate through sides
+	for _, country_ in pairs(side.country) do															--iterate through countries
 		for _, categorie_ in pairs(country_) do
 			if type(categorie_) == "table" and categorie_.group then
 				for _, group in pairs(categorie_) do
@@ -1331,8 +1357,8 @@ end
 --supprime les informations de DCE dans le fichier mission
 
 if Debug.allUnhide then
-	for _, side in pairs(mission.coalition) do																--iterate through sides
-		for _, country_ in pairs(side.country) do																--iterate through countries
+	for _, side in pairs(mission.coalition) do															--iterate through sides
+		for _, country_ in pairs(side.country) do															--iterate through countries
 			for _, categorie_ in pairs(country_) do
 				if type(categorie_) == "table" and categorie_.group then
 					for _, groups in pairs(categorie_) do
@@ -1642,9 +1668,9 @@ local campL = {
 	--weather
 	weather = WeatherParams,
 
-	SC_FullPlaneOnDeck = mission_ini.SC_FullPlaneOnDeck,																-- modification M37.d SuperCarrier
-	CV_Vmax = Data_configuration.CV_Vmax,																			-- modification M37.d SuperCarrier
-	CV_windDeck = Data_configuration.CV_windDeck,																	-- modification M37.d SuperCarrier
+	SC_FullPlaneOnDeck = mission_ini.SC_FullPlaneOnDeck,										-- modification M37.d SuperCarrier
+	CV_Vmax = Data_configuration.CV_Vmax,													-- modification M37.d SuperCarrier
+	CV_windDeck = Data_configuration.CV_windDeck,													-- modification M37.d SuperCarrier
 	CV_despawnAfterLanding = Data_configuration.CV_despawnAfterLanding,												-- modification M18.e despawn (e: option confMod)
 	SC_CarrierIntoWind = string.lower(mission_ini.SC_CarrierIntoWind),												-- modification M36.d	MenuRadio request manual TurnIntoWind
 
@@ -1678,7 +1704,8 @@ local campL = {
 	MsgForPlayerInMsn = MsgForPlayerInMsn,
 	wargame_convoys = WG_ConvoysData or nil,	--convois logistiques wargame pour cette mission (nil si absent/non activé)
 	wargame_airlift = WG_AirliftData or nil,	--logistique aerienne wargame (zones, vols IA, charges) pour cette mission
-	flightTrack = mission_ini.flightTrack and true or false,	--trace des vols joueurs (conf_mod) : lu par DCE_InGame
+	flightTrack = (mission_ini.flightTrack == true or mission_ini.flightTrack == "all"),	--trace des vols (conf_mod) : lu par DCE_InGame
+	flightTrackMode = (mission_ini.flightTrack == true and "players") or (mission_ini.flightTrack == "all" and "all") or "none",	--"none" | "players" | "all"
 	-- if not camp.missionHistory then camp.missionHistory = {} end
 	-- camp.missionHistory[camp.mission] = camp.date
 }
@@ -1693,6 +1720,24 @@ CampTotalTimeS = SecondsBetween(camp.dateInit, camp.date)
 CampTotalTimeH = CampTotalTimeS /3600
 camp.date.CampTotalTimeS = CampTotalTimeS
 camp.date.CampTotalTimeH = CampTotalTimeH
+
+--fiabilise la date ecrite dans le .miz : base_mission.miz est recharge au debut de ce fichier,
+--ce qui remet mission.date a la date du miz de base (cas du saut temporel, 1ere passe).
+--camp.date est la reference (c'est elle qui alimente camp_status, conf_mod et les triggers).
+if camp.date and camp.date.day and camp.date.month and camp.date.year then
+	if not mission.date then mission.date = {} end
+
+	if mission.date.Day ~= camp.date.day or mission.date.Month ~= camp.date.month or mission.date.Year ~= camp.date.year then
+		AddLog("MainNM date du .miz corrigee : "..tostring(mission.date.Day).."."..tostring(mission.date.Month).."."..tostring(mission.date.Year)
+			.." -> "..camp.date.day.."."..camp.date.month.."."..camp.date.year.." (TimeJump="..tostring(TimeJump)..")")
+	end
+
+	mission.date.Day = camp.date.day
+	mission.date.Month = camp.date.month
+	mission.date.Year = camp.date.year
+else
+	AddLog("MainNM ATTENTION: camp.date incomplete, date du .miz non corrigee")
+end
 
 --change la boundary de la mission en fonction du camp
 SetBoundaryFromCamp()
@@ -1744,7 +1789,7 @@ if PlayerFlight then
 	gciFile:close()
 
 	local cmpStr = "camp = " .. TableSerialization(camp, 0)
-	local cmpFile = io.open("Active/camp_status.lua", "w") or error("Failed to open debug file")														--campaign status file
+	local cmpFile = io.open("Active/camp_status.lua", "w") or error("Failed to open debug file")																--campaign status file
 	cmpFile:write(cmpStr)
 	cmpFile:close()
 
@@ -1757,41 +1802,36 @@ if PlayerFlight then
 
 	----- create new mission file and add content files -----
 
-	local NbMission  = tostring(camp.mission)
-
+	-- numero de la mission archivee (nil en mode "__Old" : un seul fichier, a plat)
+	local nbNum = nil
+	local NbMission
 	if mission_ini.backupAllMissionFiles and mission_ini.backupAllMissionFiles == true then
+		nbNum = camp.mission
 		if not Firstmission_flag then
-			NbMission = tostring(camp.mission - 1)
-			--en skipMission, la mission n'a pas été jouée, donc c'est la suivante
-			if Skipmission_flag then
-				NbMission = NbMission + 1
-			end
+			nbNum = camp.mission - 1
+			if Skipmission_flag then nbNum = nbNum + 1 end
 		end
-
-		if string.len(NbMission) > 1 then
-			NbMission = "__"..NbMission
-		else
-			NbMission = "__0"..NbMission
-		end
+		NbMission = string.format("__%02d", nbNum)
 	else
 		NbMission = "__Old"
 	end
 
-
-
 	local miz
-
-	if Firstmission_flag then																--is true if script is launched from GenerateFirstMission.lua
+	if Firstmission_flag then
+		local archName = camp.title .. "_first" .. NbMission .. ".miz"
+		local archPath = "../" .. camp.title .. "/" .. DebriefFilePath(nbNum, archName)
 		if not (mission_ini.backupAllMissionFiles and mission_ini.backupAllMissionFiles == true) then
-			os.remove("../"..camp.title.."/Debriefing/"..camp.title.."_first"..NbMission..".miz")
+			os.remove(archPath)
 		end
-		os.rename("../"..camp.title.."_first.miz", "../"..camp.title.."/Debriefing/"..camp.title.."_first"..NbMission..".miz")
-		miz = minizip.zipCreate("../" .. camp.title .. "_first.miz")					--create the first campaign mission
-	else																				--is false if script is launched from Debrief_Master.lua
+		os.rename("../" .. camp.title .. "_first.miz", archPath)
+		miz = minizip.zipCreate("../" .. camp.title .. "_first.miz")
+	else
+		local archName = camp.title .. "_ongoing" .. NbMission .. ".miz"
+		local archPath = "../" .. camp.title .. "/" .. DebriefFilePath(nbNum, archName)
 		if Skipmission_flag then
-			os.remove( "../"..camp.title.."/Debriefing/"..camp.title.."_ongoing"..NbMission..".miz")
+			os.remove(archPath)
 		end
-		local res = os.rename("../"..camp.title.."_ongoing.miz", "../"..camp.title.."/Debriefing/"..camp.title.."_ongoing"..NbMission..".miz")
+		local res = os.rename("../" .. camp.title .. "_ongoing.miz", archPath)
 		miz = minizip.zipCreate("../" .. camp.title .. "_ongoing.miz")
 	end
 
@@ -1839,8 +1879,15 @@ if PlayerFlight then
 	miz:zipAddFile("l10n/DEFAULT/DCE_AirGroundAttackScript.lua", "../../../ScriptsMod."..VersionPackageICM.."/Mission Scripts/DCE_AirGroundAttackScript.lua")
 	miz:zipAddFile("l10n/DEFAULT/DCE_CarrierIntoWindScript.lua", "../../../ScriptsMod."..VersionPackageICM.."/Mission Scripts/DCE_CarrierIntoWindScript.lua")
 	miz:zipAddFile("l10n/DEFAULT/DCE_Util_Common.lua", "../../../ScriptsMod."..VersionPackageICM.."/Mission Scripts/DCE_Util_Common.lua")					-- Chantier A DCE InGame
+	miz:zipAddFile("l10n/DEFAULT/DCE_Altitude.lua", "../../../ScriptsMod."..VersionPackageICM.."/Mission Scripts/DCE_Altitude.lua")
+	if SCAN_RELIEF then
+		miz:zipAddFile("l10n/DEFAULT/DCE_ScanRelief.lua", "../../../ScriptsMod."..VersionPackageICM.."/Mission Scripts/DCE_ScanRelief.lua")
+	end
+	if ReliefDataFile then
+		miz:zipAddFile("l10n/DEFAULT/"..ReliefDataFile, "../../../ScriptsMod."..VersionPackageICM.."/Mission Scripts/"..ReliefDataFile)
+	end
 	miz:zipAddFile("l10n/DEFAULT/DCE_Convoys.lua", "../../../ScriptsMod."..VersionPackageICM.."/Mission Scripts/DCE_Convoys.lua")
-		miz:zipAddFile("l10n/DEFAULT/DCE_Airlift.lua", "../../../ScriptsMod."..VersionPackageICM.."/Mission Scripts/DCE_Airlift.lua")
+	miz:zipAddFile("l10n/DEFAULT/DCE_Airlift.lua", "../../../ScriptsMod."..VersionPackageICM.."/Mission Scripts/DCE_Airlift.lua")
 	miz:zipAddFile("l10n/DEFAULT/DCE_RadioF10.lua", "../../../ScriptsMod."..VersionPackageICM.."/Mission Scripts/DCE_RadioF10.lua")					-- Renomme depuis AddCommandRadioF10.lua (Modification M29)
 	miz:zipAddFile("l10n/DEFAULT/DCE_Background.lua", "../../../ScriptsMod."..VersionPackageICM.."/Mission Scripts/DCE_Background.lua")					-- Chantier B2 DCE InGame
 	miz:zipAddFile("l10n/DEFAULT/Fuel_Check.lua", "../../../ScriptsMod."..VersionPackageICM.."/Mission Scripts/Fuel_Check.lua")								-- Norman99 modification M57_a
@@ -1851,9 +1898,10 @@ if PlayerFlight then
 	-- miz:zipAddFile("l10n/DEFAULT/FlightPlan_Generator_Debug.txt", "Debug/FlightPlan_Generator_Debug.txt")
 	miz:zipAddFile("l10n/DEFAULT/DCE_SAR.lua", "../../../ScriptsMod."..VersionPackageICM.."/Mission Scripts/DCE_SAR.lua")
 
-	if camp.theatre  == "Caucasus" then
-		miz:zipAddFile("l10n/DEFAULT/DCE_Cercle_City.lua", "../../../ScriptsMod."..VersionPackageICM.."/Mission Scripts/DCE_Cercle_City.lua")
-	end
+	--systeme Cercle City arrete pour l'instant : DCE_Cercle_City.lua n'est plus ajoute au .miz (ni charge, voir plus haut)
+	-- if camp.theatre  == "Caucasus" then
+	-- 	miz:zipAddFile("l10n/DEFAULT/DCE_Cercle_City.lua", "../../../ScriptsMod."..VersionPackageICM.."/Mission Scripts/DCE_Cercle_City.lua")
+	-- end
 
 	miz:zipAddFile("l10n/DEFAULT/DCE_bombOnRunway.lua", "../../../ScriptsMod."..VersionPackageICM.."/Mission Scripts/DCE_bombOnRunway.lua")
 	miz:zipAddFile("l10n/DEFAULT/CG_ArtySpotter.lua", "../../../ScriptsMod."..VersionPackageICM.."/Mission Scripts/CG_ArtySpotter.lua")
@@ -1870,10 +1918,10 @@ if PlayerFlight then
 	miz:zipAddFile("l10n/DEFAULT/ejectionRadioBeacon.ogg", "../../../ScriptsMod."..VersionPackageICM.."/Mission Scripts/ejectionRadioBeacon.ogg")
 
 	if mission_ini.load_mist then
-		miz:zipAddFile("l10n/DEFAULT/mist.lua", "../../../ScriptsMod."..VersionPackageICM.."/Mission Scripts/mist.lua")																-- modification M60 CTLD
+		miz:zipAddFile("l10n/DEFAULT/mist.lua", "../../../ScriptsMod."..VersionPackageICM.."/Mission Scripts/mist.lua")							-- modification M60 CTLD
 	end
 	if mission_ini.load_CTLD then
-		miz:zipAddFile("l10n/DEFAULT/CTLD.lua", "../../../ScriptsMod."..VersionPackageICM.."/Mission Scripts/CTLD.lua")																-- modification M60 CTLD
+		miz:zipAddFile("l10n/DEFAULT/CTLD.lua", "../../../ScriptsMod."..VersionPackageICM.."/Mission Scripts/CTLD.lua")							-- modification M60 CTLD
 	end
 
 
@@ -1986,14 +2034,14 @@ end
 
 
 if Debug.debug then
-	local data_str = "campL = " .. TableSerialization(campL, 0)																--make a string
+	local data_str = "campL = " .. TableSerialization(campL, 0)							--make a string
 	local dataFile = io.open("Debug/campL.lua", "w") or error("Failed to open debug file")
-	dataFile:write(data_str)																											--save new data
+	dataFile:write(data_str)											--save new data
 	dataFile:close()
 
-	data_str = "mapResource = " .. TableSerialization(mapResource, 0)																	--make a string
+	data_str = "mapResource = " .. TableSerialization(mapResource, 0)									--make a string
 	dataFile = io.open("Debug/mapResource.lua", "w") or error("Failed to open debug file")
-	dataFile:write(data_str)																											--save new data
+	dataFile:write(data_str)											--save new data
 	dataFile:close()
 end
 
@@ -2001,24 +2049,24 @@ end
 table.sort(oob_air.blue, function(a, b) return a.type:upper() < b.type:upper() end)
 table.sort(oob_air.red, function(a, b) return a.type:upper() < b.type:upper() end)
 
-local air_str = "oob_air = " .. TableSerialization(oob_air, 0)																--make a string
+local air_str = "oob_air = " .. TableSerialization(oob_air, 0)							--make a string
 local airFile = io.open("Active/oob_air.lua", "w") or error("Failed to open debug file")
-airFile:write(air_str)																											--save new data
+airFile:write(air_str)											--save new data
 airFile:close()
 
-local ground_str = "oob_ground = " .. TableSerialization(oob_ground, 0)																--make a string
+local ground_str = "oob_ground = " .. TableSerialization(oob_ground, 0)							--make a string
 local groundFile = io.open("Active/oob_ground.lua", "w") or error("Failed to open debug file")
-groundFile:write(ground_str)																									--save new data
+groundFile:write(ground_str)											--save new data
 groundFile:close()
 
-local tgt_str = "targetlist = " .. TableSerialization(targetlist, 0)																--make a string
+local tgt_str = "targetlist = " .. TableSerialization(targetlist, 0)							--make a string
 local tgtFile = io.open("Active/targetlist.lua", "w") or error("Failed to open debug file")
-tgtFile:write(tgt_str)																											--save new data
+tgtFile:write(tgt_str)											--save new data
 tgtFile:close()
 
-local scen_str = "oob_scen = " .. TableSerialization(oob_scen, 0)																	--make a string
+local scen_str = "oob_scen = " .. TableSerialization(oob_scen, 0)									--make a string
 local scenFile = io.open("Active/oob_scen.lua", "w") or error("Failed to open debug file")
-scenFile:write(scen_str)																										--save new data
+scenFile:write(scen_str)											--save new data
 scenFile:close()
 
 local trigStr = "camp_triggers = " .. TableSerializationAG_triggers(camp_triggers, 0)
@@ -2026,14 +2074,14 @@ local trigFile = io.open("Active/camp_triggers.lua", "w") or error("Failed to op
 trigFile:write(trigStr)
 trigFile:close()
 
-local miss_str = "last_Mission = " .. TableSerialization(mission, 0, { writeNumericTable = true })																--make a string
+local miss_str = "last_Mission = " .. TableSerialization(mission, 0, { writeNumericTable = true })							--make a string
 local missFile = io.open("Active/last_Mission.lua", "w") or error("Failed to open debug file")
-missFile:write(miss_str)																								--save new data
+missFile:write(miss_str)											--save new data
 missFile:close()
 
 local loadout_str = "Loadouts_archive = " .. TableSerialization(LoadoutsList, 0)	--make a string
 local loadoutFile = io.open("Active/Loadouts_archive.lua", "w") or error("Failed to open debug file")
-loadoutFile:write(loadout_str)																									--save new data
+loadoutFile:write(loadout_str)											--save new data
 loadoutFile:close()
 
 if DbgBaseTrace then DbgBaseTrace("MAIN_NextMission: avant ecriture Active/db_airbases") end	-- DIAG
@@ -2044,9 +2092,9 @@ trigFile:write(airbases_Str)
 trigFile:close()
 
 if camp_ZoneSAR then
-	local ZoneSAR_str = "camp_ZoneSAR = " .. TableSerialization(camp_ZoneSAR, 0)																--make a string
+	local ZoneSAR_str = "camp_ZoneSAR = " .. TableSerialization(camp_ZoneSAR, 0)							--make a string
 	local ZoneSARFile = io.open("Active/camp_ZoneSAR.lua", "w") or error("Failed to open debug file")
-	ZoneSARFile:write(ZoneSAR_str)																										--save new data
+	ZoneSARFile:write(ZoneSAR_str)											--save new data
 	ZoneSARFile:close()
 end
 

@@ -448,7 +448,7 @@ IncludeOnce("DEBRIEF_Text.lua")
 IncludeOnce("DEBRIEF_ExportMap.lua")
 
 
-local debriefFilePath = "Debriefing/Debriefing " .. camp.mission .. ".txt"
+local debriefFilePath = DebriefFilePath(tonumber(camp.mission), "Debriefing " .. camp.mission .. ".txt")
 
 local debriefFile = io.open(debriefFilePath, "w") or error("Failed to open debug file")
 debriefFile:write(Debriefing)																	--write Debriefing text into file (variable Debriefing comes from DEBRIEF_Text.lua)

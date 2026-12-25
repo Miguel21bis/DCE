@@ -170,7 +170,7 @@ local function Task_CarpetBombing(tasks, expendQty, x, y, weaponType, altitude)
 			["x"] = x,
 			["carpetLength"] = 500,
 			["groupAttack"] = false,
-			["altitudeEnabled"] = false,
+			["altitudeEnabled"] = true,
 			["weaponType"] = weaponType,
 			["altitude"] = altitude,
 		},

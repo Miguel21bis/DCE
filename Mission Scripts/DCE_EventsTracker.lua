@@ -28,11 +28,9 @@ local nextId = 0
 -- Local cache
 local tracked = {}
 
-local hit1sQueue = {}
-local hit1sQueueTimerId = nil
-local refuelStartByUnit = {}					--table used to store the start time of refueling for each unit
-local refuelNotifyByUnit = {}				--table used to store the notification time for refueling for each unit
-local tankerToPlane = {}		--table to store refueling units
+local refuelStartByUnit = {}	--[uid] = session de ravitaillement du receveur (voir bloc RAVITAILLEMENT EN VOL)
+local refuelNotifyByUnit = {}	--table used to store the notification time for refueling for each unit
+local tankerToPlane = {}		--[id du tanker] = unite receveuse
 local survey_EVENT_BDA = false	--
 
 local trackedBombs = {}
@@ -52,7 +50,28 @@ local tabEjection = {}
 local despawn = {}
 local eventHandlerDCE = {}
 local refuelProgressTimerId = nil
--- EventHandler robuste pour détecter uniquement les bombes larguées
+
+
+-------------------------------------------------
+-- LOGS
+-------------------------------------------------
+-- Le log general (dcs.log) ne recoit plus que les erreurs graves, toujours visibles, prefixe "DCE_EventT ERREUR".
+-- Seul log de test : la comparaison decor detruit ancien code / alternative (G5),
+--   prefixe "DCE_ScenAlt", ecrit seulement si campL.debug ET LOG_SCEN_ALT = true.
+local LOG_SCEN_ALT = true
+
+local errOnce = {}
+
+local function logErr(where, err)
+	env.info("DCE_EventT ERREUR " .. tostring(where) .. " : " .. tostring(err))
+end
+
+-- meme chose, une seule fois par cle (erreur qui se repeterait a chaque evenement / chaque passage)
+local function logErrOnce(key, where, err)
+	if errOnce[key] then return end
+	errOnce[key] = true
+	logErr(where, err)
+end
 
 
 local function WarningText()
@@ -80,7 +99,6 @@ timer.removeFunction(ErrorMessage)							--if the script continues to here, os f
 -- Positions stockees au format DCE : x = vec3.x, y = vec3.z, z = vec3.y (altitude MSL).
 -- Resultat : les entrees "crash", "kill", "dead", "unit lost" d'un avion/helico
 -- recoivent x, y, z + posSource ("event" | "last_known" | "none") dans MissionEventsLog.lua.
--- Les lignes "DCE_AirLoss" dans dcs.log permettent de verifier ce que DCS fournit reellement.
 
 local airById = {}	-- [id_] = { name, t, x, y, z, tPos, lostAt }
 
@@ -202,14 +220,6 @@ local function AddAirLossPosition(log_entry, event, victimObjCat)
 	end
 
 	if mem and not mem.lostAt then mem.lostAt = now end
-
-	local victimName = isKill and log_entry.target or log_entry.initiator
-	local txt = "DCE_AirLoss " .. tostring(log_entry.infoEvent) .. " | " .. tostring(victimName) .. " | pos=" .. tostring(src or "none")
-	if x then
-		txt = txt .. " x=" .. tostring(math.floor(x)) .. " y=" .. tostring(math.floor(y)) .. " alt=" .. tostring(math.floor(z))
-	end
-	if age then txt = txt .. " age=" .. tostring(age) .. "s" end
-	env.info(txt)
 end
 
 -- nettoyage periodique : retire les appareils perdus depuis plus de 5 minutes
@@ -228,13 +238,6 @@ local function health1s(arg)
 	local healthTemp = arg[1]
 	local event = arg[2]
 
-	-- PilotName = log_entry.targetPilotName,
-	-- typeEvent = log_entry.type,
-	-- objSujet
-	-- life = life,
-	-- health0 = init_life,
-	-- health = log_entry.health,
-
 	--TODO ajouter une condition d'existence de l'unite, inutile de demander à un dead
 
 	-- Object.Category
@@ -245,55 +248,266 @@ local function health1s(arg)
 	-- 	SCENERY 5
 	-- 	Cargo   6
 
-    if healthTemp then
-        local health1sCategory = Object.getCategory(healthTemp.objSujet)
-        -- env.info( "DCE_EventT (health1s) targetCategory| "..tostring(health1sCategory))
+	if healthTemp then
+		local health1sCategory = Object.getCategory(healthTemp.objSujet)
 
-        if health1sCategory ~= 0 then
-            if health1sCategory and (health1sCategory == 1 or health1sCategory == 3 or health1sCategory == 4) then
-                --Function also works with Unit, Static Object, Airbase
-                local tempName = healthTemp.objSujet:getName()
-                -- env.info( "DCE_EventT (health1s) |getName| "..tostring(tempName))
+		if health1sCategory ~= 0 then
+			if health1sCategory and (health1sCategory == 1 or health1sCategory == 3 or health1sCategory == 4) then
+				--Function also works with Unit, Static Object, Airbase
+				local tempName = healthTemp.objSujet:getName()
 
-                if health1sCategory == 3 then
-                    local staticHealth1sCategory = event.target:getDesc().category
-                    -- env.info( "DCE_EventT (health1s) |staticHealth1sCategory| "..tostring(staticHealth1sCategory))
-                end
-            end
+				if health1sCategory == 3 then
+					local staticHealth1sCategory = event.target:getDesc().category
+				end
+			end
 
-            local lifeActual1s = healthTemp.objSujet:getLife() --651: Unit doesn't exist
-            local lifePourcent = (lifeActual1s / healthTemp.health0) * 100
-            -- local initDesc = healthTemp.objSujet:getDesc()	--tooHeavy
+			local lifeActual1s = healthTemp.objSujet:getLife() --651: Unit doesn't exist
+			local lifePourcent = (lifeActual1s / healthTemp.health0) * 100
 
-            local health1s_entry = {
-                PilotName = healthTemp.PilotName,
-                lifeActual1s = lifeActual1s,
-                health0 = healthTemp.health0,
-                lifePourcent = lifePourcent,
-                event = healthTemp.typeEvent,
-                -- description = initDesc,	--tooHeavy
-            }
+			local health1s_entry = {
+				t = timer.getTime(),	-- G6 : chaque entree de CustomLog porte son heure et son type
+				type = "health1s",
+				PilotName = healthTemp.PilotName,
+				lifeActual1s = lifeActual1s,
+				health0 = healthTemp.health0,
+				lifePourcent = lifePourcent,
+				event = healthTemp.typeEvent,
+			}
 
-            table.insert(CustomLog, health1s_entry)
-        end
-    end
+			table.insert(CustomLog, health1s_entry)
+		end
+	end
 
 end
 
---1s apres le hit, la valeur est plus proche de la réalité
+-- Enregistre un objet du decor touche dans scenLog.
+-- Appelee avec un delai apres le HIT (voir FILE DES HITS SUR LE DECOR) : a l'instant T,
+-- l'integrite d'un batiment donnee par DCS n'est pas fiable.
+-- G1 : une entree deja confirmee detruite (S_EVENT_DEAD / UNIT_LOST / KILL) n'est plus ecrasee par un simple hit.
 local function schedulHit(hitTemp)
-
+	local old = scenLog[hitTemp.scenaryName]
+	if old and old.event ~= "S_EVENT_HIT" and old.event ~= "BOMB_IMPACT_ZONE" then
+		return
+	end
 
 	scenLog[hitTemp.scenaryName] = {							--add scenery object to table
 		lifePourcent = 0,
 		x = hitTemp.x,
 		y = hitTemp.y,
-        z = hitTemp.z,
+		z = hitTemp.z,
 		initiator = hitTemp.initiator,
 		event = hitTemp.event,
 	}
+end
 
 
+-------------------------------------------------
+-- FILE DES HITS SUR LE DECOR (G1)
+-------------------------------------------------
+-- Un bombardement sur du decor peut produire des milliers de HIT en quelques secondes
+-- (13 800 en 3 s dans le dcs.log du 8 dec. 2026), souvent sur les memes objets.
+--   - un objet deja en attente n'est pas ajoute une 2e fois (on met juste a jour le tireur) ;
+--   - les forets sont ignorees (type DCS contenant "FOREST"), resultat mis en cache par nom d'objet ;
+--   - les batiments en dur (du reverbere au hangar) sont tous gardes ;
+--   - chaque objet est enregistre au plus tot HIT_DELAY secondes apres son premier hit ;
+--   - file parcourue par index (pas de table.remove(q, 1), qui decale toute la table a chaque retrait).
+local HIT_DELAY = 1			-- s : attente avant d'enregistrer un objet touche
+local HIT_BATCH = 200		-- objets traites au maximum par passage
+local HIT_PERIOD = 0.5		-- s : entre deux passages tant que la file n'est pas vide
+
+local hitPending = {}		-- [nom d'objet] = hitTemp en attente
+local hitOrder = {}			-- noms dans l'ordre d'arrivee
+local hitHead = 1
+local hitTail = 0
+local hitTimerOn = false
+local forestByName = {}		-- [nom d'objet] = true (foret) / false
+
+local function isForest(obj, name)
+	local f = forestByName[name]
+	if f == nil then
+		local typeName = SafeGet(obj, "getTypeName")
+		f = (type(typeName) == "string" and string.find(typeName, "FOREST", 1, true) ~= nil) or false
+		forestByName[name] = f
+	end
+	return f
+end
+
+local function resetHitQueue()
+	hitOrder = {}
+	hitHead = 1
+	hitTail = 0
+end
+
+local function processHitQueue()
+	local now = timer.getTime()
+	local count = 0
+	while hitHead <= hitTail and count < HIT_BATCH do
+		local name = hitOrder[hitHead]
+		local h = name and hitPending[name]
+		if h and now - h.tHit < HIT_DELAY then
+			break		-- la file est chronologique : les suivants sont plus recents
+		end
+		hitOrder[hitHead] = nil
+		hitHead = hitHead + 1
+		count = count + 1
+		if h then
+			hitPending[name] = nil
+			local ok, err = pcall(schedulHit, h)
+			if not ok then logErrOnce("schedulHit", "enregistrement hit decor", err) end
+		end
+	end
+
+	if hitHead > hitTail then
+		resetHitQueue()
+		return false
+	end
+	return true
+end
+
+local function hitQueueTick()
+	local ok, res = pcall(processHitQueue)
+	if not ok then
+		logErrOnce("hitQueue", "file des hits decor", res)
+		hitTimerOn = false		-- le prochain hit relancera la file
+		return nil
+	end
+	if res then
+		return timer.getTime() + HIT_PERIOD
+	end
+	hitTimerOn = false
+	return nil
+end
+
+-- appelee pour chaque HIT dont la cible est du decor
+local function queueSceneryHit(target, initiatorName)
+	local name = SafeGet(target, "getName")
+	if not name then return end
+
+	local h = hitPending[name]
+	if h then
+		h.initiator = initiatorName		-- comme avant : le dernier tireur est retenu
+		return
+	end
+
+	if isForest(target, name) then return end
+
+	local p = SafePoint(target)
+	if not p then return end
+
+	hitPending[name] = {
+		scenaryName = name,
+		initiator = initiatorName,
+		lifePourcent = 0,
+		x = p.x,
+		y = p.z,
+		z = p.y,
+		event = "S_EVENT_HIT",
+		tHit = timer.getTime(),
+	}
+	hitTail = hitTail + 1
+	hitOrder[hitTail] = name
+
+	if not hitTimerOn then
+		hitTimerOn = true
+		timer.scheduleFunction(hitQueueTick, nil, timer.getTime() + HIT_DELAY)
+	end
+end
+
+-- fin de mission : enregistre tout ce qui est encore en attente, sans attendre le delai
+local function flushHitQueue()
+	for i = hitHead, hitTail do
+		local name = hitOrder[i]
+		local h = name and hitPending[name]
+		if h then
+			hitPending[name] = nil
+			local ok, err = pcall(schedulHit, h)
+			if not ok then logErrOnce("schedulHitEnd", "enregistrement hit decor (fin de mission)", err) end
+		end
+	end
+	resetHitQueue()
+end
+
+
+-------------------------------------------------
+-- DECOR DETRUIT : ALTERNATIVE (G5) A COMPARER AVEC L'ANCIEN CODE
+-------------------------------------------------
+-- L'ancien code (bas du handler, blocs S_EVENT_DEAD / UNIT_LOST / KILL) reste en place
+-- et alimente scen_destroyed.lua exactement comme avant.
+-- Cette alternative note a part chaque objet du decor annonce detruit :
+--   DEAD / UNIT_LOST : la victime est event.initiator ; KILL : la victime est event.target ;
+--   pas besoin d'un HIT prealable ; forets ignorees ; toutes les lectures sont protegees.
+-- Ne tourne que si campL.debug ET LOG_SCEN_ALT. Resultat en fin de mission :
+--   fichier Debug\scen_destroyed_alt.lua + une ligne "DCE_ScenAlt bilan" dans dcs.log.
+local scenDeadAlt = {}
+
+local function noteSceneryDeathAlt(event, initiatorObjCategory, targetObjCategory, initiatorName)
+	local victim, killer
+	if event.id == world.event.S_EVENT_KILL then
+		if targetObjCategory ~= Object.Category.SCENERY then return end
+		victim = event.target
+		killer = initiatorName
+	else
+		if initiatorObjCategory ~= Object.Category.SCENERY then return end
+		victim = event.initiator
+	end
+	if not victim then return end
+
+	local name = SafeGet(victim, "getName")
+	if not name then return end
+	if isForest(victim, name) then return end
+
+	local known = hitPending[name] or scenLog[name]
+
+	local e = scenDeadAlt[name]
+	if not e then
+		e = { t = math.floor(timer.getTime()), events = {} }
+		local p = SafePoint(victim)
+		if p then
+			e.x, e.y, e.z = p.x, p.z, p.y
+		elseif known and known.x then
+			e.x, e.y, e.z = known.x, known.y, known.z
+		end
+		scenDeadAlt[name] = e
+	end
+
+	e.events[#e.events + 1] = Info_event[event.id] or tostring(event.id)
+
+	if killer and killer ~= "unknown" then
+		e.initiator = killer
+	elseif not e.initiator and known and known.initiator then
+		e.initiator = known.initiator
+	end
+end
+
+local function isDeathEvent(ev)
+	return ev == "S_EVENT_DEAD" or ev == "S_EVENT_UNIT_LOST" or ev == "S_EVENT_KILL"
+end
+
+-- fin de mission (debug seulement) : bilan comparatif + fichier
+local function exportScenAlt()
+	if not (campL.debug and LOG_SCEN_ALT) then return end
+
+	local nOld, nAlt, nBoth = 0, 0, 0
+	for _, o in pairs(scenLog) do
+		if isDeathEvent(o.event) then nOld = nOld + 1 end
+	end
+	for name, _ in pairs(scenDeadAlt) do
+		nAlt = nAlt + 1
+		local o = scenLog[name]
+		if o and isDeathEvent(o.event) then nBoth = nBoth + 1 end
+	end
+
+	env.info("DCE_ScenAlt bilan | ancien code (detruits dans scen_destroyed) = " .. nOld
+		.. " | alternative = " .. nAlt .. " | communs = " .. nBoth
+		.. " | seulement ancien = " .. (nOld - nBoth) .. " | seulement alternative = " .. (nAlt - nBoth))
+
+	local f, err = io.open(PathDCE .. "Debug\\scen_destroyed_alt.lua", "w")
+	if f then
+		f:write("scen_destroyed_alt = " .. TableSerialization(scenDeadAlt, 0))
+		f:close()
+	else
+		logErr("ecriture Debug\\scen_destroyed_alt.lua", err)
+	end
 end
 
 
@@ -304,36 +518,34 @@ end
 -------------------------------------------------
 local function startTrack(unit)
 
-    if not unit then return end
+	if not unit then return end
 
-    local p = unit:getPoint()
+	local p = unit:getPoint()
 
-    nextId = nextId + 1
+	nextId = nextId + 1
 
-    active[nextId] = {
-        id = nextId,
+	active[nextId] = {
+		id = nextId,
 
-        start = {
-            x = p.x,
-            y = p.y,
-            z = p.z
-        },
+		start = {
+			x = p.x,
+			y = p.y,
+			z = p.z
+		},
 
-        center = p,
+		center = p,
 
-        object = nil,
+		object = nil,
 
-        scans = 0,
-        lastPos = nil
-    }
+		scans = 0,
+		lastPos = nil
+	}
 
-    env.info("PARA TRACK START "..nextId)
-
-    timer.scheduleFunction(
-        scanStep,
-        active[nextId],
-        timer.getTime() + 1
-    )
+	timer.scheduleFunction(
+		scanStep,
+		active[nextId],
+		timer.getTime() + 1
+	)
 end
 
 
@@ -342,92 +554,88 @@ end
 -------------------------------------------------
 function scanStep(ctx)
 
-    if not active[ctx.id] then return end
-    if ctx.object then return end
-    if ctx.scans > 30 then return end
+	if not active[ctx.id] then return end
+	if ctx.object then return end
+	if ctx.scans > 30 then return end
 
-    ctx.scans = ctx.scans + 1
-
-
-    local volume = {
-        id = world.VolumeType.SPHERE,
-        params = {
-            point = ctx.center,
-            radius = 7000
-        }
-    }
+	ctx.scans = ctx.scans + 1
 
 
-    -- ===== SCAN UNIT =====
-    world.searchObjects(
-        Object.Category.UNIT,
-        volume,
-
-        function(obj)
-
-            if not obj then return true end
-
-            local p = obj:getPoint()
-            local v = obj:getVelocity()
-
-            if p.y > 50 and v.y < -1 then
-
-                ctx.object = obj
-
-                env.info("PARA FOUND UNIT "..obj:getID())
-
-                timer.scheduleFunction(
-                    followStep,
-                    ctx,
-                    timer.getTime() + 1
-                )
-
-                return false
-            end
-
-            return true
-        end
-    )
+	local volume = {
+		id = world.VolumeType.SPHERE,
+		params = {
+			point = ctx.center,
+			radius = 7000
+		}
+	}
 
 
-    -- ===== SCAN STATIC =====
-    if not ctx.object then
+	-- ===== SCAN UNIT =====
+	world.searchObjects(
+		Object.Category.UNIT,
+		volume,
 
-        world.searchObjects(
-            Object.Category.STATIC,
-            volume,
+		function(obj)
 
-            function(obj)
+			if not obj then return true end
 
-                if not obj then return true end
+			local p = obj:getPoint()
+			local v = obj:getVelocity()
 
-                local p = obj:getPoint()
-                local v = obj:getVelocity()
+			if p.y > 50 and v.y < -1 then
 
-                if p.y > 50 and v.y < -1 then
+				ctx.object = obj
 
-                    ctx.object = obj
+				timer.scheduleFunction(
+					followStep,
+					ctx,
+					timer.getTime() + 1
+				)
 
-                    env.info("PARA FOUND STATIC "..obj:getID())
+				return false
+			end
 
-                    timer.scheduleFunction(
-                        followStep,
-                        ctx,
-                        timer.getTime() + 1
-                    )
-
-                    return false
-                end
-
-                return true
-            end
-        )
-    end
+			return true
+		end
+	)
 
 
-    if not ctx.object then
-        return timer.getTime() + 1
-    end
+	-- ===== SCAN STATIC =====
+	if not ctx.object then
+
+		world.searchObjects(
+			Object.Category.STATIC,
+			volume,
+
+			function(obj)
+
+				if not obj then return true end
+
+				local p = obj:getPoint()
+				local v = obj:getVelocity()
+
+				if p.y > 50 and v.y < -1 then
+
+					ctx.object = obj
+
+					timer.scheduleFunction(
+						followStep,
+						ctx,
+						timer.getTime() + 1
+					)
+
+					return false
+				end
+
+				return true
+			end
+		)
+	end
+
+
+	if not ctx.object then
+		return timer.getTime() + 1
+	end
 end
 
 
@@ -436,28 +644,28 @@ end
 -------------------------------------------------
 function followStep(ctx)
 
-    if not active[ctx.id] then return end
+	if not active[ctx.id] then return end
 
-    if not ctx.object or not Object.isExist(ctx.object) then
+	if not ctx.object or not Object.isExist(ctx.object) then
 
-        finishTrack(ctx)
-        return
-    end
-
-
-    local p = ctx.object:getPoint()
-
-    ctx.lastPos = p
+		finishTrack(ctx)
+		return
+	end
 
 
-    if p.y < 5 then
+	local p = ctx.object:getPoint()
 
-        finishTrack(ctx)
-        return
-    end
+	ctx.lastPos = p
 
 
-    return timer.getTime() + 1
+	if p.y < 5 then
+
+		finishTrack(ctx)
+		return
+	end
+
+
+	return timer.getTime() + 1
 end
 
 
@@ -466,27 +674,24 @@ end
 -------------------------------------------------
 function finishTrack(ctx)
 
-    if not active[ctx.id] then return end
+	if not active[ctx.id] then return end
 
 
-    local endPos = ctx.lastPos or ctx.center
+	local endPos = ctx.lastPos or ctx.center
 
 
-    table.insert(EjectedPaths, {
+	table.insert(EjectedPaths, {
 
-        start = ctx.start,
+		start = ctx.start,
 
-        finish = {
-            x = endPos.x,
-            y = endPos.y,
-            z = endPos.z
-        }
-    })
+		finish = {
+			x = endPos.x,
+			y = endPos.y,
+			z = endPos.z
+		}
+	})
 
-
-    env.info("PARA TRACK END "..ctx.id)
-
-    active[ctx.id] = nil
+	active[ctx.id] = nil
 end
 
 
@@ -494,11 +699,7 @@ end
 
 local function destructionScenaryInZone(point, radius, launcherName)
 
-    if radius > 1000 then
-		if campL.debug then
-			env.info("DCE_EventT destructionScenaryInZone: radius too big, RETURN ")
-		end
-
+	if radius > 1000 then
 		return
 	end
 
@@ -517,14 +718,11 @@ local function destructionScenaryInZone(point, radius, launcherName)
 
 			scenLog[objName] = {
 				event = "BOMB_IMPACT_ZONE",
-				-- weaponName = weaponName,
-				-- explosiveMass = explosiveMass,
 				x = objVec3.x,
 				y = objVec3.z,
 				z = objVec3.y,
 				initiator = launcherName,
 				time = timer.getTime(),
-				-- valid = true,
 			}
 		end
 	end
@@ -540,33 +738,15 @@ local function destructionScenaryInZone(point, radius, launcherName)
 			radius = radius
 		}
 	}
-    world.searchObjects(Object.Category.SCENERY, searchArea, if_found)
+	world.searchObjects(Object.Category.SCENERY, searchArea, if_found)
 end
 
-
-local function processhit1sQueue()
-
-    local batchSize = 10
-    local count = 0
-    while #hit1sQueue > 0 and count < batchSize do
-        local hitTemp = table.remove(hit1sQueue, 1)
-        -- addHit1s(hitTemp)
-		schedulHit(hitTemp)		--schedule hit 1s after the hit
-        count = count + 1
-    end
-    if #hit1sQueue > 0 then
-        return timer.getTime() + 0.7
-    else
-        hit1sQueueTimerId = nil -- plus rien à traiter, on arrête le cycle
-        return nil
-    end
-end
 
 -- Calcule le prochain intervalle de suivi selon l'altitude
 local function getTrackingInterval(alt)
-    if alt > 5000 then return 3.0 end     -- Haute altitude
-    if alt > 1000 then return 2.0 end     -- Moyenne
-    return 0.3                            -- Basse, proche sol
+	if alt > 5000 then return 3.0 end     -- Haute altitude
+	if alt > 1000 then return 2.0 end     -- Moyenne
+	return 0.3                            -- Basse, proche sol
 end
 
 local function updateTrackedBombs()
@@ -623,7 +803,7 @@ end
 
 local function trackBomb(bomb, desc, initiator)
 
-    if not bomb or not bomb.isExist or not bomb:isExist() then
+	if not bomb or not bomb.isExist or not bomb:isExist() then
 		return
 	end
 
@@ -636,101 +816,250 @@ local function trackBomb(bomb, desc, initiator)
 		initiator = initiator and initiator.getName and initiator:getName() or "unknown",
 		lastPosVec3 = nil,
 		impactHandled = false,
-    }
+	}
 
+end
+
+
+-------------------------------------------------
+-- RAVITAILLEMENT EN VOL (G4)
+-------------------------------------------------
+-- S_EVENT_REFUELING : a chaque contact. Son initiator est en principe le receveur ;
+--   si c'est un tanker, on cherche le receveur (le plus proche, moins de 200 m, en vol, meme coalition).
+-- S_EVENT_REFUELING_STOP : a chaque deconnexion. Message de bilan au joueur.
+-- La session d'un receveur (carburant au 1er contact, paliers de 1000 lbs) est gardee
+--   REFUEL_KEEP secondes apres la derniere deconnexion (reprise de contact), puis retiree.
+-- Le suivi periodique (paliers) ne tourne que tant qu'une session existe.
+-- Toutes les lectures DCS sont protegees : un receveur introuvable ou disparu est simplement ignore.
+local REFUEL_PERIOD = 5		-- s : entre deux controles des paliers
+local REFUEL_KEEP = 120		-- s : duree de vie d'une session apres la derniere deconnexion
+local REFUEL_RADIUS2 = 200 * 200
+local LBS_PER_KG = 2.20462
+
+local function refuelIsTanker(unit)
+	local desc = SafeGet(unit, "getDesc")
+	return type(desc) == "table" and type(desc.attributes) == "table" and desc.attributes.Tankers and true or false
+end
+
+-- receveur le plus proche d'un tanker, ou nil
+local function refuelFindReceiver(tanker)
+	local tp = SafePoint(tanker)
+	local side = SafeGet(tanker, "getCoalition")
+	if not tp or type(side) ~= "number" then return nil end
+	local tankerId = SafeGet(tanker, "getID")
+
+	local best, bestD2 = nil, REFUEL_RADIUS2
+	local groups = coalition.getGroups(side, Group.Category.AIRPLANE)
+	if type(groups) ~= "table" then return nil end
+
+	for g = 1, #groups do
+		local units = SafeGet(groups[g], "getUnits")
+		if type(units) == "table" then
+			for i = 1, #units do
+				local u = units[i]
+				local p = SafePoint(u)
+				if p then
+					local dx = p.x - tp.x
+					local dz = p.z - tp.z
+					local d2 = dx * dx + dz * dz
+					if d2 < bestD2 and SafeGet(u, "getID") ~= tankerId and SafeGet(u, "inAir") then
+						best, bestD2 = u, d2
+					end
+				end
+			end
+		end
+	end
+	return best
+end
+
+local checkRefuelProgress	-- definie plus bas (appelee par refuelOnStart)
+
+local function refuelOnStart(event)
+	local receiver = event.initiator
+	if not receiver then return end
+
+	if refuelIsTanker(receiver) then
+		local tanker = receiver
+		receiver = refuelFindReceiver(tanker)
+		if not receiver then return end		-- aucun receveur trouve : rien a suivre
+		local tankerId = SafeGet(tanker, "getID")
+		if tankerId then tankerToPlane[tankerId] = receiver end
+	end
+
+	local uid = SafeGet(receiver, "getID")
+	local uName = SafeGet(receiver, "getName")
+	if type(uid) ~= "number" or type(uName) ~= "string" then return end
+
+	local plane = refuelStartByUnit[uid]
+	if not plane then
+		local desc = SafeGet(receiver, "getDesc")
+		local fuelMassMax = 0
+		if type(desc) == "table" and type(desc.fuelMassMax) == "number" then fuelMassMax = desc.fuelMassMax end
+		plane = {
+			uName = uName,
+			fuelMassMax = fuelMassMax,
+			fuel_init_pourcent = SafeGet(receiver, "getFuel"),	-- carburant DU RECEVEUR au 1er contact
+		}
+		refuelStartByUnit[uid] = plane
+	end
+	plane.status = "REFUELING"
+	plane.stopTime = nil
+
+	if not refuelProgressTimerId then
+		refuelProgressTimerId = timer.scheduleFunction(checkRefuelProgress, nil, timer.getTime() + 0.01)
+	end
+end
+
+local function refuelOnStop(event)
+	local init = event.initiator
+	local initId = SafeGet(init, "getID")
+	if not initId then return end
+
+	-- l'initiator peut etre le tanker : on retrouve son receveur
+	local planeObj, uid = init, initId
+	local mapped = tankerToPlane[initId]
+	if mapped then
+		tankerToPlane[initId] = nil
+		local mappedId = SafeGet(mapped, "getID")
+		if mappedId then planeObj, uid = mapped, mappedId end
+	end
+
+	local plane = refuelStartByUnit[uid]
+	if not plane then return end
+
+	plane.status = "REFUELING_STOP"
+	plane.stopTime = timer.getTime()
+
+	local fuelBefore = plane.fuel_init_pourcent
+	local fuelAfter = SafeGet(planeObj, "getFuel")
+	if type(fuelBefore) ~= "number" or type(fuelAfter) ~= "number" or plane.fuelMassMax <= 0 then return end
+
+	if SafeGet(planeObj, "getPlayerName") then
+		local transferredLbs = math.floor((fuelAfter - fuelBefore) * plane.fuelMassMax * LBS_PER_KG + 0.5)
+		local totalLbs = math.floor(fuelAfter * plane.fuelMassMax * LBS_PER_KG + 0.5)
+		trigger.action.outTextForUnit(uid, string.format("Total: %.0f lbs, fuel transferred: %.0f lbs", totalLbs, transferredLbs), 30)
+	end
+end
+
+-- un passage du suivi ; retourne true s'il reste au moins une session a suivre
+local function refuelTick()
+	local now = timer.getTime()
+	local anyActive = false
+
+	for uid, plane in pairs(refuelStartByUnit) do
+		local u = type(plane.uName) == "string" and Unit.getByName(plane.uName) or nil
+		local alive = u and SafeGet(u, "isExist") and SafeGet(u, "inAir")
+
+		if not alive then
+			refuelStartByUnit[uid] = nil		-- detruit, pose ou disparu : session terminee
+		elseif plane.status == "REFUELING" then
+			anyActive = true
+			local fuelPct = SafeGet(u, "getFuel")
+			if type(fuelPct) == "number" and plane.fuelMassMax > 0 then
+				local fuelLbs = fuelPct * plane.fuelMassMax * LBS_PER_KG
+				if not plane.fuel then
+					plane.fuel = fuelLbs
+					plane.fuel_palier = 0
+				end
+				-- On affiche seulement les paliers de 1000 lbs ajoutés
+				while fuelLbs >= plane.fuel + 1000 do
+					plane.fuel = plane.fuel + 1000
+					plane.fuel_palier = plane.fuel_palier + 1000
+					trigger.action.outTextForUnit(uid, string.format("%d lbs ajouté", plane.fuel_palier), 30)
+				end
+			end
+		elseif plane.stopTime and now - plane.stopTime > REFUEL_KEEP then
+			refuelStartByUnit[uid] = nil		-- plus de contact depuis REFUEL_KEEP s
+		else
+			anyActive = true					-- deconnecte depuis peu : on garde la session
+		end
+	end
+
+	return anyActive
 end
 
 -- Fonction périodique pour notifier le joueur pendant le ravitaillement
-local function CheckRefuelProgress()
-    local anyRefueling = false
-
-    for uid, plane in pairs(refuelStartByUnit) do
-
-		-- env.info("DCE_EventT_Refuel PROGRESS_A2 plane.uName "..tostring(plane.uName).." plane.fuel "..tostring(plane.fuel))
-
-		if refuelStartByUnit[uid].status == "REFUELING" then
-			-- env.info("DCE_EventT_Refuel PROGRESS_A3 REFUELING OK ")
-
-			local plane_obj = nil
-			-- if plane.uName.getByName then	--ATTENTION, ça ne marche pas pour les string
-			plane_obj = Unit.getByName(plane.uName)
-
-			-- env.info("DCE_EventT_Refuel PROGRESS_B0 fff uid "..tostring(uid).." unit "..tostring(plane_obj))
-
-			if (plane_obj and plane_obj.isExist and plane_obj.inAir and plane_obj:isExist() and plane_obj:inAir())  then	--and timerPass
-
-				anyRefueling = true
-				local fuelMassMax = plane.fuelMassMax
-				local fuelNowPourcent = plane_obj:getFuel()
-				-- env.info("DCE_EventT_Refuel PROGRESS_C fuelMassMax "..tostring(fuelMassMax).." fuelNow "..tostring(fuelNowPourcent))
-
-				if fuelMassMax > 0 and fuelNowPourcent then
-
-					local fuelNowKg = fuelNowPourcent * fuelMassMax
-					local fuelNowLbs = fuelNowKg * 2.20462
-					local fuel_now = Deepcopy(plane["unit_kg"] and fuelNowKg or fuelNowLbs)
-
-					-- Initialisation si nécessaire
-					if not plane.fuel_init_pourcent then
-						plane.fuel_init_pourcent = plane_obj:getFuel()		--getFuel() returns pourcent
-						-- env.info("DCE_EventT_Refuel PROGRESS_D1 make plane.fuel_init_pourcent "..tostring(plane.fuel_init_pourcent))
-					end
-					if not plane.fuel then
-						plane.fuel_palier = 0
-						plane.fuel = Deepcopy(fuel_now)
-
-						-- env.info("DCE_EventT_Refuel PROGRESS_D2 make plane.fuel "..tostring(plane.fuel))
-					end
-
-					-- env.info("DCE_EventT_Refuel PROGRESS_D3 add start_time")
-					plane.start_time = timer.getTime()
-
-					-- env.info("DCE_EventT_Refuel PROGRESS_D5 fuel_now: "..tostring(fuel_now).." >=? .fuel "..tostring(plane["fuel"] + 1000))
-
-					-- On affiche seulement les paliers de 1000 lbs ajoutés
-					while fuel_now >= plane["fuel"] + 1000 do
-						plane["fuel"] = plane["fuel"] + 1000
-						plane["fuel_palier"] = plane["fuel_palier"] + 1000
-						env.info("DCE_EventT_Refuel PROGRESS_F palier atteint ------------------===============>>>>>>>>>>: "..tostring(plane["fuel_palier"]))
-						trigger.action.outTextForUnit(uid, string.format("%d lbs ajouté", plane["fuel_palier"]), 30)
-					end
-				end
-			end
-
-		else 	--refuelStartByUnit[uid].status == "REFUELING_STOP"
-
-			local plane_obj = nil
-			plane_obj = Unit.getByName(plane.uName)
-
-			-- env.info("DCE_EventT_Refuel PROGRESS_G REFUELING ")
-
-			if (plane_obj and plane_obj.isExist and plane_obj.inAir and plane_obj:isExist() and plane_obj:inAir())  then
-
-				anyRefueling = true
-
-				-- env.info("DCE_EventT_Refuel PROGRESS_G2 REFUELING_STOP? "..tostring(refuelStartByUnit[uid].status).." PROGRESS_X getTime "..timer.getTime().." start_time + 120>? "..tostring(plane.start_time + 120))
-
-				if plane.start_time and timer.getTime() > plane.start_time + 120 then
-
-					anyRefueling = false
-
-					env.info("DCE_EventT_Refuel PROGRESS_G3 Z88 = nil")
-					plane.fuel_palier = 0
-					plane.fuel_init_pourcent = nil
-					plane.fuel = nil
-				end
-			end
-
-		end
-    end
-    if anyRefueling then
-		-- env.info("DCE_EventT_Refuel PROGRESS_Y scheduleFunction + 5s ")
-        refuelProgressTimerId = timer.scheduleFunction(CheckRefuelProgress, nil, timer.getTime() + 5)
-    else
-		env.info("DCE_EventT_Refuel PROGRESS_Z99 NIL")
-        refuelProgressTimerId = nil -- plus personne ne ravitaille, on arrête le cycle
-    end
+checkRefuelProgress = function()
+	local ok, res = pcall(refuelTick)
+	if not ok then
+		logErr("suivi ravitaillement", res)
+		refuelProgressTimerId = nil
+		return nil
+	end
+	if res then
+		return timer.getTime() + REFUEL_PERIOD
+	end
+	refuelProgressTimerId = nil		-- plus personne ne ravitaille, on arrête le cycle
+	return nil
 end
+
+
+-------------------------------------------------
+-- RELANCE DU PEDRO (G2)
+-------------------------------------------------
+-- Un Pedro IA qui se pose sur son porte-avions est relance (NeedPedro) avec le meme modele
+-- (type, emport, livree...) lu une fois dans env.mission puis mis en cache dans TypePedroByCV.
+-- Le nom du porte-avions contient souvent des caracteres speciaux des motifs Lua ("CV-59", "CVN-71") :
+-- toutes les recherches de texte sont donc faites en mode texte brut (plain = true).
+local function findPedroModel(cvName)
+	if type(env.mission) ~= "table" or type(env.mission.coalition) ~= "table" then return nil end
+
+	for _, coalTab in pairs(env.mission.coalition) do
+		if type(coalTab) == "table" and type(coalTab.country) == "table" then
+			for _, countryTab in pairs(coalTab.country) do
+				local heli = type(countryTab) == "table" and countryTab.helicopter
+				if type(heli) == "table" and type(heli.group) == "table" then
+					for _, grp in pairs(heli.group) do
+						local gName = type(grp) == "table" and grp.name
+						local u1 = type(grp) == "table" and type(grp.units) == "table" and grp.units[1]
+						if type(gName) == "string" and type(u1) == "table"
+							and string.find(gName, cvName, 1, true)
+							and string.find(gName, "Pedro", 1, true) then
+							return {
+								type = u1.type,
+								payload = u1.payload,
+								livery_id = u1.livery_id,
+								AddPropAircraft = u1.AddPropAircraft,
+								callsign = u1.callsign,
+							}
+						end
+					end
+				end
+			end
+		end
+	end
+	return nil
+end
+
+local function relaunchPedro(initiatorName)
+	if type(initiatorName) ~= "string" or not string.find(initiatorName, "Pedro", 1, true) then return end
+
+	-- ex. "Unit_Pedro_CVN-71 Theodore Roosevelt_1" -> "CVN-71 Theodore Roosevelt"
+	local rest = string.gsub(initiatorName, "Unit_Pedro_", "", 1)
+	local cvName = string.match(rest, "^(.+)_[^_]*$")		-- tout jusqu'au dernier underscore
+	if not cvName or cvName == "" then
+		logErrOnce("pedroName" .. initiatorName, "relance Pedro", "nom d'unite inattendu : " .. initiatorName)
+		return
+	end
+
+	if type(TypePedroByCV) ~= "table" then TypePedroByCV = {} end
+	if not TypePedroByCV[cvName] then
+		TypePedroByCV[cvName] = findPedroModel(cvName)
+	end
+
+	local model = TypePedroByCV[cvName]
+	if not model then
+		logErrOnce("pedro" .. cvName, "relance Pedro", "aucun groupe Pedro trouve dans la mission pour '" .. cvName .. "' (unite " .. initiatorName .. ")")
+		return
+	end
+	if type(NeedPedro) ~= "function" then
+		logErrOnce("needPedro", "relance Pedro", "fonction NeedPedro absente (fichier Pedro non charge ?)")
+		return
+	end
+
+	NeedPedro(cvName, model)
+end
+
 
 local eventsSurvey = {
 
@@ -830,40 +1159,40 @@ Info_event = {
 		[61] = "S_EVENT_MAX",
 	}
 
-	-- ============================================================================
+-- ============================================================================
 -- LISTE BLANCHE DES EVENTS TRAITÉS PAR CE FICHIER — SEULE AUTORITÉ.
 -- Si un event.id n'est PAS dans cette table, TOUT LE RESTE DE eventHandlerDCE
--- L'IGNORE (early return juste après le bloc debug, plus bas dans la fonction).
+-- L'IGNORE (early return au debut de la fonction).
 -- Avant d'ajouter un nouveau "if event.id == world.event.S_EVENT_XXX" n'importe
 -- où plus bas dans cette fonction, il FAUT d'abord l'ajouter ICI, sinon le
 -- nouveau code ne sera jamais exécuté.
 -- ============================================================================
 local DCE_EventsTracker_Whitelist = {
-    [world.event.S_EVENT_BDA]                          = true, -- anti-flood BDA
-    [world.event.S_EVENT_SHOT]                         = true, -- log_entry "shot" + tracking bombes (trackBomb)
-    [world.event.S_EVENT_HIT]                          = true, -- log_entry "hit" + queue hit1s (scenery) + derniere position des avions (RememberAirPos)
-    [world.event.S_EVENT_KILL]                         = true, -- log_entry "kill" + destruction scenery (kill) + position de l'avion abattu (AddAirLossPosition)
-    [world.event.S_EVENT_UNIT_LOST]                    = true, -- log_entry "unit lost" + destruction scenery + position avion perdu
-    [world.event.S_EVENT_TAKEOFF]                      = true, -- log_entry "takeoff" + SatusGroupAircraft
-    [world.event.S_EVENT_LAND]                         = true, -- log_entry "land" + despawn Pedro/CV + SatusGroupAircraft
-    [world.event.S_EVENT_LANDING_QUALITY_MARK]         = true, -- log_entry "land quality"
-    [world.event.S_EVENT_CRASH]                        = true, -- log_entry "crash" + position du crash (AddAirLossPosition)
-    [world.event.S_EVENT_EJECTION]                     = true, -- log_entry "eject" + startTrack (parachute)
-    [world.event.S_EVENT_REFUELING]                    = true, -- log_entry "refueling" + CheckRefuelProgress
-    [world.event.S_EVENT_REFUELING_STOP]               = true, -- fin de ravitaillement (2e chaîne)
-    [world.event.S_EVENT_DEAD]                         = true, -- log_entry "dead" + destruction scenery + position avion mort
-    [world.event.S_EVENT_PILOT_DEAD]                   = true, -- log_entry "pilot dead"
-    [world.event.S_EVENT_DISCARD_CHAIR_AFTER_EJECTION] = true, -- log_entry "pilot seat separation"
-    [world.event.S_EVENT_LANDING_AFTER_EJECTION]       = true, -- log_entry "pilot land"
-    [world.event.S_EVENT_BASE_CAPTURED]                = true, -- log_entry "base captured"
-    [world.event.S_EVENT_MISSION_START]                = true, -- log_entry "mission start"
-    [world.event.S_EVENT_MISSION_END]                  = true, -- log_entry "mission end" + export debriefing complet
-    [world.event.S_EVENT_TOOK_CONTROL]                 = true, -- log_entry "took control"
-    [world.event.S_EVENT_BIRTH]                        = true, -- log_entry "birth" + registre des avions/helicos (RegisterAir)
-    [world.event.S_EVENT_ENGINE_STARTUP]               = true, -- log_entry "engine startup"
-    [world.event.S_EVENT_ENGINE_SHUTDOWN]              = true, -- log_entry "engine shutdown"
-    [world.event.S_EVENT_PLAYER_ENTER_UNIT]            = true, -- log_entry "player enter unit"
-    [world.event.S_EVENT_PLAYER_LEAVE_UNIT]            = true, -- log_entry "player leave unit"
+	[world.event.S_EVENT_BDA]                          = true, -- anti-flood BDA (pas d'entree dans CustomLog : pas de type)
+	[world.event.S_EVENT_SHOT]                         = true, -- log_entry "shot" + tracking bombes (trackBomb)
+	[world.event.S_EVENT_HIT]                          = true, -- log_entry "hit" + file des hits decor + derniere position des avions (RememberAirPos)
+	[world.event.S_EVENT_KILL]                         = true, -- log_entry "kill" + destruction scenery (kill) + position de l'avion abattu (AddAirLossPosition)
+	[world.event.S_EVENT_UNIT_LOST]                    = true, -- log_entry "unit lost" + destruction scenery + position avion perdu
+	[world.event.S_EVENT_TAKEOFF]                      = true, -- log_entry "takeoff" + SatusGroupAircraft
+	[world.event.S_EVENT_LAND]                         = true, -- log_entry "land" + despawn Pedro/CV + SatusGroupAircraft
+	[world.event.S_EVENT_LANDING_QUALITY_MARK]         = true, -- log_entry "land quality"
+	[world.event.S_EVENT_CRASH]                        = true, -- log_entry "crash" + position du crash (AddAirLossPosition)
+	[world.event.S_EVENT_EJECTION]                     = true, -- log_entry "eject" + startTrack (parachute)
+	[world.event.S_EVENT_REFUELING]                    = true, -- log_entry "refueling" + suivi ravitaillement
+	[world.event.S_EVENT_REFUELING_STOP]               = true, -- fin de ravitaillement (pas d'entree dans CustomLog : pas de type)
+	[world.event.S_EVENT_DEAD]                         = true, -- log_entry "dead" + destruction scenery + position avion mort
+	[world.event.S_EVENT_PILOT_DEAD]                   = true, -- log_entry "pilot dead"
+	[world.event.S_EVENT_DISCARD_CHAIR_AFTER_EJECTION] = true, -- log_entry "pilot seat separation"
+	[world.event.S_EVENT_LANDING_AFTER_EJECTION]       = true, -- log_entry "pilot land"
+	[world.event.S_EVENT_BASE_CAPTURED]                = true, -- log_entry "base captured"
+	[world.event.S_EVENT_MISSION_START]                = true, -- log_entry "mission start"
+	[world.event.S_EVENT_MISSION_END]                  = true, -- log_entry "mission end" + export debriefing complet
+	[world.event.S_EVENT_TOOK_CONTROL]                 = true, -- log_entry "took control"
+	[world.event.S_EVENT_BIRTH]                        = true, -- log_entry "birth" + registre des avions/helicos (RegisterAir)
+	[world.event.S_EVENT_ENGINE_STARTUP]               = true, -- log_entry "engine startup"
+	[world.event.S_EVENT_ENGINE_SHUTDOWN]              = true, -- log_entry "engine shutdown"
+	[world.event.S_EVENT_PLAYER_ENTER_UNIT]            = true, -- log_entry "player enter unit"
+	[world.event.S_EVENT_PLAYER_LEAVE_UNIT]            = true, -- log_entry "player leave unit"
 }
 
 -------------------------------------------------
@@ -871,13 +1200,13 @@ local DCE_EventsTracker_Whitelist = {
 -------------------------------------------------
 -- But : ecrire PENDANT la mission la trajectoire des unites pilotees par un joueur, pour que
 -- DCE_Manager dessine la trace sur la carte du debriefing.
--- Option : campL.flightTracks = false coupe tout (aucun fichier, aucun timer). Absente ou true = actif.
+-- Option (camp_status) : campL.flightTrack = false coupe toutes les traces (aucun fichier, aucun timer).
 -- Fichier : PathDCE .. "MissionTracks.txt", la ou sont ecrits les autres fichiers de fin de mission.
 --
 -- Format : lignes simples separees par ";" (jamais de syntaxe Lua : une derniere ligne coupee
 -- par un crash est simplement ignoree par le lecteur).
 --   H;1                                     version du format
---   U;<id>;<unite>;<joueur>;<type>;<camp>   une fois par "session" (une unite), camp = blue / red. joueur vide = IA (mode test)
+--   U;<id>;<unite>;<joueur>;<type>;<camp>   une fois par "session" (une unite), camp = blue / red. joueur vide = IA
 --   T;<t>;<id>;<x>;<y>;<z>                  un point. t = secondes entieres (meme base que le t de MissionEventsLog)
 --   F;<t>                                   derniere ligne, ecrite a la fin propre de la mission
 -- Coordonnees : convention des events (x = vec3.x nord, y = vec3.z est, z = altitude MSL), en metres entiers.
@@ -890,18 +1219,21 @@ local DCE_EventsTracker_Whitelist = {
 --   Un point n'est ecrit que si l'unite a bouge d'au moins 50 m depuis le dernier point ecrit,
 --   ou si MAX_WAIT secondes se sont ecoulees (un joueur au parking ne produit presque rien).
 -- Securite : tout est sous pcall, une erreur ici ne doit jamais gener le reste du script.
--- MODE TEST : ALL_AIRCRAFT = true (juste en dessous) suit TOUS les avions / helicos, IA comprise.
--- Une fois la validation faite, le passer a false pour ne suivre que les joueurs.
+-- IA : tous les avions / helicos IA sont suivis aussi (champ joueur vide dans la ligne U).
+--   campL.debug actif : IA relevees a chaque tick, comme les joueurs.
+--   campL.debug inactif : IA relevees 1 tick sur AI_DIVIDER (5), soit toutes les 25 s.
+--   Les joueurs / clients gardent toujours la meme precision (un releve toutes les PERIOD secondes).
 
 local FlightTracks = {}
 
 do
-	local ALL_AIRCRAFT = true		-- TEST : true = tous les avions/helicos (IA comprise) ; false = joueurs seulement
-	local PERIOD = 5				-- secondes entre deux releves
+	local PERIOD = 5				-- secondes entre deux releves (joueurs)
+	local AI_DIVIDER = 5			-- IA : 1 releve sur AI_DIVIDER quand campL.debug est inactif
 	local FLUSH_EVERY = 30			-- secondes entre deux ecritures dans le fichier
 	local MIN_MOVE2 = 50 * 50		-- distance mini (50 m) au carre : evite une racine carree
 	local MAX_WAIT = 60				-- secondes maxi sans ecrire de point pour une unite
-	local GAP = 12					-- unite non vue pendant plus que ca = nouvelle session
+	local GAP = 12					-- joueur non vu pendant plus que ca = nouvelle session
+	local GAP_AI = 60				-- idem pour une IA (relevee moins souvent : doit rester > 2 x PERIOD x AI_DIVIDER)
 	local MAX_FAIL = 10				-- releves complets rates de suite avant d'arreter la fonction
 
 	local file = nil				-- fichier ouvert (nil = fonction inactive)
@@ -911,13 +1243,16 @@ do
 	local lastId = 0
 	local lastFlush = 0
 	local sides = nil
-	local cats = nil				-- categories de groupes scannees en mode test (avions, helicos)
+	local cats = nil				-- categories de groupes scannees pour les IA (avions, helicos)
+	local wantPlayers = true		-- campL.flightTrack ~= false
+	local wantAI = true				-- campL.flightTrack ~= false
+	local aiTick = AI_DIVIDER		-- compteur de ticks pour le rythme des IA (demarre plein : 1er releve immediat)
 	local failCount = 0				-- releves complets rates de suite
 	local errLogged = 0				-- erreurs "unite" deja loguees (evite d'inonder le log)
-	local nbLines = 0				-- statistiques, loguees a l'arret
+	local nbLines = 0				-- statistiques, loguees seulement si arret sur erreur
 	local nbFlush = 0
 	local maxFlush = 0
-	local nbRun = 0					-- duree des releves (utile surtout en mode test)
+	local nbRun = 0					-- duree des releves (juge le cout du suivi des IA)
 	local sumRun = 0
 	local maxRun = 0
 
@@ -931,17 +1266,18 @@ do
 		buf[nbuf] = line
 	end
 
-	-- arret : ferme le fichier et loggue un bilan (dont la duree maxi d'une ecriture, en ms)
-	local function shutdown(reason)
+	-- arret : ferme le fichier ; bilan dans dcs.log seulement si l'arret est du a une erreur
+	local function shutdown(reason, isError)
 		local f = file
 		file = nil
 		if f then pcall(f.close, f) end
+		if not isError then return end
 		local avgRun = 0
 		if nbRun > 0 then avgRun = sumRun / nbRun end
-		env.info("DCE_FlightTracks arret (" .. tostring(reason) .. ") | lignes=" .. nbLines
+		logErr("FlightTracks arret", tostring(reason) .. " | lignes=" .. nbLines
 			.. " ecritures=" .. nbFlush .. " ecriture_max=" .. string.format("%.1f", maxFlush * 1000) .. " ms"
 			.. " | releves=" .. nbRun .. " releve_moy=" .. string.format("%.1f", avgRun * 1000)
-			.. " ms releve_max=" .. string.format("%.1f", maxRun * 1000) .. " ms (0.0 = sous la resolution de l'horloge)")
+			.. " ms releve_max=" .. string.format("%.1f", maxRun * 1000) .. " ms")
 	end
 
 	-- Un write / flush a REUSSI s'il ne leve pas d'erreur et ne renvoie pas "nil + message".
@@ -975,7 +1311,7 @@ do
 		if dt > maxFlush then maxFlush = dt end
 
 		if bad then
-			shutdown("erreur d'ecriture : " .. tostring(why))
+			shutdown("erreur d'ecriture : " .. tostring(why), true)
 		end
 	end
 
@@ -983,15 +1319,21 @@ do
 	local function sample(u, camp, now)
 		if not u:isExist() then return end
 		local player = u:getPlayerName()
-		if not ALL_AIRCRAFT and (not player or player == "") then return end	-- mode normal : joueurs seulement
-		player = player or ""								-- mode test : une IA a un nom de joueur vide
+		player = player or ""								-- une IA a un nom de joueur vide
+		if player == "" then
+			if not wantAI then return end
+		elseif not wantPlayers then
+			return											-- un joueur aussi present dans les groupes IA
+		end
 		local name = u:getName()
 		local p = u:getPoint()
 		if not name or not p then return end
 
 		local oid = u.id_									-- identifiant de l'objet : change si l'unite est recreee
+		local gap = GAP
+		if player == "" then gap = GAP_AI end				-- une IA est relevee moins souvent
 		local s = sessions[name]
-		if not s or s.oid ~= oid or s.player ~= player or now - s.seen > GAP then
+		if not s or s.oid ~= oid or s.player ~= player or now - s.seen > gap then
 			lastId = lastId + 1
 			s = { id = lastId, oid = oid, player = player, seen = now }
 			sessions[name] = s
@@ -1001,7 +1343,6 @@ do
 			if desc and IsAirCategory(desc.category) then
 				local typeName = u:getTypeName()
 				addLine("U;" .. lastId .. ";" .. clean(name) .. ";" .. clean(player) .. ";" .. clean(typeName) .. ";" .. camp)
-				env.info("DCE_FlightTracks session " .. lastId .. " | " .. clean(name) .. " | " .. clean(player) .. " | " .. clean(typeName) .. " | " .. camp)
 			else
 				s.skip = true								-- pas un avion / helico : ignore pour toute la session
 			end
@@ -1031,7 +1372,7 @@ do
 	local function noteError(err)
 		errLogged = errLogged + 1
 		if errLogged <= 5 then
-			env.info("DCE_FlightTracks erreur unite : " .. tostring(err))
+			logErr("FlightTracks unite", err)
 		end
 	end
 
@@ -1041,7 +1382,7 @@ do
 		if not ok then noteError(err) end
 	end
 
-	-- mode test : releve de toutes les unites d'un groupe
+	-- IA : releve de toutes les unites d'un groupe
 	local function sampleGroup(grp, camp, now)
 		local units = grp:getUnits()
 		if units then
@@ -1054,19 +1395,28 @@ do
 	-- un releve complet (appele sous pcall par tick)
 	local function run()
 		local now = timer.getTime()
+
+		-- IA : a chaque tick si campL.debug, sinon 1 tick sur AI_DIVIDER
+		aiTick = aiTick + 1
+		local scanAI = false
+		if wantAI and (campL.debug or aiTick >= AI_DIVIDER) then scanAI = true end
+		if aiTick >= AI_DIVIDER then aiTick = 0 end
+
 		for i = 1, #sides do
 			local camp = sides[i].camp
 
-			-- les joueurs : toujours (une unite deja relevee dans le meme tick ne produit pas de doublon)
-			local list = coalition.getPlayers(sides[i].id)
-			if list then
-				for j = 1, #list do
-					trySample(list[j], camp, now)
+			-- les joueurs : a chaque tick (une unite deja relevee dans le meme tick ne produit pas de doublon)
+			if wantPlayers then
+				local list = coalition.getPlayers(sides[i].id)
+				if list then
+					for j = 1, #list do
+						trySample(list[j], camp, now)
+					end
 				end
 			end
 
-			-- mode test : tous les avions et helicos du camp
-			if ALL_AIRCRAFT then
+			-- IA : tous les avions et helicos du camp
+			if scanAI then
 				for c = 1, #cats do
 					local groups = coalition.getGroups(sides[i].id, cats[c])
 					if groups then
@@ -1094,10 +1444,10 @@ do
 		else
 			failCount = failCount + 1
 			if failCount <= 3 then
-				env.info("DCE_FlightTracks erreur releve : " .. tostring(err))
+				logErr("FlightTracks releve", err)
 			end
 			if failCount >= MAX_FAIL then
-				shutdown("trop d'erreurs de suite")
+				shutdown("trop d'erreurs de suite", true)
 				return nil
 			end
 		end
@@ -1106,20 +1456,33 @@ do
 	end
 
 	-- demarrage (appele une fois, sous pcall, en bas du fichier)
+	-- campL.flightTrackMode : "none" | "players" (joueurs / clients) | "all"
+	-- absent (ancien .miz) : flightTrack true -> "players", sinon "none"
 	function FlightTracks.start()
-		if campL and campL.flightTracks == false then
-			env.info("DCE_FlightTracks inactif (campL.flightTracks = false)")
-			return
+		local mode = campL and campL.flightTrackMode
+		if mode ~= "none" and mode ~= "players" and mode ~= "all" then
+			if campL and campL.flightTrack == true then
+				mode = "players"
+			else
+				mode = "none"
+			end
 		end
-		if type(coalition.getPlayers) ~= "function" or (ALL_AIRCRAFT and type(coalition.getGroups) ~= "function") then
-			env.info("DCE_FlightTracks inactif : fonction coalition.getPlayers / getGroups absente")
-			return
-		end
+		wantPlayers = (mode ~= "none")
+		wantAI = (mode == "all")
 
 		local path = PathDCE .. "MissionTracks.txt"
-		local f, err = io.open(path, "w")					-- "w" : fichier vide a chaque chargement de mission
+		local f, err = io.open(path, "w") -- "w" : fichier vide a chaque chargement, meme en "none"
 		if not f then
-			env.info("DCE_FlightTracks ERREUR ouverture " .. tostring(path) .. " : " .. tostring(err))
+			logErr("FlightTracks ouverture " .. tostring(path), err)
+			return
+		end
+		if mode == "none" then
+			f:close()
+			return
+		end
+		if type(coalition.getPlayers) ~= "function" or type(coalition.getGroups) ~= "function" then
+			logErr("FlightTracks", "inactif : fonction coalition.getPlayers / getGroups absente")
+			f:close()
 			return
 		end
 		f:write("H;1\n")
@@ -1133,9 +1496,6 @@ do
 		cats = { Group.Category.AIRPLANE, Group.Category.HELICOPTER }
 		lastFlush = timer.getTime()
 		timer.scheduleFunction(tick, nil, timer.getTime() + PERIOD)
-		local mode = "joueurs seulement"
-		if ALL_AIRCRAFT then mode = "MODE TEST : tous les avions et helicos" end
-		env.info("DCE_FlightTracks actif (" .. mode .. ") : " .. path)
 	end
 
 	-- fin de mission (appele depuis S_EVENT_MISSION_END, AVANT le lancement du debriefing) :
@@ -1144,7 +1504,7 @@ do
 		if not file then return end
 		addLine("F;" .. math.floor(timer.getTime()))
 		flush()
-		if file then shutdown("fin de mission") end
+		if file then shutdown("fin de mission", false) end
 	end
 end
 
@@ -1154,27 +1514,11 @@ end
 
 function eventHandlerDCE:onEvent(event)
 
-	-- LOG DEBRIEF (temporaire)
 	if event and event.id == world.event.S_EVENT_MISSION_END then
-		env.info("DCE_DEBRIEF 0 S_EVENT_MISSION_END arrive dans eventHandlerDCE")
-
 		-- fermeture du fichier de traces des joueurs AVANT tout le reste (et avant le lancement du debriefing).
 		-- Sous pcall : ne doit jamais bloquer l'export de fin de mission.
 		local okFT, errFT = pcall(FlightTracks.close)
-		if not okFT then env.info("DCE_FlightTracks ERREUR fermeture : " .. tostring(errFT)) end
-	end
-
-	if campL.debug then
-		if event and event.id then
-			if Info_event then
-				if Info_event[tonumber(event.id)] then
-					local idLabel = tostring(Info_event[tonumber(event.id)])
-					env.info("DCE_EventsTracker event.id "..tostring(event.id).." " ..idLabel)
-				else
-					env.info("DCE_EventsTracker this is a  NEW ID "..tostring(event.id))
-				end
-			end
-		end
+		if not okFT then logErr("FlightTracks fermeture", errFT) end
 	end
 
 	-- FILTRE PRINCIPAL : voir DCE_EventsTracker_Whitelist en haut du fichier.
@@ -1185,7 +1529,7 @@ function eventHandlerDCE:onEvent(event)
 
 
 	-- Anti-flood BDA (global, sans getID ni getName)
-    if event.id == world.event.S_EVENT_BDA then
+	if event.id == world.event.S_EVENT_BDA then
 
 		if survey_EVENT_BDA then
 
@@ -1318,10 +1662,6 @@ function eventHandlerDCE:onEvent(event)
 		log_entry.type = "player leave unit"
 	end
 
-	if campL.debug then
-		env.info("DCE_EventsTracker log_entry.type: "..tostring(log_entry.type).." | "..tostring(log_entry.infoEvent))
-	end
-
 	if not eventIdTotal[event.id] then eventIdTotal[event.id] = 0 end
 	eventIdTotal[event.id] = eventIdTotal[event.id] + 1
 
@@ -1361,52 +1701,35 @@ function eventHandlerDCE:onEvent(event)
 
 		if targetCoalId and targetCoalId ~= 0 then
 			targetSideName = CoalitionIdToName[targetCoalId]
-		else
-			-- fallback uniquement si vraiment nécessaire
-			if Object_Category[targetObjCategory] then
-				-- filtre dur : uniquement les UNIT
-				if targetObjCategory == Object.Category.UNIT then
-					if event.target
-						and event.target.getCoalition
-						and event.target.isExist
-						and event.target:isExist()
-					then
-						targetCoalId = event.target:getCoalition()
-						targetSideName = CoalitionIdToName[targetCoalId]
-					else
-						env.info("DCE_EventsTracker target invalid (UNIT expected)")
-					end
-				else
-					-- debug utile pour comprendre les cas foireux (point, weapon, etc.)
-					env.info("DCE_EventsTracker target skipped (not UNIT): " .. tostring(targetObjCategory))
-				end
+		elseif targetObjCategory == Object.Category.UNIT and Object_Category[targetObjCategory] then
+			-- fallback uniquement pour les UNIT (decor, armes, statics : pas de coalition utile)
+			local coalId = SafeGet(event.target, "getCoalition")
+			if coalId then
+				targetSideName = CoalitionIdToName[coalId]
 			end
 		end
-	end -- fin de "if event.target then" (ce end manquait : tout le reste du handler, dont l'export de fin de mission, etait saute quand l'event n'a pas de cible)
+	end
 
 	-- Suivi des avions / helicos (voir bloc "POSITION DES AVIONS / HELICOS PERDUS" en haut du fichier)
 	if event.id == world.event.S_EVENT_BIRTH then
 		if event.initiator then
 			local okReg, errReg = pcall(RegisterAir, event.initiator, initiatorObjCategory, initiatorId)
-			if not okReg then env.info("DCE_AirLoss ERROR RegisterAir " .. tostring(errReg)) end
+			if not okReg then logErrOnce("RegisterAir", "RegisterAir", errReg) end
 		end
 	elseif event.id == world.event.S_EVENT_HIT then
 		if event.target then
 			local okRem, errRem = pcall(RememberAirPos, event.target)
-			if not okRem then env.info("DCE_AirLoss ERROR RememberAirPos " .. tostring(errRem)) end
+			if not okRem then logErrOnce("RememberAirPos", "RememberAirPos", errRem) end
 		end
 	end
 
 		if log_entry.type == "eject"  then
-            env.info("DCE_EventT_eject A, id: " .. tostring(event.id) .. " event.initiator " .. tostring(event.initiator))
-			_affiche(event.initiator, "event.initiator: ")
-			_affiche(event.target, "event.target: ")
 			if event.initiator then
 				local pilotEjection = {}
 				local sideName
 				if initiatorVec3 and initiatorVec3.x then
 					local altiLand = land.getHeight({ x = initiatorVec3.x, y = initiatorVec3.z })
-                    pilotEjection = {
+					pilotEjection = {
 						unit = event.initiator,
 						unitObj = event.initiator,
 						pos = {
@@ -1419,20 +1742,12 @@ function eventHandlerDCE:onEvent(event)
 							altiLand = altiLand,
 						},
 					}
-					-- _affiche(pilotEjection, "A eject pilotEjection: ")
 
 					local playerName = event.initiator:getPlayerName()
 					if playerName then
-						-- local desc = event.initiator:getDesc()
-                        -- if desc.category == Unit.Category.HELICOPTER then
-                        --     local aircraftName = event.initiator:getName()
-                        --     timer.scheduleFunction(MonitorPlayerAircraftActivity,
-                        --         { "out", playerName, aircraftName, desc.category }, timer.getTime() + 1)
-                        -- end
-
 						local elementId = event.initiator:getID()
 						local catEntry = elementId and Cache_UnitCategoryByGetID[elementId]
-                        local isHelo = (catEntry and catEntry.category == Unit.Category.HELICOPTER)
+						local isHelo = (catEntry and catEntry.category == Unit.Category.HELICOPTER)
 						if isHelo then
 							local aircraftName = event.initiator:getName()
 							timer.scheduleFunction(MonitorPlayerAircraftActivity, { "out", playerName, aircraftName, Unit.Category.HELICOPTER }, timer.getTime() + 1)
@@ -1471,13 +1786,8 @@ function eventHandlerDCE:onEvent(event)
 					-- WATER            3
 					-- ROAD             4
 					-- RUNWAY           5
-					-- local point = {
-					-- 	x = pilotEjection.x,
-					-- 	y = pilotEjection.z,
-                    -- }
 
 					pilotEjection.SurfaceType = land.getSurfaceType({ x = pilotEjection.pos.vec3x, y = pilotEjection.pos.vec3z })
-					-- pilotEjection.grid = coord.LLtoMGRS(coord.LOtoLL(pilotEjection.unit:getPosition().p))
 					pilotEjection.grid = coord.LLtoMGRS(coord.LOtoLL({x=pilotEjection.pos.vec3x, y=pilotEjection.pos.vec3y, z=pilotEjection.pos.vec3z} ))
 
 					local closeRoad = {}
@@ -1489,12 +1799,20 @@ function eventHandlerDCE:onEvent(event)
 
 					table.insert(tabEjection, pilotEjection)
 
-                    if event.initiator and event.initiator.getPlayerName then
-						env.info( "DCE_EventT_eject H :radioTransmission frequency A  "..tostring(campL.EjectedPilotFrequency[sideName].GuardEjection).." | "..tostring('GuardEjection'..pilotEjection.initiator))
-
-						trigger.action.radioTransmission('l10n/DEFAULT/ejectionRadioBeacon.ogg', pilotEjection, 0, true, campL.EjectedPilotFrequency[sideName].GuardEjection, RadioWatt, 'GuardEjection'..pilotEjection.initiator)
-
-						env.info( "DCE_EventT_eject I :radioTransmission frequency B  "..tostring(campL.EjectedPilotFrequency[sideName].GuardEjection).." | "..tostring('GuardEjection'..pilotEjection.initiator))
+					if event.initiator and event.initiator.getPlayerName then
+						-- M5 : frequence de garde absente (camp inconnu, campagne sans EjectedPilotFrequency...) = pas de balise, pas de plantage
+						-- (G3, plus tard : le 2e argument devrait etre un Vec3 ; non modifie pour l'instant)
+						local freqTab = campL.EjectedPilotFrequency
+						local guardFreq = nil
+						if sideName and type(freqTab) == "table" and type(freqTab[sideName]) == "table" then
+							guardFreq = tonumber(freqTab[sideName].GuardEjection)
+						end
+						if guardFreq and pilotEjection.initiator then
+							trigger.action.radioTransmission('l10n/DEFAULT/ejectionRadioBeacon.ogg', pilotEjection, 0, true, guardFreq, RadioWatt, 'GuardEjection'..pilotEjection.initiator)
+						else
+							logErrOnce("guardFreq" .. tostring(sideName), "balise d'ejection",
+								"campL.EjectedPilotFrequency[" .. tostring(sideName) .. "].GuardEjection absente : pas de balise radio (unite " .. tostring(initiatorName) .. ")")
+						end
 					end
 
 					local ejectionSeatTemp = {
@@ -1510,7 +1828,6 @@ function eventHandlerDCE:onEvent(event)
 					--permet le spawn du soldat meme si le joueur ... s'ejecte d'un helico au sol
 					if pilotEjection.pos.z - pilotEjection.pos.altiLand <= 5 then
 						if event.initiator.getPlayerName and event.initiator.getGroup then
-							-- local playerName = event.initiator:getPlayerName()
 							local groupObj = event.initiator:getGroup()
 
 							if playerName and groupObj then
@@ -1533,9 +1850,7 @@ function eventHandlerDCE:onEvent(event)
 								else
 									distanceBase = 0
 								end
-								env.info("DCE_EvenT: pilotLand_C G baseName "..tostring(baseName).." distanceBase "..tostring(distanceBase))
 
-								-- if distanceBase > 6000 and pilotEjection.SurfaceType ~= land.SurfaceType.WATER and pilotEjection.SurfaceType ~= land.SurfaceType.RUNWAY  then
 								if pilotEjection.SurfaceType ~= land.SurfaceType.WATER and pilotEjection.SurfaceType ~= land.SurfaceType.RUNWAY  then
 									AddSoldierAliasPilot(pilotEjection)
 									pilotEjection.createdSoldier = true
@@ -1553,7 +1868,7 @@ function eventHandlerDCE:onEvent(event)
 								CheckImmediatSAR(pilotEjection)
 
 
-                           		getOut({ groupObj, playerName })
+								getOut({ groupObj, playerName })
 							end
 						end
 					end
@@ -1571,34 +1886,16 @@ function eventHandlerDCE:onEvent(event)
 
 			local u = event.initiator
 			if not u then
-				env.info("DCE_PARA_TRACK event EJECT RETURN A ")
 				return
-
-				end
-
-			-- ParachuteTracker.startSearch({
-			-- 	pos = u:getPoint()
-			-- 		})
+			end
 
 			if event.initiator then
-				env.info("DCE_PARA_TRACK startTrack ")
 				startTrack(event.initiator)
 			end
 
 		elseif log_entry.type == "pilot seat separation"  then
-			env.info( "DCE_EventT_seat A , id: "..tostring(event.id).."_type_"..tostring(log_entry.type))
-
-            if event.initiator then
-                _affiche(event.initiator, "event.initiator: ")
-				_affiche(event.target, "event.target: ")
+			if event.initiator then
 				if initiatorVec3 and initiatorVec3.x then
-
-					--pour fumigene
-					-- local pilotVec3 = {
-					-- 	x = initiatorVec3.x,
-					-- 	y = land.getHeight({ x = initiatorVec3.x, y = initiatorVec3.z }),
-					-- 	z = initiatorVec3.z,
-					-- }
 
 					log_entry.initiatorMissionID = initiatorId
 					log_entry.x = initiatorVec3.x
@@ -1613,29 +1910,17 @@ function eventHandlerDCE:onEvent(event)
 
 					for n=1, #tabEjection do
 						if tabEjection[n] and tabEjection[n] ~= nil then
-							-- local distance = math.sqrt(math.pow(initiatorVec3.x - tabEjection[n].pos.vec3x, 2) + math.pow(initiatorVec3.z - tabEjection[n].pos.vec3z, 2))
 							local distance = GetDistance({ x = initiatorVec3.x, y = initiatorVec3.z }, { x = tabEjection[n].pos.vec3x, y = tabEjection[n].pos.vec3z })
 							if distance < selected_distance and (not tabEjection[n].SumEjectedPilotDay) then
-								env.info( "DCE_EventT_seat F , selected_distance: "..tostring(selected_distance))
 								selected_distance = distance
 								selectedEjection = tabEjection[n]
 							end
 						end
 					end
 
-					env.info( "DCE_EventT_seat G , selected_distance: "..tostring(selected_distance))
-
 					if selected_distance <= 4000 then
 						log_entry.pilotName = selectedEjection.pilotName
 						log_entry.initiator = selectedEjection.initiator
-
-						--selectedEjection.pos.vec3x = initiatorVec3.x
-						--selectedEjection.pos.vec3y = initiatorVec3.y
-						--selectedEjection.pos.vec3z = initiatorVec3.z
-						--selectedEjection.pos.x = initiatorVec3.x
-						--selectedEjection.pos.y = initiatorVec3.z
-						--selectedEjection.pos.z = initiatorVec3.y
-						--selectedEjection.pos.altiLand = land.getHeight({ x = initiatorVec3.x, y = initiatorVec3.z })
 
 						selectedEjection["pos"] = {
 
@@ -1652,8 +1937,6 @@ function eventHandlerDCE:onEvent(event)
 							selectedEjection.grid = coord.LLtoMGRS(coord.LOtoLL(selectedEjection.unit:getPosition().p))
 						end
 
-						-- _affiche(selectedEjection, "B pilot seat selectedEjection: ")
-
 					end
 				end
 				if initiatorSideName then
@@ -1662,24 +1945,11 @@ function eventHandlerDCE:onEvent(event)
 				if targetSideName then
 					log_entry.targetSideName = targetSideName
 				end
-			else
-				-- env.info( "DCE_EventT_seat, J ")
-				-- _affiche(event, "BUG pilot seat separation event ")
 			end
 
 		elseif log_entry.type == "pilot land"  then
-			env.info( "DCE_EventT_pilot_land A id: "..tostring(event.id))
-
 			if event.initiator then
 				if initiatorVec3 and initiatorVec3.x then
-					--active fumigene
-					-- local pilotVec3 = {
-					-- 	x = initiatorVec3.x,
-					-- 	-- y = land.getHeight({ x = initiatorVec3.x, y = initiatorVec3.z }),
-					-- 	y = initiatorVec3.y,
-					-- 	z = initiatorVec3.z,
-					-- }
-
 					--inscrit position et name dans le log
 					log_entry.initiatorMissionID = initiatorId
 					log_entry.x = initiatorVec3.x
@@ -1691,37 +1961,16 @@ function eventHandlerDCE:onEvent(event)
 					local ejectN = 0
 					for n = 1, #tabEjection do
 						if tabEjection[n] and tabEjection[n]["pos"] and tabEjection[n]["pos"].x and tabEjection[n]["pos"].vec3z then
-                            if not initiatorVec3.x then
-                                env.info("DCE_EvenT: pilotLand_I pb initiatorVec3.x nil")
-                            end
-
-							if initiatorVec3.x then
-                                -- local distance = math.sqrt(math.pow(initiatorVec3.x - tabEjection[n]["pos"].vec3x, 2) + math.pow(initiatorVec3.z - tabEjection[n]["pos"].vec3z, 2))
-								local distance = GetDistance({ x = initiatorVec3.x, y = initiatorVec3.z }, { x = tabEjection[n].pos.vec3x, y = tabEjection[n].pos.vec3z })
-                                if distance < selected_distance and (not tabEjection[n].createdSoldier) then
-                                    selected_distance = distance
-                                    ejectN = n
-                                end
-                            end
-                        else
-
-							env.info("DCE_EventT_pilot_land DCE_ERROR pb tabEjection[n][pos].x nil, n: " .. n .. " total tabEjection " .. #tabEjection)
-							_affiche(tabEjection[n], "C tabEjection[n] ")
-
-							local locTime = timer.getTime()
-							local logStr = "tabEjection = " .. TableSerialization(tabEjection, 0)
-							local logFile = io.open( PathDCE .. "Debug\\tabEjection" .. "_" .. locTime .. "_" .. "tabEjection.lua", "w")
-							if logFile then
-								logFile:write(logStr)
-								logFile:close()
-							else
-								env.info("DCE_EventT_pilot_land K: Failed to open log file for writing.")
+							local distance = GetDistance({ x = initiatorVec3.x, y = initiatorVec3.z }, { x = tabEjection[n].pos.vec3x, y = tabEjection[n].pos.vec3z })
+							if distance < selected_distance and (not tabEjection[n].createdSoldier) then
+								selected_distance = distance
+								ejectN = n
 							end
-
+						else
+							logErrOnce("tabEjectionPos" .. n, "atterrissage pilote",
+								"tabEjection[" .. n .. "] sans position (initiator " .. tostring(tabEjection[n] and tabEjection[n].initiator) .. ", total " .. #tabEjection .. ")")
 						end
 					end
-
-					env.info( "DCE_EventT_pilot_land L selected_distance: "..tostring(selected_distance))
 
 					if selected_distance <= 8000 and ejectN ~= 0 then
 
@@ -1743,8 +1992,6 @@ function eventHandlerDCE:onEvent(event)
 
 						}
 
-						-- _affiche(selPilotEject, "D selPilotEject ")
-
 						SumSoldierAliasPilot = SumSoldierAliasPilot + 1
 
 						if selPilotEject.pilotName then
@@ -1763,21 +2010,18 @@ function eventHandlerDCE:onEvent(event)
 						else
 							distanceBase = 0
 						end
-						env.info("DCE_EvenT: pilotLand_C G baseName "..tostring(baseName).." distanceBase "..tostring(distanceBase))
 
-						--if distanceBase > 6000 and selPilotEject.SurfaceType ~= land.SurfaceType.WATER and selPilotEject.SurfaceType ~= land.SurfaceType.RUNWAY  then
-							AddSoldierAliasPilot(selPilotEject)
-                            selPilotEject.createdSoldier = true
+						AddSoldierAliasPilot(selPilotEject)
+						selPilotEject.createdSoldier = true
 
-                            --ajoute l'ejectedPilot dans la liste SAR, pour etre recupéré par le module SAR
-                            selPilotEject = Add_MGRS_Chute(selPilotEject)
-							if selPilotEject.MGRS_Chute then
-								if ZoneSAR[selPilotEject.MGRS_Chute] == nil then
-									ZoneSAR[selPilotEject.MGRS_Chute] = {}
-								end
-								table.insert(ZoneSAR[selPilotEject.MGRS_Chute], selPilotEject)
+						--ajoute l'ejectedPilot dans la liste SAR, pour etre recupéré par le module SAR
+						selPilotEject = Add_MGRS_Chute(selPilotEject)
+						if selPilotEject.MGRS_Chute then
+							if ZoneSAR[selPilotEject.MGRS_Chute] == nil then
+								ZoneSAR[selPilotEject.MGRS_Chute] = {}
 							end
-						--end
+							table.insert(ZoneSAR[selPilotEject.MGRS_Chute], selPilotEject)
+						end
 
 						CheckImmediatSAR(selPilotEject)
 
@@ -1795,7 +2039,6 @@ function eventHandlerDCE:onEvent(event)
 		elseif log_entry.type == "pilot dead"  then
 
 			if event.initiator then
-				-- local ptEventVec3 = event.initiator:getPoint()
 				if initiatorVec3 and initiatorVec3.x then
 					--TODO les reste n'est pas utilisé, pourquoi?
 					local PilotVec3 = {
@@ -1814,23 +2057,18 @@ function eventHandlerDCE:onEvent(event)
 			end
 
 		-- miguel modification M18.d destroy Plane Landing CV
-		elseif log_entry.type == "land" then									--hit event with initiator or any other event (excludes hit events without initiator, like collisions)
+		elseif log_entry.type == "land" then
 
 			if event.initiator then
 
-                local playerName = event.initiator:getPlayerName()
-
-				-- env.info("DCE_EventT land B " .. tostring(playerName))
+				local playerName = event.initiator:getPlayerName()
 
 				if event.place then
-                    -- env.info("DCE_EventT land C place name: " .. tostring(event.place:getName()) .. " | place type: " .. tostring(event.place:getTypeName()))
 
 					log_entry.place = event.place and event.place:getName() or "unknown"
 					log_entry.placeTypeName = tostring(event.place:getTypeName())
-					-- local baseCoalitionId = Airbase.getCoalition(event.place)
 					log_entry.objCategory = initiatorObjCategory
 
-					-- local initDesc = event.initiator:getDesc()
 					local elementId = event.initiator:getID()
 					local catEntry = elementId and Cache_UnitCategoryByGetID[elementId]
 					local isHelo = (catEntry and catEntry.category == Unit.Category.HELICOPTER)
@@ -1842,107 +2080,34 @@ function eventHandlerDCE:onEvent(event)
 					-- 	HELIPAD = 1,
 					-- 	SHIP = 2,
 					-- }
-					-- if event.place:getCategory() == Airbase.Category.SHIP    and not event.initiator:getPlayerName() then
 
 					if not playerName then
-                        -- env.info("DCE_EventT land D place category: " .. tostring(placeDesc.category) .. " | Airbase.Category.SHIP: " .. tostring(Airbase.Category.SHIP)
-						-- .. " | isHelo: " .. tostring(isHelo))
-
 						if env.mission.theatre ~= "Kola" then
-							-- env.info("DCE_EventT land E theatre: " .. tostring(env.mission.theatre))
 
-                            if placeDesc.category == Airbase.Category.SHIP then -- category ship
-                                -- env.info(
-                                    -- "DCE_EventT land F category ship detected, check if it's a Pedro and relaunch it if needed")
+							if placeDesc.category == Airbase.Category.SHIP then -- category ship
 
-                                --relance un Pedro si c'est un Pedro qui se pose
-                                if initiatorName and string.find(initiatorName, "Pedro") then
-                                    -- env.info("DCE_EventT land G Pedro detected: " .. tostring(initiatorName))
-                                    --["name"] = "Unit_Pedro_CVN-71 Theodore Roosevelt_1",
-                                    -- local cvName = initiatorName
+								--relance un Pedro si c'est un Pedro qui se pose (G2 : protege, ne bloque jamais la suite)
+								local okP, errP = pcall(relaunchPedro, initiatorName)
+								if not okP then logErr("relance Pedro (" .. tostring(initiatorName) .. ")", errP) end
 
-                                    -- cvName = cvName:gsub( "Unit_Pedro_", "")
-                                    -- cvName, _ = cvName:match("([^,]+)_([^,]+)")
-                                    local cvName = initiatorName:gsub("Unit_Pedro_", "")
-                                    cvName = cvName:match("(.+)_") -- tout jusqu’au dernier underscore
+								table.insert(despawn, event.initiator)
 
-                                    -- env.info("DCE_EventT A check cvName " .. tostring(cvName))
-
-                                    --cherche le type d'helico et les parametres de store et autre à lui coller pour creer un autre Pedro identique
-                                    if not TypePedroByCV[cvName] then
-                                        for coalitionN, coalition in pairs(env.mission.coalition) do
-                                            for countryN, state in pairs(coalition.country) do
-                                                if state.helicopter then
-                                                    for groupN, _group in pairs(state.helicopter.group) do
-                                                        -- if _group.task == "Transport" and _group.name:find(cvName) and _group.name:find("Pedro") then
-                                                        -- env.info("DCE_EventT B Check cvName Pedro " .. tostring(_group.name))
-                                                        if _group.name:find(cvName) and _group.name:find("Pedro") then
-                                                            -- env.info("DCE_EventT C found cvName Pedro " .. tostring(_group.name))
-                                                            TypePedroByCV[cvName] = {
-                                                                type = _group.units[1].type,
-                                                                payload = _group.units[1].payload,
-                                                                livery_id = _group.units[1].livery_id,
-                                                                AddPropAircraft = _group.units[1].AddPropAircraft,
-                                                                callsign = _group.units[1].callsign,
-                                                            }
-                                                            break
-                                                        end
-                                                    end
-                                                end
-                                            end
-                                        end
-                                    end
-
-                                    if TypePedroByCV[cvName] then
-                                        _affiche(TypePedroByCV[cvName], "TypePedroByCV[cvName]: ")
-                                        NeedPedro(cvName, TypePedroByCV[cvName])
-                                    else
-                                        env.info("DCE_EventsT DCE_BUG Pedro introuvable initiatorName: " ..
-                                        tostring(initiatorName) .. " cvName: " .. tostring(cvName))
-                                    end
-                                end
-
-                                -- if initDesc.category == Unit.Category.HELICOPTER then
-                                --     table.insert(despawn, event.initiator)
-                                -- end
-                                -- env.info("DCE_EventT land H despawn initiator: " .. tostring(initiatorName) .. " | isHelo: " .. tostring(isHelo))
-                                -- if isHelo then
-                                -- env.info("DCE_EventT land I despawn initiator: " .. tostring(initiatorName))
-                                table.insert(despawn, event.initiator)
-                                -- end
-
-                                -- env.info("DCE_EventT land J place category: " ..  tostring(placeDesc.category) ..
-                                -- " | Airbase.Category.HELIPAD: " .. tostring(Airbase.Category.HELIPAD))
-                            elseif placeDesc.category == Airbase.Category.HELIPAD then -- category ship ??heing???
-                                -- env.info( "DCE_EventT land K category helipad detected, check if it's a Pedro and relaunch it if needed")
-                                table.insert(despawn, event.initiator)
-                            end
-							-- env.info("DCE_EventT land L end of ship check, isHelo: " .. tostring(isHelo))
-                        else
-							-- env.info("DCE_EventT land M theatre is Kola, despawn without check")
+							elseif placeDesc.category == Airbase.Category.HELIPAD then
+								table.insert(despawn, event.initiator)
+							end
+						else
 							table.insert(despawn, event.initiator)
 						end
 
 					end
 
+					if initiatorName then
+						log_entry.initiator = initiatorName --store initiator name
 
-					-- if initDesc.displayName then
-					-- 	log_entry.initiator = initiatorName --store initiator name
-					-- 	log_entry.type_name = event.initiator:getTypeName()
-
-					-- 	log_entry.placeTypeName = CleanName(log_entry.placeTypeName)
-					-- 	log_entry.placeCoalitionId = Airbase.getCoalition(event.place)
-					-- 	log_entry.place = CleanName(log_entry.place)
-
-
-                    if initiatorName then
-                        log_entry.initiator = initiatorName --store initiator name
-                        -- log_entry.type_name = event.initiator:getTypeName()
-
-                        log_entry.placeTypeName = CleanName(log_entry.placeTypeName)
-                        log_entry.placeCoalitionId = Airbase.getCoalition(event.place)
-                        log_entry.place = CleanName(log_entry.place)
-                    end
+						log_entry.placeTypeName = CleanName(log_entry.placeTypeName)
+						log_entry.placeCoalitionId = Airbase.getCoalition(event.place)
+						log_entry.place = CleanName(log_entry.place)
+					end
 
 					if event.initiator.getTypeName then
 						event.initiator:getTypeName()
@@ -1953,9 +2118,8 @@ function eventHandlerDCE:onEvent(event)
 						log_entry.pilotName = log_entry.pilotName:gsub("['\"]", '')
 					end
 
-                   log_entry.initiatorMissionID = initiatorId --store ID
+					log_entry.initiatorMissionID = initiatorId --store ID
 
-					-- local initPointVec3 = event.initiator:getPoint()
 					if initiatorVec3 and initiatorVec3.x then
 						log_entry.x = initiatorVec3.x
 						log_entry.y = initiatorVec3.z
@@ -1982,9 +2146,8 @@ function eventHandlerDCE:onEvent(event)
 
 		elseif log_entry.type and ((log_entry.type == "hit" and event.initiator) or log_entry.type ~= "hit" ) then								--hit event with initiator or any other event (excludes hit events without initiator, like collisions)
 
-			if event.initiator and initiatorObjCategory ~= 0 then																		--event has an initiator
+			if event.initiator and initiatorObjCategory ~= 0 then												--event has an initiator
 
-                -- local initDesc = event.initiator:getDesc()
 				local catEntry = initiatorId and Cache_UnitCategoryByGetID[initiatorId]
 				local isHelo = (catEntry and catEntry.category == Unit.Category.HELICOPTER)
 				if event.initiator.getName then
@@ -1993,7 +2156,6 @@ function eventHandlerDCE:onEvent(event)
 
 				if initiatorObjCategory == Object.Category.UNIT then										--initiator is a unit debug_ET01.h
 
-					-- local unitCat = initDesc.category
 					log_entry.pilotName = SafeGet(event.initiator, "getPlayerName")
 
 					if log_entry.pilotName then
@@ -2025,7 +2187,6 @@ function eventHandlerDCE:onEvent(event)
 
 				--util uniquement pour les AFAC?
 				if log_entry.type == "unit lost" and initiatorObjCategory and (initiatorObjCategory == Object.Category.STATIC or initiatorObjCategory == Object.Category.UNIT) then
-					-- local victimMissionID = event.initiator:getID()
 					if initiatorId and AFAC_targetStatus[initiatorId] then
 						trigger.action.setUserFlag("targetDestroyed_Flag_" .. initiatorId, 1)
 						AFAC_targetStatus[initiatorId] = nil
@@ -2078,17 +2239,14 @@ function eventHandlerDCE:onEvent(event)
 
 				if targetObjCategory and targetObjCategory == Object.Category.UNIT then												--target is a unit
 					log_entry.targetPilotName = SafeGet(event.target, "getPlayerName")									--store player name
-					-- local desc = event.target:getDesc()
-                    -- local unitCat = desc.category
 					local elementId = SafeGet(event.target, "getID")
 					local catEntry = elementId and Cache_UnitCategoryByGetID[elementId]
 					local isHelo = (catEntry and catEntry.category == Unit.Category.HELICOPTER)
 
 					if log_entry.type == "hit" then														--log entry is a hit event
-						-- if unitCat and (unitCat == Unit.Category.AIRPLANE or unitCat == Unit.Category.HELICOPTER) then
 						if isHelo then
 							local life = event.target:getLife()														--get current life of unit
-							local init_life = event.target:getLife0()															--get initial life of unit
+							local init_life = event.target:getLife0()														--get initial life of unit
 							log_entry.health = math.ceil(100 / init_life * life)												--store unit health to log entry
 
 							local healthTemp = {
@@ -2100,7 +2258,7 @@ function eventHandlerDCE:onEvent(event)
 								health = log_entry.health,
 							}
 
-                            --ATTENTION  structurellement, c’est le même pattern que l’ancien tracking bombes (en beaucoup moins grave).
+							--ATTENTION  structurellement, c’est le même pattern que l’ancien tracking bombes (en beaucoup moins grave).
 							--prevoir la même solution que pour les bombes (queue + scheduler unique) sera applicable.
 							timer.scheduleFunction(health1s, {healthTemp, event}, timer.getTime() + 1)
 
@@ -2125,174 +2283,174 @@ function eventHandlerDCE:onEvent(event)
 			local victimObjCat = initiatorObjCategory
 			if event.id == world.event.S_EVENT_KILL then victimObjCat = targetObjCategory end
 			local okAir, errAir = pcall(AddAirLossPosition, log_entry, event, victimObjCat)
-			if not okAir then env.info("DCE_AirLoss ERROR AddAirLossPosition " .. tostring(errAir)) end
+			if not okAir then logErrOnce("AddAirLossPosition", "AddAirLossPosition", errAir) end
+		end
+
+		--decor detruit, alternative G5 (debug seulement, ne touche pas a scenLog)
+		if campL.debug and LOG_SCEN_ALT and (log_entry.type == "dead" or log_entry.type == "unit lost" or log_entry.type == "kill") then
+			local okAlt, errAlt = pcall(noteSceneryDeathAlt, event, initiatorObjCategory, targetObjCategory, initiatorName)
+			if not okAlt then logErrOnce("scenAlt", "decor detruit (alternative)", errAlt) end
 		end
 
 		--*********************insert CustomLog ********************
-		--*********************insert CustomLog ********************
-		table.insert(CustomLog, log_entry)
-		--*********************insert CustomLog ********************
+		--G6 : un event sans type (BDA, REFUELING_STOP) n'a rien a faire dans MissionEventsLog
+		if log_entry.type then
+			table.insert(CustomLog, log_entry)
+		end
 		--*********************insert CustomLog ********************
 
 		--mission end
-        if event.id == world.event.S_EVENT_MISSION_END then
-            -- LOG DEBRIEF (temporaire) : chercher "DCE_DEBRIEF" dans dcs.log
-            env.info("DCE_DEBRIEF 1 S_EVENT_MISSION_END recu")
-            env.info("DCE_DEBRIEF 1 PathDCE = " .. tostring(PathDCE))
-            env.info("DCE_DEBRIEF 1 PathDD = " .. tostring(PathDD))
-            env.info("DCE_DEBRIEF 1 campL.path = " .. tostring(campL.path))
-            env.info("DCE_DEBRIEF 1 campL.title = " .. tostring(campL.title))
-            env.info("DCE_DEBRIEF 1 campL.DCEManagerExe = " .. tostring(campL.DCEManagerExe))
-            --collect health of ships
-            if campL.ShipHealth == nil then --table to store ship damage does not exist yet
-                campL.ShipHealth = {} --create table to store ship damage
-            end
+	if event.id == world.event.S_EVENT_MISSION_END then
+		-- Chaque etape est protegee : une erreur est notee dans dcs.log et les etapes suivantes
+		-- s'executent quand meme (fichiers de campagne toujours ecrits, debriefing toujours lance).
 
-            campL.ShipDamagedLast = {}                        --table to collect ship names that took new additional damage during this mission
-            for coalition_name, coal in pairs(env.mission.coalition) do --iterate through coalitions in mission
-                for country_n, country in pairs(coal.country) do --iterate through countries in coalitions
-                    if country.ship then                      --country has ships
-                        for group_n, group in pairs(country.ship.group) do --iterate through groups in ships
-                            for unit_n, unit in pairs(group.units) do --iterate through units in group
-                                local u = Unit.getByName(unit.name) --get unit
-                                if u then                     --unit exists
-                                    local health = u:getLife() --get current health of unit
-                                    local health0 = campL.ShipHealth0
-                                    [unit.name]               --get maximum health of unit
-                                    local newhealth = math.floor(health / health0 * 100) --health percentage of ship
+		--collect health of ships
+		local okShip, errShip = pcall(function()
+			if campL.ShipHealth == nil then --table to store ship damage does not exist yet
+				campL.ShipHealth = {} --create table to store ship damage
+			end
 
-                                    if campL.ShipHealth[unit.name] then
-                                        if newhealth < campL.ShipHealth[unit.name] - 5 then --new health is lower than previous health
-                                            campL.ShipDamagedLast[unit.name] = true --mark that ship has taken new damage during this mission
-                                        end
-                                    else
-                                        if newhealth < 100 then
-                                            campL.ShipDamagedLast[unit.name] = true --mark that ship has taken new damage during this mission
-                                        end
-                                    end
-                                    campL.ShipHealth[unit.name] = newhealth --store new health of ship
-                                end
-                            end
-                        end
-                    end
-                end
-            end
+			campL.ShipDamagedLast = {}                          --table to collect ship names that took new additional damage during this mission
+			for coalition_name, coal in pairs(env.mission.coalition) do --iterate through coalitions in mission
+				for country_n, country in pairs(coal.country) do --iterate through countries in coalitions
+					if country.ship then                        --country has ships
+						for group_n, group in pairs(country.ship.group) do --iterate through groups in ships
+							for unit_n, unit in pairs(group.units) do --iterate through units in group
+								local u = Unit.getByName(unit.name) --get unit
+								if u then                       --unit exists
+									local health = u:getLife()  --get current health of unit
+									local health0 = campL.ShipHealth0[unit.name] --get maximum health of unit
+									local newhealth = math.floor(health / health0 * 100) --health percentage of ship
 
-            campL.RunwayLife = RunwayLife
+									if campL.ShipHealth[unit.name] then
+										if newhealth < campL.ShipHealth[unit.name] - 5 then --new health is lower than previous health
+											campL.ShipDamagedLast[unit.name] = true --mark that ship has taken new damage during this mission
+										end
+									else
+										if newhealth < 100 then
+											campL.ShipDamagedLast[unit.name] = true --mark that ship has taken new damage during this mission
+										end
+									end
+									campL.ShipHealth[unit.name] = newhealth --store new health of ship
+								end
+							end
+						end
+					end
+				end
+			end
+		end)
+		if not okShip then logErr("fin de mission : sante des navires", errShip) end
 
-            env.setErrorMessageBoxEnabled(true) -- debug_ET02	n'affiche pas les messages d'error sauf à la fin de mission
+		campL.RunwayLife = RunwayLife
 
-            -- modification M35.d (d: info log) version ScriptsMod
-            if campL.VersionPackageICM then
-                env.info("DCE_VersionPackageICM  " .. tostring(campL.VersionPackageICM))
-            end
-            if campL.MissionFilename then
-                env.info("DCE_MissionFilename  " .. tostring(campL.MissionFilename))
-            end
-            if campL.version then
-                env.info("DCE_versionCampaign  " .. tostring(campL.version))
-            end
+		env.setErrorMessageBoxEnabled(true) -- debug_ET02	n'affiche pas les messages d'error sauf à la fin de mission
 
+		-- modification M35.d (d: info log) version ScriptsMod : une seule ligne
+		env.info("DCE_DEBRIEF versions | ScriptsMod " .. tostring(campL.VersionPackageICM)
+			.. " | mission " .. tostring(campL.MissionFilename) .. " | campagne " .. tostring(campL.version))
 
-            env.info("DCE_DEBRIEF 2 bloc navires passe, debut ecriture des fichiers")
+		--export custom mission log
+		local okLog, errLog = pcall(function()
+			local logStr = "events = " .. TableSerialization(CustomLog, 0)
+			local logFile, logErrMsg = io.open(PathDCE .. "MissionEventsLog.lua", "w")
+			if logFile then
+				logFile:write(logStr)
+				logFile:close()
+			else
+				logErr("ecriture " .. tostring(PathDCE) .. "MissionEventsLog.lua", logErrMsg)
+			end
+		end)
+		if not okLog then logErr("fin de mission : MissionEventsLog.lua", errLog) end
 
-            --export custom mission log
-            local logStr = "events = " .. TableSerialization(CustomLog, 0)
-            local logFile, logErr = io.open(PathDCE .. "MissionEventsLog.lua", "w")
-            if logFile then
-                logFile:write(logStr)
-                logFile:close()
-                env.info("DCE_DEBRIEF 3 OK " .. tostring(PathDCE) .. "MissionEventsLog.lua")
-            else
-                env.info("DCE_MissionEventsLog: Failed to open log file for writing. " .. tostring(logErr))
-            end
+		--hits decor encore en attente : enregistres maintenant (G1)
+		local okQ, errQ = pcall(flushHitQueue)
+		if not okQ then logErr("fin de mission : file des hits decor", errQ) end
 
-            --export data for destroyed static objects (this is not tracked in DCS's debrief.log)
-            local scenDescr = "--Destroyed scenery objects\n\n"
-            local scenStr = "scen_log = " .. TableSerialization(scenLog, 0)
-            local scenFile, scenErr = io.open(PathDCE .. "scen_destroyed.lua", "w")
-            if scenFile then
-                scenFile:write(scenStr)
-                scenFile:close()
-                env.info("DCE_DEBRIEF 3 OK " .. tostring(PathDCE) .. "scen_destroyed.lua")
-            else
-                env.info("DCE_scen_destroyed: Failed to open log file for writing. " .. tostring(scenErr))
-            end
+		--export data for destroyed static objects (this is not tracked in DCS's debrief.log)
+		local okScen, errScen = pcall(function()
+			local scenStr = "scen_log = " .. TableSerialization(scenLog, 0)
+			local scenFile, scenErr = io.open(PathDCE .. "scen_destroyed.lua", "w")
+			if scenFile then
+				scenFile:write(scenStr)
+				scenFile:close()
+			else
+				logErr("ecriture " .. tostring(PathDCE) .. "scen_destroyed.lua", scenErr)
+			end
+		end)
+		if not okScen then logErr("fin de mission : scen_destroyed.lua", errScen) end
 
+		--comparaison decor detruit ancien code / alternative (G5, debug seulement)
+		local okAltX, errAltX = pcall(exportScenAlt)
+		if not okAltX then logErr("fin de mission : scen_destroyed_alt", errAltX) end
 
-            if campL.debugTraceability then
-                campL.debugTraceability = {}
-            end
-            if campL.Briefing_text then
-                campL.Briefing_text = ""
-            end
+		--export camp stats file
+		local okCamp, errCamp = pcall(function()
+			if campL.debugTraceability then
+				campL.debugTraceability = {}
+			end
+			if campL.Briefing_text then
+				campL.Briefing_text = ""
+			end
 
-            --export camp stats file
-            local campStr = "campL = " .. TableSerialization(campL, 0)
-            local campFile, campErr = io.open(PathDCE .. "camp_status.lua", "w")
-            if campFile then
-                campFile:write(campStr)
-                campFile:close()
-                env.info("DCE_DEBRIEF 3 OK " .. tostring(PathDCE) .. "camp_status.lua")
-            else
-                env.info("DCE_camp_status: Failed to open log file for writing. " .. tostring(campErr))
-            end
+			local campStr = "campL = " .. TableSerialization(campL, 0)
+			local campFile, campErr = io.open(PathDCE .. "camp_status.lua", "w")
+			if campFile then
+				campFile:write(campStr)
+				campFile:close()
+			else
+				logErr("ecriture " .. tostring(PathDCE) .. "camp_status.lua", campErr)
+			end
+		end)
+		if not okCamp then logErr("fin de mission : camp_status.lua", errCamp) end
 
-            --export zoneSAR file
-            local SAR_Str = "zoneSAR = " .. TableSerialization(ZoneSAR, 0)
-            local SAR_File, SAR_Err = io.open(PathDCE .. "zoneSAR.lua", "w")
-            if SAR_File then
-                SAR_File:write(SAR_Str)
-                SAR_File:close()
-                env.info("DCE_DEBRIEF 3 OK " .. tostring(PathDCE) .. "zoneSAR.lua")
-            else
-                env.info("DCE_zoneSAR: Failed to open log file for writing. " .. tostring(SAR_Err))
-            end
+		--export zoneSAR file
+		local okSAR, errSAR = pcall(function()
+			local SAR_Str = "zoneSAR = " .. TableSerialization(ZoneSAR, 0)
+			local SAR_File, SAR_Err = io.open(PathDCE .. "zoneSAR.lua", "w")
+			if SAR_File then
+				SAR_File:write(SAR_Str)
+				SAR_File:close()
+			else
+				logErr("ecriture " .. tostring(PathDCE) .. "zoneSAR.lua", SAR_Err)
+			end
+		end)
+		if not okSAR then logErr("fin de mission : zoneSAR.lua", errSAR) end
 
-
-            --export eventIdTotal
-            if campL.debug then
-                local fileStr = "scen_log = " .. TableSerialization(eventIdTotal, 0)
-                local fileFile = io.open(PathDCE .. "Debug\\" .. "eventIdTotal.lua", "w")
-                if fileFile then
-                    fileFile:write(fileStr)
-                    fileFile:close()
-                else
-                    env.info("DCE_eventIdTotal: Failed to open log file for writing.")
-                end
-
-                fileStr = "EWR_optionPlayer = " .. TableSerialization(EWR_optionPlayer, 0)
-                fileFile = io.open(PathDCE .. "Debug\\" .. "EWR_optionPlayer.lua", "w")
-                if fileFile then
-                    fileFile:write(fileStr)
-                    fileFile:close()
-                else
-                    env.info("DCE_EWR_optionPlayer: Failed to open log file for writing.")
-                end
-
-
-                -- fileStr = "Cache_UnitCategoryByGetID = " .. TableSerialization(Cache_UnitCategoryByGetID, 0)
-                -- fileFile = io.open(PathDCE .. "Debug\\" .. "Cache_UnitCategoryByGetID.lua", "w")
-                -- if fileFile then
-                --     fileFile:write(fileStr)
-                --     fileFile:close()
-                -- else
-                --     env.info("DCE_EWR_optionPlayer: Failed to open log file for writing.")
-                -- end
-
-				fileStr = "EjectedPaths = " .. TableSerialization(EjectedPaths, 0)
-				fileFile = io.open(PathDCE .. "Debug\\" .. "EjectedPaths.lua", "w")
+		--export eventIdTotal (debug)
+		local okDbg, errDbg = pcall(function()
+			if campL.debug then
+				local fileStr = "scen_log = " .. TableSerialization(eventIdTotal, 0)
+				local fileFile, fileErr = io.open(PathDCE .. "Debug\\" .. "eventIdTotal.lua", "w")
 				if fileFile then
 					fileFile:write(fileStr)
 					fileFile:close()
 				else
-					env.info("DCE_EjectedPaths: Failed to open log file for writing.")
+					logErr("ecriture Debug\\eventIdTotal.lua", fileErr)
 				end
-            end
 
-            -- os.execute('start "EventPath" cmd  /k "c: & cd '..path..' & call \Init\\path.bat && pause"')
+				fileStr = "EWR_optionPlayer = " .. TableSerialization(EWR_optionPlayer, 0)
+				fileFile, fileErr = io.open(PathDCE .. "Debug\\" .. "EWR_optionPlayer.lua", "w")
+				if fileFile then
+					fileFile:write(fileStr)
+					fileFile:close()
+				else
+					logErr("ecriture Debug\\EWR_optionPlayer.lua", fileErr)
+				end
 
-			--Launch external LUA environment to evaluate debrief.log, update campaign status files and generate the next campaign mission
+				fileStr = "EjectedPaths = " .. TableSerialization(EjectedPaths, 0)
+				fileFile, fileErr = io.open(PathDCE .. "Debug\\" .. "EjectedPaths.lua", "w")
+				if fileFile then
+					fileFile:write(fileStr)
+					fileFile:close()
+				else
+					logErr("ecriture Debug\\EjectedPaths.lua", fileErr)
+				end
+			end
+		end)
+		if not okDbg then logErr("fin de mission : fichiers Debug", errDbg) end
+
+		--Launch external LUA environment to evaluate debrief.log, update campaign status files and generate the next campaign mission
+		local okRun, errRun = pcall(function()
 			if campL.DCEManagerExe and campL.DCEManagerExe ~= "" then
 				--Mission generee par DCE_Manager : il reprend la main sur le debriefing.
 				--Les chemins voyagent en slashes normaux dans campL (TableSerialization
@@ -2306,12 +2464,11 @@ function eventHandlerDCE:onEvent(event)
 
 				local cmdDCEM = 'start "" "' .. exe .. '" --debrief "' .. campL.title ..
 					'" --saved-games "' .. savedGames .. '"'
-				env.info("DCE_DEBRIEF 4 appel DCE_Manager : " .. cmdDCEM)
 				local retDCEM = os.execute(cmdDCEM)
-				env.info("DCE_DEBRIEF 5 retour os.execute : " .. tostring(retDCEM))
+				env.info("DCE_DEBRIEF lancement DCE_Manager (retour " .. tostring(retDCEM) .. ") : " .. cmdDCEM)
 			else
 				--Ancien fonctionnement : console DOS + luae.exe.
-				env.info("DCE_DEBRIEF 4 pas de campL.DCEManagerExe : ancien fonctionnement (console DOS)")
+				env.info("DCE_DEBRIEF lancement console DOS (pas de campL.DCEManagerExe)")
 				os.execute('start "Debriefing" cmd  /k "set \"DCSDIR=%cd%\" &  ' ..
 					PathDD ..
 					' & cd ' ..
@@ -2319,295 +2476,124 @@ function eventHandlerDCE:onEvent(event)
 					' & call \"%DCSDIR%\\bin\\luae.exe\" ..\\..\\..\\ScriptsMod.' ..
 					campL.VersionPackageICM .. '\\DEBRIEF_Master.lua"')
 			end
-        elseif event.id == world.event.S_EVENT_HIT then
-            if event.target and event.initiator then
-                if targetObjCategory == Object.Category.SCENERY and event.target.getDesc then
-                    local lifePourcent = 0
-                    local initPointVec3 = event.target:getPoint()
-                    local scenaryName = event.target:getName()
+		end)
+		if not okRun then logErr("fin de mission : lancement du debriefing", errRun) end
+		elseif event.id == world.event.S_EVENT_HIT then
+			-- G1 : file des hits decor (dedoublonnee, forets ignorees, enregistrement differe)
+			if event.target and event.initiator and targetObjCategory == Object.Category.SCENERY then
+				local okH, errH = pcall(queueSceneryHit, event.target, initiatorName)
+				if not okH then logErrOnce("hitDecor", "hit decor", errH) end
+			end
+		elseif event.id == world.event.S_EVENT_DEAD then
+			if event.initiator then
+				if initiatorObjCategory == 5 then --if initiator is a scenery object
+					local scenaryName = initiatorName
 
-                    local hitTemp = {
-                        scenaryName = scenaryName,
-                        initiator = initiatorName,
-                        lifePourcent = lifePourcent,
-                        x = initPointVec3.x,
-                        y = initPointVec3.z,
-                        z = initPointVec3.y,
-                        event = "S_EVENT_HIT",
+					if scenLog[scenaryName] and initiatorVec3 then
+						scenLog[scenaryName].x = initiatorVec3.x
+						scenLog[scenaryName].y = initiatorVec3.z
+						scenLog[scenaryName].z = initiatorVec3.y
+						scenLog[scenaryName].event = "S_EVENT_DEAD"
+						local initDesc = event.initiator:getDesc() --debug ET01
+						if initDesc then
+							scenLog[scenaryName].Desc = initDesc
+						end
+					end
+				end
+			end
+		elseif event.id == world.event.S_EVENT_UNIT_LOST then
+			if event.initiator then
+				if initiatorObjCategory == 5 then --if initiator is a scenery object
+					local scenaryName = initiatorName
 
-                    }
+					if scenLog[scenaryName] and initiatorVec3 then
+						scenLog[scenaryName].x = initiatorVec3.x
+						scenLog[scenaryName].y = initiatorVec3.z
+						scenLog[scenaryName].z = initiatorVec3.y
 
-                    -- Ajoute à la file d'attente au lieu d'appeler directement
-                    table.insert(hit1sQueue, hitTemp)
-                    if not hit1sQueueTimerId then
-                        hit1sQueueTimerId = timer.scheduleFunction(processhit1sQueue, nil, timer.getTime() + 0.1)
-                    end
-                end
-            end
-        elseif event.id == world.event.S_EVENT_DEAD then
-            if event.initiator then
-                if initiatorObjCategory == 5 then --if initiator is a scenery object
-                    local scenaryName = initiatorName
+						scenLog[scenaryName].event = "S_EVENT_UNIT_LOST"
 
-                    if scenLog[scenaryName] and initiatorVec3 then
-                        -- local initPointVec3 = event.initiator:getPoint()				--get point of dead scenery object
-                        scenLog[scenaryName].x = initiatorVec3.x
-                        scenLog[scenaryName].y = initiatorVec3.z
-                        scenLog[scenaryName].z = initiatorVec3.y
-                        scenLog[scenaryName].event = "S_EVENT_DEAD"
-                        local initDesc = event.initiator:getDesc() --debug ET01
-                        if initDesc then
-                            scenLog[scenaryName].Desc = initDesc
-                        end
-                    end
-                end
-            end
-        elseif event.id == world.event.S_EVENT_UNIT_LOST then
-            if event.initiator then
-                if initiatorObjCategory == 5 then --if initiator is a scenery object
-                    local scenaryName = initiatorName
+						local initDesc = event.initiator:getDesc() --debug ET01
+						if initDesc then
+							scenLog[scenaryName].Desc = initDesc
+						end
+					end
+				end
+			end
+		elseif event.id == world.event.S_EVENT_KILL then
+			if event.initiator then
+				if initiatorObjCategory == 5 then --if initiator is a scenery object
+					local scenaryName = initiatorName
 
-                    if scenLog[scenaryName] and initiatorVec3 then
-                        -- local initPointVec3 = event.initiator:getPoint()				--get point of dead scenery object
-                        scenLog[scenaryName].x = initiatorVec3.x
-                        scenLog[scenaryName].y = initiatorVec3.z
-                        scenLog[scenaryName].z = initiatorVec3.y
+					if scenLog[scenaryName] and initiatorVec3 then
+						scenLog[scenaryName].x = initiatorVec3.x
+						scenLog[scenaryName].y = initiatorVec3.z
+						scenLog[scenaryName].z = initiatorVec3.y
 
-                        scenLog[scenaryName].event = "S_EVENT_UNIT_LOST"
+						scenLog[scenaryName].event = "S_EVENT_KILL"
 
-                        local initDesc = event.initiator:getDesc() --debug ET01
-                        if initDesc then
-                            scenLog[scenaryName].Desc = initDesc
-                        end
-                    end
-                end
-            end
-        elseif event.id == world.event.S_EVENT_KILL then
-            if event.initiator then
-                if initiatorObjCategory == 5 then --if initiator is a scenery object
-                    local scenaryName = initiatorName
+						local initDesc = event.initiator:getDesc() --debug ET01
+						if initDesc then
+							scenLog[scenaryName].Desc = initDesc
+						end
+					end
+				end
+			end
+		elseif event.id == world.event.S_EVENT_REFUELING then
+			-- G4 : protege, un receveur introuvable est ignore
+			local okR, errR = pcall(refuelOnStart, event)
+			if not okR then logErrOnce("refuelStart", "debut ravitaillement", errR) end
+		elseif event.id == world.event.S_EVENT_REFUELING_STOP then
+			local okR, errR = pcall(refuelOnStop, event)
+			if not okR then logErrOnce("refuelStop", "fin ravitaillement", errR) end
+		elseif event.id == world.event.S_EVENT_SHOT then
+			local weapon = event.weapon
+			if weapon and weapon.getDesc and weapon.isExist and weapon:isExist() then
+				local desc = weapon:getDesc()
+				if desc and desc.category == Weapon.Category.BOMB then
+					trackBomb(weapon, desc, event.initiator)
+				end
+			end
+		elseif event.id == world.event.S_EVENT_TAKEOFF then
+			local groupName = "inc_" .. timer.getTime()
+			if event.initiator and event.initiator.getGroup then
+				local group = event.initiator:getGroup()
+				if group and group.getName then
+					groupName = group:getName()
+					-- flightName est maintenant le nom du groupe d'avion
+				end
+			end
 
-                    if scenLog[scenaryName] and initiatorVec3 then
-                        -- local initPointVec3 = event.initiator:getPoint()				--get point of dead scenery object
-                        scenLog[scenaryName].x = initiatorVec3.x
-                        scenLog[scenaryName].y = initiatorVec3.z
-                        scenLog[scenaryName].z = initiatorVec3.y
+			if not SatusGroupAircraft[groupName] then
+				SatusGroupAircraft[groupName] = {
+					["spawn"] = false,
+					["takeoff"] = false,
+					["landing"] = false,
+					["waypoints"] = {}, -- suivi des waypoints
+				}
+			end
 
-                        scenLog[scenaryName].event = "S_EVENT_KILL"
+			SatusGroupAircraft[groupName]["takeoff"] = true
+		elseif event.id == world.event.S_EVENT_LAND then
+			local groupName = "inc_" .. timer.getTime()
+			if event.initiator and event.initiator.getGroup then
+				local group = event.initiator:getGroup()
+				if group and group.getName then
+					groupName = group:getName()
+					-- flightName est maintenant le nom du groupe d'avion
+				end
+			end
 
-                        local initDesc = event.initiator:getDesc() --debug ET01
-                        if initDesc then
-                            scenLog[scenaryName].Desc = initDesc
-                        end
-                    end
-                end
-            end
-        elseif event.id == world.event.S_EVENT_REFUELING then
-            -- env.info("DCE_EventT_Refuel START_A "..tostring(event.initiator))
+			if not SatusGroupAircraft[groupName] then
+				SatusGroupAircraft[groupName] = {
+					["spawn"] = false,
+					["takeoff"] = false,
+					["landing"] = false,
+				}
+			end
 
-            local uid, uName, fuelMassMax, playerName
-
-            if event.initiator then
-                local desc = event.initiator:getDesc()
-                -- Détection si c'est un tanker
-                if desc and desc.attributes and desc.attributes.Tankers then
-                    env.info("DCE_EventT_Refuel: START_C initiator est un TANKER, recherche du receveur...")
-
-                    local tanker = event.initiator
-                    local tankerPosVec3 = tanker:getPoint()
-                    local minDist = 99999
-                    local closestUnit = nil
-
-                    -- Récupère la coalition du tanker
-                    local tankerCoalitionId = tanker:getCoalition()
-                    local coalitionSide = tankerCoalitionId == coalition.side.BLUE and coalition.side.BLUE or
-                    coalition.side.RED
-
-                    -- Parcours uniquement les groupes aériens de la coalition du tanker
-                    local groups = coalition.getGroups(coalitionSide, Group.Category.AIRPLANE)
-                    for _, group in ipairs(groups) do
-                        for i = 1, group:getSize() do
-                            local unit = group:getUnit(i)
-                            if unit and unit:isExist() and unit ~= tanker then
-                                local posVec3 = unit:getPoint()
-                                local dx = posVec3.x - tankerPosVec3.x
-                                local dz = posVec3.z - tankerPosVec3.z
-                                local dist = math.sqrt(dx * dx + dz * dz)
-                                -- On ne prend que l’unité la plus proche à moins de 200m et en vol
-                                if dist < 200 and unit:inAir() then
-                                    if dist < minDist then
-                                        minDist = dist
-                                        closestUnit = unit
-                                        tankerToPlane[tanker:getID()] =
-                                        closestUnit   -- Enregistre la relation tanker -> receveur
-                                    end
-                                end
-                            end
-                        end
-                    end
-
-                    if closestUnit then
-                        env.info("DCE_EventT_Refuel: START_D Avion receveur trouvé: " .. closestUnit:getName())
-                        uid = closestUnit:getID()
-                        uName = closestUnit:getName()
-                        desc = closestUnit:getDesc()
-                        fuelMassMax = desc and desc.fuelMassMax or 0
-
-                        if not refuelStartByUnit[uid] then
-                            refuelStartByUnit[uid] = {
-                                uName = uName,
-                                fuelMassMax = fuelMassMax,
-                                fuel_init_pourcent = event.initiator:getFuel(),
-                                unit_lbs = true,
-                                unit_kg = false,
-                                obj_unit = closestUnit, -- Ajout de l'objet unité pour référence
-                            }
-                            env.info("DCE_EventT_Refuel: START_D2 ")
-                        else
-                            refuelStartByUnit[uid].start_time = timer.getTime()
-                            env.info("DCE_EventT_Refuel: START_D3 ")
-                        end
-                    else
-                        env.info("DCE_EventT_Refuel: START_E Aucun receveur trouvé à proximité du tanker.")
-                    end
-                else
-                    -- Sinon, comportement normal (initiator = receveur)
-                    uid = initiatorId
-                    uName = initiatorName
-                    fuelMassMax = desc and desc.fuelMassMax or 0
-                    if not refuelStartByUnit[uid] then
-                        refuelStartByUnit[uid] = {
-                            uName = uName,
-                            fuel_init_pourcent = event.initiator:getFuel(),
-                            fuelMassMax = fuelMassMax,
-                            unit_lbs = true,
-                            unit_kg = false,
-                            obj_unit = event.initiator, -- Ajout de l'objet unité pour référence
-                        }
-                        env.info("DCE_EventT_Refuel: START_F1 ")
-                    else
-                        refuelStartByUnit[uid].start_time = timer.getTime()
-                        env.info("DCE_EventT_Refuel: START_F2 ")
-                    end
-                end
-
-                env.info("DCE_EventT_Refuel START_G -----------------==================> uid: " ..
-                tostring(uid) .. " / uName: " .. tostring(uName))
-
-                if refuelStartByUnit[uid].obj_unit.getPlayerName then
-                    playerName = refuelStartByUnit[uid].obj_unit:getPlayerName()
-                end
-
-                refuelStartByUnit[uid].status = "REFUELING"
-
-                -- trigger.action.outTextForUnit(uid, "S_EVENT_REFUELING "..tostring(uName).." "..tostring(playerName), 20)
-
-                if not refuelProgressTimerId then
-                    -- env.info("DCE_EventT_Refuel START_G ")
-                    refuelProgressTimerId = timer.scheduleFunction(CheckRefuelProgress, nil, timer.getTime() + 0.01)
-                end
-            end
-        elseif event.id == world.event.S_EVENT_REFUELING_STOP then
-            -- env.info("DCE_EventT_Refuel STOP_A S_EVENT_REFUELING_STOP")
-
-            if event.initiator and event.initiator.getID and event.initiator.getFuel and event.initiator.isExist and event.initiator:isExist() then
-                local tanker_uid = initiatorId
-                local plane_obj
-                local uid
-
-                if tankerToPlane[tanker_uid] then
-                    plane_obj = tankerToPlane[tanker_uid]
-                    uid = plane_obj:getID()
-                    tankerToPlane[tanker_uid] = nil
-                    -- env.info("DCE_EventT_Refuel STOP_B1 tankerToPlane[uid] found on en deduit LE_Plane: " .. tostring(uid))
-                else
-                    plane_obj = event.initiator
-                    uid = tanker_uid
-                    -- env.info("DCE_EventT_Refuel STOP_B2 tankerToPlane not found: c est donc LR_Plane " .. tostring(uid))
-                end
-
-                if refuelStartByUnit[uid] and refuelStartByUnit[uid].fuel_init_pourcent then
-                    local fuelBefore = refuelStartByUnit[uid].fuel_init_pourcent
-
-                    if fuelBefore then
-                        local fuelAfter = plane_obj:getFuel()
-
-                        -- env.info("DCE_EventT_Refuel STOP_D1 uid: " .. tostring(uid) .. " / fuelBefore: " .. tostring(fuelBefore).. " / fuelAfter: " .. tostring(fuelAfter))
-
-                        local fuelTransferred = fuelAfter - fuelBefore
-                        local fuelMassMax = refuelStartByUnit[uid].fuelMassMax
-                        local fuelTransferredKg = math.floor(fuelTransferred * fuelMassMax)
-                        local fuelTransferredLbs = math.floor(fuelTransferredKg * 2.20462 + 0.5)
-                        local fuelAfterKg = fuelAfter * fuelMassMax
-                        local fuelTotalLbs = math.floor(fuelAfterKg * 2.20462 + 0.5)
-
-                        refuelStartByUnit[uid].status = "REFUELING_STOP"
-
-                        local playerName = plane_obj.getPlayerName and plane_obj:getPlayerName() or nil
-
-                        if playerName then
-                            trigger.action.outTextForUnit(uid,
-                                string.format("Total: %.0f lbs, fuel transferred: %.0f lbs", fuelTotalLbs,
-                                    fuelTransferredLbs), 30)
-
-                            env.info(
-                            "DCE_EventT_Refuel outTextForUnit Stop for unit -----------------==================> " ..
-                            string.format("(outText_All) Total: %.0f lbs, fuel transferred: %.0f lbs", fuelTotalLbs,
-                                fuelTransferredLbs))
-                        end
-                    end
-                end
-                -- Le timer s'arrêtera tout seul si plus personne ne ravitaille (voir CheckRefuelProgress)
-            end
-        elseif event.id == world.event.S_EVENT_SHOT then
-            local weapon = event.weapon
-            if weapon and weapon.getDesc and weapon.isExist and weapon:isExist() then
-                local desc = weapon:getDesc()
-                if desc and desc.category == Weapon.Category.BOMB then
-                    trackBomb(weapon, desc, event.initiator)
-                end
-            end
-        elseif event.id == world.event.S_EVENT_TAKEOFF then
-            local groupName = "inc_" .. timer.getTime()
-            if event.initiator and event.initiator.getGroup then
-                local group = event.initiator:getGroup()
-                if group and group.getName then
-                    groupName = group:getName()
-                    -- flightName est maintenant le nom du groupe d'avion
-                end
-            end
-
-            if not SatusGroupAircraft[groupName] then
-                SatusGroupAircraft[groupName] = {
-                    ["spawn"] = false,
-                    ["takeoff"] = false,
-                    ["landing"] = false,
-                    ["waypoints"] = {}, -- suivi des waypoints
-                    -- ["currentWP"] = 1, -- index du waypoint à atteindre
-                }
-            end
-
-            SatusGroupAircraft[groupName]["takeoff"] = true
-        elseif event.id == world.event.S_EVENT_LAND then
-            local groupName = "inc_" .. timer.getTime()
-            if event.initiator and event.initiator.getGroup then
-                local group = event.initiator:getGroup()
-                if group and group.getName then
-                    groupName = group:getName()
-                    -- flightName est maintenant le nom du groupe d'avion
-                end
-            end
-
-            if not SatusGroupAircraft[groupName] then
-                SatusGroupAircraft[groupName] = {
-                    ["spawn"] = false,
-                    ["takeoff"] = false,
-                    ["landing"] = false,
-                }
-            end
-
-            SatusGroupAircraft[groupName]["landing"] = true
-        end
+			SatusGroupAircraft[groupName]["landing"] = true
+		end
 
 end
 
@@ -2648,7 +2634,6 @@ if campL.ShipHealth then													--table with ship health exists
 					local health_current = math.floor(h / h0 * 100)											--store health percentage of ship
 					local pointVec3 = u:getPoint()													--get position of ship
 					local power = h0 / 100													--explosive power is relatve to ship strenght
-					--trigger.action.outText(counter .. " / Name: " .. name .. " / Power: " ..power .. " / Health: " .. health_current, 1)	--DEBUG
 					trigger.action.explosion(pointVec3, power)													--apply explosion
 					counter = counter + 1													--counter to prevent runaway repeat
 				until health_current < health_stored + 5 or counter > 100										--repeat until ship health reaches dieserd level or for a maximum of 100 times
@@ -2657,96 +2642,203 @@ if campL.ShipHealth then													--table with ship health exists
 	end
 end
 
--- modification M18.c despawn/destroy Plane on BaseAirStart
-local function CheckRtbAirbase()
 
-	-- BaseAirStart = {
-		-- ['BA Wahda'] = {
-			-- coalition = "blue"
-			-- x = 00549355,
-			-- y = -00892454,
-			-- elevation = 0,
-			-- airdromeId = nil,
-			-- ATC_frequency = "0",
-			-- BaseAirStart = true,
-		-- },
-	-- }
+-------------------------------------------------
+-- DESPAWN/DESTROY DES AVIONS IA SUR UNE BASE AIRSTART (modification M18.c)
+-------------------------------------------------
+-- M4 : toutes les lectures sont protegees ; une base mal declaree (sans coalition, sans position)
+--   est signalee UNE seule fois dans dcs.log et ignoree ; une erreur ne coupe plus jamais la fonction.
+--
+-- BaseAirStart = {
+-- 	['BA Wahda'] = {
+-- 		coalition = "blue"
+-- 		x = 00549355,
+-- 		y = -00892454,
+-- 		elevation = 0,
+-- 		airdromeId = nil,
+-- 		ATC_frequency = "0",
+-- 		BaseAirStart = true,
+-- 	},
+-- }
 
-	if campL.BaseAirStart then
-		for base_name, base in pairs(campL.BaseAirStart) do
+-- un groupe de la mission : retire les IA en vol, basses, proches de la base et deja entamees en carburant
+local function checkRtbGroup(group, base, elevation)
+	if type(group) ~= "table" or type(group.name) ~= "string" or type(group.units) ~= "table" then return end
+	local groupAero = Group.getByName(group.name)
+	if not groupAero then return end
+
+	for n = 1, #group.units do
+		local unitAero = groupAero:getUnit(n)
+		if unitAero and unitAero:isExist() and unitAero:isActive() and unitAero:inAir() and not unitAero:getPlayerName() then
+			local unitAeroPointVec3 = unitAero:getPoint()
+			local unitAeroFuel = unitAero:getFuel()
+			local alti = unitAeroPointVec3.y - elevation
+			if alti <= 1000 and unitAeroFuel <= 0.75 then
+				local distance = GetDistance(base, { x = unitAeroPointVec3.x, y = unitAeroPointVec3.z })
+				if distance <= 20000 then
+					unitAero:destroy()
+				end
+			end
+		end
+	end
+end
+
+local function checkRtbAirbaseBody()
+	if type(campL.BaseAirStart) ~= "table" then return end
+
+	for base_name, base in pairs(campL.BaseAirStart) do
+		if type(base) == "table" then
 			if not base.side and base.coalition then base.side = base.coalition end
-			if env.mission.coalition[base.side] then
-				for country_n, country in pairs(env.mission.coalition[base.side].country) do
-					if country.plane then
-						for group_n,group in ipairs(country.plane.group) do
-							local groupAero = Group.getByName(group.name)
-							if groupAero then
-								for n=1  , #group.units do
-									local unitAero = groupAero:getUnit(n)
-									if unitAero and unitAero ~= nil and unitAero:isActive() and unitAero:inAir() then
-										local unitAeroPointVec3 = unitAero:getPoint()
-										local unitAeroFuel = unitAero:getFuel()
-										local alti = unitAeroPointVec3.y - base.elevation
-										if alti <= 1000 and unitAeroFuel <= 0.75 then
+			local coal = base.side and env.mission.coalition[base.side]
 
-											-- local distance = math.floor(math.sqrt(math.pow(base.x - unitAeroPointVec3.x, 2) + math.pow(base.y - unitAeroPointVec3.z, 2)))
-											local distance = math.floor(GetDistance(base, { x = unitAeroPointVec3.x, y = unitAeroPointVec3.z }))
-
-											if distance <= 20000 then
-
-												env.info( "DCE_CheckRtbAirbase despawn/destroy BaseAirStart "..tostring(group.units[n].name)
-													.." ||Alti: "..tostring(alti)
-													.." ||Fuel: "..tostring(unitAeroFuel)
-													.." ||distance: "..tostring(distance)
-												)
-												unitAero:destroy()
-
-											end
-										end
-									end
-								end
+			if type(base.x) ~= "number" or type(base.y) ~= "number" then
+				logErrOnce("rtbXY" .. tostring(base_name), "base AIRSTART " .. tostring(base_name),
+					"pas de position x/y : les avions qui y arrivent ne seront pas retires")
+			elseif type(coal) ~= "table" or type(coal.country) ~= "table" then
+				logErrOnce("rtbSide" .. tostring(base_name), "base AIRSTART " .. tostring(base_name),
+					"pas de coalition declaree (" .. tostring(base.side) .. ") : les avions qui y arrivent ne seront pas retires")
+			else
+				local elevation = base.elevation
+				if type(elevation) ~= "number" then
+					elevation = land.getHeight({ x = base.x, y = base.y }) or 0		-- y du .miz = est (Vec2)
+				end
+				for _, countryTab in pairs(coal.country) do
+					local plane = type(countryTab) == "table" and countryTab.plane
+					if type(plane) == "table" and type(plane.group) == "table" then
+						for _, group in ipairs(plane.group) do
+							local ok, err = pcall(checkRtbGroup, group, base, elevation)
+							if not ok then
+								logErrOnce("rtbGrp" .. tostring(group and group.name), "base AIRSTART " .. tostring(base_name)
+									.. " groupe " .. tostring(group and group.name), err)
 							end
 						end
 					end
 				end
-			else
-				env.info( "DCE_INFO : ***WARNING***, the AIRSTART base "..tostring(base_name).." does not have a declared coalition and therefore cannot despawn aircraft arriving at its level. ")
+			end
+		end
+	end
+end
+
+local function checkRtbAirbase()
+	local ok, err = pcall(checkRtbAirbaseBody)
+	if not ok then logErrOnce("rtbBody", "CheckRtbAirbase", err) end
+	return timer.getTime() + 30
+end
+
+
+
+-------------------------------------------------
+-- DESPAWN DES IA POSEES (porte-avions, FARP, et tout aerodrome sur Kola : evite les collisions au sol)
+-- Les avions sont mis en file par S_EVENT_LAND (plus haut dans ce fichier) et traites ici toutes les 30 s.
+-- Porte-avions et FARP : l'avion pose est detruit tout de suite (au passage suivant).
+-- [DESPAWN-3] Aerodrome : on attend que TOUS les avions vivants du groupe soient au sol, puis on les detruit ensemble.
+--   Raison : un ailier IA dont le leader est detruit pendant son approche ne reagit plus (il part tout droit).
+--   Aucun ordre n'est envoye aux avions : DCS les laisse se poser normalement.
+--   Securite : apres DESPAWN_MAX_WAIT secondes d'attente, l'avion pose est detruit quand meme.
+--   Un avion occupe par un joueur n'est jamais detruit. Groupe avec un joueur : les IA ne l'attendent pas.
+-- LOGS : seulement les erreurs ("DCE_EventT ERREUR despawn").
+-------------------------------------------------
+local DESPAWN_MAX_WAIT = 900   -- s : attente maximale d'un avion pose (15 min)
+local DESPAWN_BASE_DIST = 5000 -- m : distance maximale entre l'avion pose et sa base
+
+local despawnWaiting = {}      -- [nom d'unite] = { t = heure du 1er passage, airdrome = true/false }
+
+-- vrai si la base la plus proche du point est un aerodrome (faux : porte-avions, FARP, ou aucune base proche)
+local function despawnOnAirdrome(p)
+	local best = nil
+	local bestD2 = DESPAWN_BASE_DIST * DESPAWN_BASE_DIST
+	local list = world.getAirbases()
+	for i = 1, #list do
+		local ab = list[i]
+		if ab and ab:isExist() then
+			local q = ab:getPoint()
+			local dx = q.x - p.x
+			local dz = q.z - p.z
+			local d2 = dx * dx + dz * dz
+			if d2 < bestD2 then
+				best = ab
+				bestD2 = d2
+			end
+		end
+	end
+	if not best then return false end
+	local desc = best:getDesc()
+	return desc ~= nil and desc.category == Airbase.Category.AIRDROME
+end
+
+-- nombre d'avions du groupe encore en vol, et presence d'un joueur
+local function despawnGroupState(grp)
+	local state = { nAir = 0, hasPlayer = false }
+	local units = grp:getUnits()
+	for i = 1, #units do
+		local u = units[i]
+		if u and u:isExist() then
+			if u:getPlayerName() then state.hasPlayer = true end
+			if u:inAir() then state.nAir = state.nAir + 1 end
+		end
+	end
+	return state
+end
+
+-- traite un avion de la file ; retourne true s'il faut le garder pour le passage suivant
+local function despawnOneBody(u, now, states, stillWaiting)
+	if not (u and u.isExist and u:isExist()) then return false end
+	if u:getPlayerName() then return false end -- jamais de destroy sur un joueur
+
+	local uName = u:getName()
+	if stillWaiting[uName] then return false end -- deja dans la file (2 evenements d'atterrissage)
+
+	local info = despawnWaiting[uName]
+	if not info then
+		info = { t = now, airdrome = despawnOnAirdrome(u:getPoint()) }
+	end
+
+	if info.airdrome then
+		local grp = u:getGroup()
+		local gName = grp and grp:getName()
+		if gName then
+			local state = states[gName]
+			if not state then
+				state = despawnGroupState(grp)
+				states[gName] = state
+			end
+			if not state.hasPlayer then
+				if u:inAir() then -- a redecolle : jamais detruit en vol
+					stillWaiting[uName] = info
+					return true
+				end
+				if state.nAir > 0 and now - info.t < DESPAWN_MAX_WAIT then
+					stillWaiting[uName] = info
+					return true
+				end
 			end
 		end
 	end
 
-	return timer.getTime() + 30
-
+	u:destroy()
+	return false
 end
-
-
-
 
 local function despawnIA()
-
-	local reset = false
-
-	for n = 1, #despawn do
-
-		env.info("DCE_try despawn "..n)
-		if despawn[n].isExist and despawn[n]:isExist() then
-			despawn[n]:destroy()
-			env.info("DCE_despawnIA despawn/destroy "..n)
+	local list = despawn
+	despawn = {}   --vide avant le traitement : un S_EVENT_LAND pendant le traitement n'est pas perdu
+	local now = timer.getTime()
+	local states = {} -- etat de chaque groupe, calcule une seule fois par passage (avant tout destroy)
+	local stillWaiting = {}
+	for n = 1, #list do
+		local ok, keep = pcall(despawnOneBody, list[n], now, states, stillWaiting)
+		if not ok then
+			logErr("despawn", keep)
+		elseif keep then
+			despawn[#despawn + 1] = list[n]
 		end
-
-		reset = true
-
 	end
-
-	if reset then
-		despawn = {}
-	end
-
-	return timer.getTime() + 30
-
+	despawnWaiting = stillWaiting
+	return now + 30
 end
 
-timer.scheduleFunction(CheckRtbAirbase, nil, timer.getTime() + 5)
+
+timer.scheduleFunction(checkRtbAirbase, nil, timer.getTime() + 5)
 
 timer.scheduleFunction(despawnIA, nil, timer.getTime() + 10)
 
@@ -2756,7 +2848,6 @@ timer.scheduleFunction(purgeAirById, nil, timer.getTime() + 120)
 
 --traces des joueurs pour le debriefing (voir bloc "TRACES DES JOUEURS" plus haut dans le fichier)
 local okFT, errFT = pcall(FlightTracks.start)
-if not okFT then env.info("DCE_FlightTracks ERREUR au demarrage : " .. tostring(errFT)) end
+if not okFT then logErr("FlightTracks demarrage", errFT) end
 
 env.info("DCE_EventT END OF LOADING EventsTracker script ")
-

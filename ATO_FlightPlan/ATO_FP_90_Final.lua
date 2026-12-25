@@ -586,6 +586,57 @@ local debugGenMFile = io.open(AtoFP.LogPath("FlightPlan_FLIGHT_Debug.lua"), "w")
 debugGenMFile:write(AtoFP.debugTxt_AtoFP)
 debugGenMFile:close()
 
+
+--liste de tous les flights, par camp et dans l'ordre des packages -> Debug\ATO_FlightPlan_LOG\FlightPlan_FlightList.txt
+do
+	--nom reel des groupes dans la mission (le premier SAR d'un porte-avions est renomme "Group_Pedro_...")
+	local realName = {}
+	for _, side in pairs(mission.coalition) do
+		for _, country in pairs(side.country) do
+			for _, category in ipairs({"plane", "helicopter"}) do
+				if country[category] and country[category].group then
+					for _, group in pairs(country[category].group) do
+						realName[group.groupId] = group.name
+					end
+				end
+			end
+		end
+	end
+
+	local listFile = io.open(AtoFP.LogPath("FlightPlan_FlightList.txt"), "w")
+	if listFile then
+		for _, sideName in ipairs({"blue", "red", "neutrals"}) do
+			local list = {}
+			for p, pack in ipairs(ATO[sideName] or {}) do
+				for _, flights in pairs(pack) do
+					for _, fl in ipairs(flights) do
+						local name = realName[fl.groupId] or fl.groupName
+						if name then
+							table.insert(list, {pack = p, name = name})
+						end
+					end
+				end
+			end
+
+			table.sort(list, function(a, b)
+				if a.pack ~= b.pack then return a.pack < b.pack end
+				return a.name < b.name
+			end)
+
+			if #list > 0 then
+				listFile:write("--- "..sideName.." : "..#list.." flights ---\n")
+				for _, line in ipairs(list) do
+					listFile:write('["name"] = "'..line.name..'",\n')
+				end
+				listFile:write("\n")
+			end
+		end
+		listFile:close()
+	else
+		AddLog("AtoFP ERROR, cannot write FlightPlan_FlightList.txt")
+	end
+end
+
 local camp_str = "TabLPark = " .. TableSerialization(TabLPark, 0)
 local campFile = io.open("Debug/TabLPark_AtoFP.lua", "w") or error("Failed to open debug file")
 campFile:write(camp_str)

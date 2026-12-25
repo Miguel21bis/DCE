@@ -3,15 +3,16 @@
 -------------------------------------------------------------------------------------------------------
 
 if not versionDCE then versionDCE = {} end
-versionDCE["db_loadouts/db_loadouts_F16.lua"] = "1.1.1"
+versionDCE["db_loadouts/db_loadouts_F16.lua"] = "1.1.3"
 
+-- 1.1.3 - Fixed Emport names
 -- 1.1.2 - TF loadout 
 -- 1.1.1 - Beginning of the versions of this loadouts file dedicated to the F4.
 
 db_loadouts = {
 	["F-16C bl.52d"] = {
 		Strike = {
-			["Strike 2*AIM9M, 2*AIM120B, 2*GBU-38, ECM, 2*FT"] = {
+			["Strike PG 2*AIM9M, 2*AIM120B, 2*GBU-38, ECM, 2*FT"] = {
 				minscore = 0.3,
 				support = {
 					Escort = true,
@@ -71,7 +72,7 @@ db_loadouts = {
 					gun = 100,
 				},
 			},
-			["Mk-82*6, AIM-9M*2, AIM-120B*2, Fuel*2, ECM"] = {
+			["PG Mk-82*6, AIM-9M*2, AIM-120B*2, Fuel*2, ECM"] = {
 				minscore = 0.3,
 				support = {
 					Escort = true,
@@ -125,7 +126,7 @@ db_loadouts = {
 					gun = 100,
 				},
 			},
-			["Strike GBU-12, AIM-9M*2, AIM-120B*2, Fuel*2, ECM"] = {
+			["Strike PG GBU-12, AIM-9M*2, AIM-120B*2, Fuel*2, ECM"] = {
 				minscore = 0.3,
 				support = {
 					Escort = true,
@@ -182,7 +183,7 @@ db_loadouts = {
 					gun = 100,
 				},
 			},
-			["Strike 2*AIM9M, 2*AIM120B, 2*GBU-31, ECM, 2*FT"] = {
+			["Strike PG 2*AIM9M, 2*AIM120B, 2*GBU-31, ECM, 2*FT"] = {
 				minscore = 0.3,
 				support = {
 					Escort = true,
@@ -242,7 +243,7 @@ db_loadouts = {
 					gun = 100,
 				},
 			},
-			["Strike GBU-10, AIM-9M*2, AIM-120B*2, Fuel*2, ECM"] = {
+			["Strike PG GBU-10, AIM-9M*2, AIM-120B*2, Fuel*2, ECM"] = {
 				minscore = 0.3,
 				support = {
 					Escort = true,
@@ -299,7 +300,7 @@ db_loadouts = {
 					gun = 100,
 				},
 			},
-			["Mk-84*2, AIM-9M*2, AIM-120B*2, Fuel*2, ECM"] = {
+			["PG Mk-84*2, AIM-9M*2, AIM-120B*2, Fuel*2, ECM"] = {
 				minscore = 0.3,
 				support = {
 					Escort = true,
@@ -355,7 +356,7 @@ db_loadouts = {
 			},
 		},
 		SEAD = {
-			["AGM-45*2, AIM-9M*2, AIM-120B*2, ECM*1, Fuel*2"] = {
+			["PG AGM-45*2, AIM-9M*2, AIM-120B*2, ECM*1, Fuel*2"] = {
 				attributes =  { },
 				code_loadout =  { "PG" },
 				weaponType = "ASM",
@@ -464,7 +465,7 @@ db_loadouts = {
 
 	["F-16C_50"] = {
 		Strike = {
-			["Strike 90s SR AG GBU31*2,AIM-120B*2, AIM-9M*2, FT*1,TP"] = {
+			["Strike 90s PG SR AG GBU31*2,AIM-120B*2, AIM-9M*2, FT*1,TP"] = {
 				minscore = 0.3,
 				support = {
 					Escort = true,
@@ -3046,7 +3047,7 @@ db_loadouts = {
 					gun = 100,
 				},
 			},
-			["90s LR AA AIM-120B*4, AIM-9M*2, FT*3"] = {
+			["Intercept 90s LR AA AIM-120B*4, AIM-9M*2, FT*3"] = {
 				attributes =  { },
 				code_loadout =  { "Crisis", "PG" },
 				night = true,
@@ -3422,7 +3423,7 @@ db_loadouts = {
 					gun = 100,
 				},
 			},
-			["90s LR AA AIM-120B*4, AIM-9M*2, FT*3"] = {
+			["Escort 90s LR AA AIM-120B*4, AIM-9M*2, FT*3"] = {
 				attributes =  { },
 				code_loadout =  { "Crisis", "PG" },
 				night = true,
@@ -3777,7 +3778,7 @@ db_loadouts = {
 					gun = 100,
 				},
 			},
-			["90s LR AA AIM-120B*4, AIM-9M*2, FT*3"] = {
+			["CAP 90s LR AA AIM-120B*4, AIM-9M*2, FT*3"] = {
 				attributes =  { "Air Forces" },
 				code_loadout =  { "Crisis", "PG" },
 				night = true,
@@ -4989,7 +4990,7 @@ db_loadouts = {
 					gun = 100,
 				},
 			},
-			["90s LR AA AIM-120B*4, AIM-9M*2, FT*3"] = {
+			["Sweep 90s LR AA AIM-120B*4, AIM-9M*2, FT*3"] = {
 				attributes =  { },
 				code_loadout =  { "Crisis", "PG" },
 				night = true,

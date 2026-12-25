@@ -4,8 +4,10 @@
 --Copies: MissionTracks.txt (written in game by DCE_InGame : flight tracks of the players) -> Debriefing/DebriefTracks <mission>.txt  (copied as is, byte for byte)
 -------------------------------------------------------------------------------------------------------
 if not versionDCE then versionDCE = {} end
-versionDCE["DEBRIEF_ExportMap.lua"] = "1.5.0"
+versionDCE["DEBRIEF_ExportMap.lua"] = "1.8.0"
 -------------------------------------------------------------------------------------------------------
+
+--  commentaires "Writes/Copies" : Debriefing/Mission_NN/...)
 
 --format du fichier (version = 1) :
 --debriefEvents = {
@@ -14,6 +16,7 @@ versionDCE["DEBRIEF_ExportMap.lua"] = "1.5.0"
 --		{ id, t, kind, name, flight, side, category, type, pilot,
 --		  x, y, z, posSrc,                              --position DCS (x = nord, y = est), nil si inconnue
 --		  killer, killerFlight, killerSide, killerType, killerCategory, friendly,
+--		  killerX, killerY, killerGroup,				--tueur au SOL (vehicule, navire, statique) : sa position de depart dans la mission et son groupe (voir groundGroups)
 --		  target, element, status, weapon, mass, cause, info },
 --	},
 --	unitPlayers = { ["Pack 11 - 4th TFS - Escort 1-2"] = "player name", ... }		--player of each aircraft
@@ -21,10 +24,18 @@ versionDCE["DEBRIEF_ExportMap.lua"] = "1.5.0"
 --	players = { ["Pack 11 - 4th TFS - Escort 1"] = { "player name", ... }, ... }		--players (clients) of each flight, from the pilotName of the events
 --}
 --	samSites = { { name, label, side, x, y, range, hidden }, ... }	--sites SAM de la mission jouee (un par groupe, portee en metres)
---	targetObjects = { { name, target, side, class, type, x, y, state, dist }, ... }	--elements de la target list (class static = batiments ajoutes, MapObject = batiments de la carte) a moins de 500 m d'un impact de bombe et pas detruits cette mission (state = alive, ou dead = deja detruit avant) ; side = proprietaire
+--	targetObjects = { { name, target, side, class, type, x, y, state, dist }, ... }	--elements de la target list (class static = batiments ajoutes, MapObject = batiments de la carte) a moins de 1000 m d'un impact de bombe et pas detruits cette mission (state = alive, ou dead = deja detruit avant) ; side = proprietaire
+--	groundGroups = { ["group name"] = { side, units = { { name, type, x, y }, ... } }, ... }	--groupes au sol qui ont detruit un avion ou autre chose (killerGroup) : tous leurs elements, positions de depart
 --	aaaZones = { { name, owner, x, y, radius }, ... }		--zones AAA_ZONE_<BLUE|RED>_* du script AAA_Barrage (owner = camp qui defend ; il tire sur l'autre)
 --kind : air_lost, ground_kill, ship_kill, static_kill, scenery_kill, eject, pilot_dead, pilot_sar, bomb, rescue (helico qui embarque un pilote), landing (helico / transport pose hors de sa base), damage (avion touche mais pas perdu ; health = vie restante en %)
+--ground_kill : inclut les soldats poses comme statiques (type "Soldier ...")
 --scenery_kill : decor detruit ; "target" (nom de la cible de la target map) n'est rempli que si ce decor appartient a une cible
+--blastDist, blastRadius (kills detruits par proximite d'un impact, pas par un evenement DCS) : distance (m) a l'impact le plus proche et rayon (m) du calcul de DEBRIEF_StatsEvaluation
+--targetObjects[].tbomb : heure (secondes de mission, meme base que incidents.t) de la premiere bombe tombee a moins de 1000 m de l'element ; dist = distance a l'impact le plus proche
+--targetObjects : seulement des elements debout en fin de mission (exclus : detruits selon l'element, GroundUnitByName, KillLedger, evenement dead / unit lost, scen_log)
+--targetObjects[].radius : rayon (m) a partir duquel un impact de bombe detruit un element (minimum BlastRadiusMin ; plus grand si la masse d'explosif l'exige), a comparer a dist
+--counted (ground_kill, ship_kill, static_kill, scenery_kill) : vrai si ce kill est compte dans les Kills Ground du debrief (registre KillLedger de DEBRIEF_StatsEvaluation) ; faux = detruit mais credite a personne (destruction en chaine, ou deja mort avant la mission)
+
 --posSrc : eject (position exacte) / sar_approx (point d'atterrissage du pilote, approximatif) / oob_start (position de depart dans la mission, approximative) / scen (decor) / sar / impact
 --pilot_sar : "unit" = avion du pilote, "current" = vrai si le pilote vient de CETTE mission (sinon pilote d'une mission precedente, toujours a recuperer)
 
@@ -82,6 +93,7 @@ local function ExportMap()
 	-- index des unites de la mission jouee (last_Mission) : type, categorie, tache, position de depart
 	----------------------------------------------------------------
 	local unitInfo = {}
+	local groupUnits = {}																			--[nom du groupe] = { side, units = { {name, type, x, y} } } (sol seulement)
 
 	--vols de la mission jouee : camp, plan de vol (waypoints) et avions (client = slot joueur) ; l'ancien fichier mission n'est plus necessaire pour les afficher
 	local flights = {}
@@ -153,9 +165,17 @@ local function ExportMap()
 									table.insert(samSites, { name = group.name or "", label = bestLabel, side = sideName, x = bx, y = by, range = best, hidden = group.hidden and true or false })
 								end
 							end
+							if (chapterName == "vehicle" or chapterName == "ship" or chapterName == "static") and group.name then
+								local gu = { side = sideName, units = {} }
+								for _, u in pairs(group.units or {}) do
+									if u.name and u.x and u.y then table.insert(gu.units, { name = u.name, type = u.type, x = u.x, y = u.y }) end
+								end
+								groupUnits[group.name] = gu
+							end
 							for _, u in pairs(group.units or {}) do
 								if u.name then
 									unitInfo[u.name] = {
+										group = group.name,
 										type = u.type,
 										category = chapterName,										--plane / helicopter / vehicle / ship / static
 										side = sideName,
@@ -213,6 +233,21 @@ local function ExportMap()
 		inc.killerCategory = kcat
 		if side and victimSide and side == victimSide then
 			inc.friendly = true																		--tir fratricide : pas un kill pour les stats
+		end
+	end
+
+	--applique le registre des destructions du sol de DEBRIEF_StatsEvaluation : meme tueur que le debrief texte, et champ counted
+	local function applyLedger(inc, victimName, victimSide)
+		local k = KillLedger and KillLedger[victimName]
+		if not k then return end
+		inc.counted = k.credited and true or false
+		if k.path == "B" then
+			--detruit par proximite d'un impact (DCS n'a rien signale) : distance a l'impact et rayon utilises par le calcul
+			inc.blastDist = k.dist
+			inc.blastRadius = k.radius
+		end
+		if k.credited and k.killer then
+			setKiller(inc, k.killer, victimSide)
 		end
 	end
 
@@ -317,6 +352,12 @@ local function ExportMap()
 	----------------------------------------------------------------
 	-- unites sol / navires / statiques detruits pendant cette mission (dead_last est pose par DEBRIEF_StatsEvaluation)
 	----------------------------------------------------------------
+	--sacs de sable et filets de camouflage : ni comptes ni exportes (decor sans interet pour le debriefing) ; meme regle que DEBRIEF_StatsEvaluation
+	--le helper isDecorStatic est defini (global) dans DEBRIEF_StatsEvaluation.lua, qui tourne avant cet export
+	local function isDecor(o)
+		return isDecorStatic and isDecorStatic(o) or false
+	end
+
 	for e = 1, #events do
 		local ev = events[e]
 		local tp = ev.type
@@ -325,14 +366,16 @@ local function ExportMap()
 			local g = GroundUnitByName and GroundUnitByName[ev.initiator]
 
 			--t > 5 : les statiques deja detruits au demarrage de la mission sont logges "dead" a t = 0
-			if g and g.dead_last and (ev.t or 0) > 5 then
+			if g and g.dead_last and (ev.t or 0) > 5 and not isDecor(g) then
 				seen[ev.initiator] = true
 
 				local kind = "ground_kill"
 				if g.class == "ship" then
 					kind = "ship_kill"
 				elseif g.class == "static" then
-					kind = "static_kill"
+					--un soldat pose comme statique reste un soldat : ground_kill, pas static_kill
+					local isSoldier = string.find(string.lower(tostring(g.type or "")), "soldier", 1, true)
+					if not isSoldier then kind = "static_kill" end
 				end
 
 				local inc = {
@@ -347,6 +390,7 @@ local function ExportMap()
 					posSrc = (g.x and g.y) and "oob_start" or nil,
 				}
 				setKiller(inc, lastHitter[ev.initiator], g.side)
+				applyLedger(inc, ev.initiator, g.side)
 				add(inc)
 			end
 		end
@@ -419,8 +463,12 @@ local function ExportMap()
 			for _, target in pairs(targets) do
 				if type(target) == "table" and target.elements then
 					for _, el in pairs(target.elements) do
-						if type(el) == "table" and el.dead_last and el.x and el.y and not seen[el.name] then
+						if type(el) == "table" and el.dead_last and el.x and el.y and not seen[el.name] and not isDecor(el) then
 							seen[el.name] = true
+
+							--type brut : celui de l'element, sinon celui de l'unite sol / statique du meme nom (oob_ground), sinon vide
+							local gu = GroundUnitByName and GroundUnitByName[el.name]
+							local elType = el.type or (gu and gu.type)
 
 							local found = findScenery(el.x, el.y)
 							if found then
@@ -428,19 +476,24 @@ local function ExportMap()
 								found.target = target.titleName
 								found.side = owner
 								found.element = el.name
+								if not found.type then found.type = elType end
+								applyLedger(found, el.name, owner)
 							else
 								local inc = {
 									kind = "scenery_kill",
 									name = el.name,
 									side = owner,
 									category = "scenery",
-									type = el.type,
+									type = elType,
 									x = el.x,
 									y = el.y,
 									posSrc = "scen",
 									target = target.titleName,
 								}
 								setKiller(inc, el.lasthit, owner)
+								applyLedger(inc, el.name, owner)
+								local lk = KillLedger and KillLedger[el.name]
+								if lk and lk.t then inc.t = lk.t end								--heure du kill (registre) a defaut d'event
 								add(inc)
 							end
 						end
@@ -605,19 +658,19 @@ local function ExportMap()
 			rescued[ev.target] = true
 			local sq = airSquad(ev.initiator)
 			local ui = unitInfo[ev.initiator]
-			local who = ev.targetPilotName or ev.pilotName
-			if who == "nil" then who = nil end
+			local pilotSaved = ev.targetPilotName or ev.pilotName
+			if pilotSaved == "nil" then pilotSaved = nil end
 			local what = string.match(ev.target, "^Mis%d+_Pilot_(.-)_Nb%d+$")
 			local inc = {
 				t = ev.t,
 				kind = "rescue",
-				name = who or what or ev.target,													--pilote sauve (nom du joueur, sinon son avion)
+				name = pilotSaved or what or ev.target,													--pilote sauve (nom du joueur, sinon son avion)
 				flight = flightOf(ev.initiator),													--vol du helico sauveteur
 				side = (sq and sq.side) or (ui and ui.side),
 				category = (ui and ui.category) or "helicopter",
 				type = ui and ui.type,
 				unit = ev.initiator,																--le helico
-				pilot = who,
+				pilot = pilotSaved,
 				info = ev.target,
 			}
 			local p = sarPos[ev.target]
@@ -710,7 +763,7 @@ local function ExportMap()
 	-- elements de la target list proches d'un bombardement : batiments ajoutes (class static) et batiments de la carte (class MapObject)
 	-- seulement ceux qui ne sont PAS detruits cette mission (les detruits sont deja des incidents scenery_kill / static_kill) : ce sont les cibles "ratees"
 	----------------------------------------------------------------
-	local NEAR_BOMB_M = 500																			--distance maxi entre un impact de bombe et l'element (metres)
+	local NEAR_BOMB_M = 1000																			--distance maxi entre un impact de bombe et l'element (metres)
 	local MAX_TARGET_OBJECTS = 3000
 	local targetObjects = {}
 	if targetlist then
@@ -725,11 +778,13 @@ local function ExportMap()
 			end
 		end
 
-		--distance a l'impact le plus proche (nil si aucun a moins de NEAR_BOMB_M)
+		--distance a l'impact le plus proche et heure de la PREMIERE bombe tombee a moins de NEAR_BOMB_M (nil si aucune)
 		local function nearestBomb(x, y)
 			local cx, cy = math.floor(x / NEAR_BOMB_M), math.floor(y / NEAR_BOMB_M)
 			local best2 = NEAR_BOMB_M * NEAR_BOMB_M
+			local limit2 = best2
 			local found = false
+			local firstT = nil
 			for dx = -1, 1 do
 				for dy = -1, 1 do
 					local list = bombGrid[(cx + dx) .. ":" .. (cy + dy)]
@@ -738,12 +793,33 @@ local function ExportMap()
 							local ddx, ddy = b.x - x, b.y - y
 							local d2 = ddx * ddx + ddy * ddy
 							if d2 <= best2 then best2 = d2; found = true end
+							if d2 <= limit2 and b.t and (not firstT or b.t < firstT) then firstT = b.t end
 						end
 					end
 				end
 			end
-			if found then return math.sqrt(best2) end
+			if found then return math.sqrt(best2), firstT end
 			return nil
+		end
+
+		--elements detruits selon n'importe quelle source : la table de l'element de la target list n'est pas la meme que celle de l'unite
+		--(un evenement dead / unit lost marque l'unite, pas l'element), donc on croise toutes les sources
+		local deadByEvent = {}
+		for e = 1, #events do
+			local ev = events[e]
+			if (ev.type == "dead" or ev.type == "unit lost") and ev.initiator then deadByEvent[ev.initiator] = true end
+		end
+
+		local function isDestroyed(el)
+			local name = el.name
+			if el.dead or el.dead_last then return true end
+			if seen[name] then return true end														--deja exporte comme incident (static_kill, scenery_kill...)
+			local g = GroundUnitByName and GroundUnitByName[name]
+			if g and (g.dead or g.dead_last) then return true end
+			if KillLedger and KillLedger[name] then return true end
+			if deadByEvent[name] then return true end
+			if type(scen_log) == "table" and scen_log[name] then return true end
+			return false
 		end
 
 		if nBomb > 0 then
@@ -753,22 +829,24 @@ local function ExportMap()
 				for _, target in pairs(targets) do
 					if type(target) == "table" and target.elements then
 						for _, el in pairs(target.elements) do
-							if type(el) == "table" and (el.class == "static" or el.class == "MapObject") and el.x and el.y and not el.dead_last
-								and #targetObjects < MAX_TARGET_OBJECTS then
+							if type(el) == "table" and (el.class == "static" or el.class == "MapObject") and el.x and el.y and not isDestroyed(el)
+								and not isDecor(el) and #targetObjects < MAX_TARGET_OBJECTS then
 								local key = tostring(el.name) .. "|" .. tostring(math.floor(el.x)) .. "|" .. tostring(math.floor(el.y))
 								if not done[key] then
 									done[key] = true
-									local d = nearestBomb(el.x, el.y)
+									local d, tbomb = nearestBomb(el.x, el.y)
 									if d then
 										table.insert(targetObjects, {
 											name = el.name,
 											target = target.titleName or target.name,
 											side = owner,
 											class = el.class,
-											type = el.type,
+											type = el.type or (GroundUnitByName and GroundUnitByName[el.name] and GroundUnitByName[el.name].type) or "",
 											x = el.x, y = el.y,
-											state = el.dead and "dead" or "alive",
+											state = "alive",																		--seuls les elements debout en fin de mission sont exportes
 											dist = math.floor(d + 0.5),
+											tbomb = tbomb and (math.floor(tbomb * 10 + 0.5) / 10) or nil,
+											radius = BlastRadiusMin,
 										})
 									end
 								end
@@ -776,6 +854,21 @@ local function ExportMap()
 						end
 					end
 				end
+			end
+		end
+	end
+
+	----------------------------------------------------------------
+	-- tueurs au sol : position de depart et groupe (pour afficher le groupe, avec le tueur mis en avant)
+	----------------------------------------------------------------
+	local groundGroups = {}
+	for _, inc in ipairs(incidents) do
+		local ki = inc.killer and unitInfo[inc.killer]
+		if ki and (ki.category == "vehicle" or ki.category == "ship" or ki.category == "static") and ki.x and ki.y then
+			inc.killerX, inc.killerY = ki.x, ki.y
+			inc.killerGroup = ki.group
+			if ki.group and groupUnits[ki.group] and not groundGroups[ki.group] then
+				groundGroups[ki.group] = groupUnits[ki.group]
 			end
 		end
 	end
@@ -826,9 +919,10 @@ local function ExportMap()
 		samSites = samSites,
 		targetObjects = targetObjects,
 		aaaZones = aaaZones,
+		groundGroups = groundGroups,
 	}
 
-	local path = "Debriefing/DebriefEvents " .. tostring(camp.mission) .. ".lua"
+	local path = DebriefFilePath(tonumber(camp.mission), "DebriefEvents " .. tostring(camp.mission) .. ".lua")
 	local f = io.open(path, "w")
 	if not f then
 		error("cannot write " .. path)
@@ -867,7 +961,7 @@ local function CopyTracks()
 	src:close()
 	if not data or #data == 0 then return end
 
-	local path = "Debriefing/DebriefTracks " .. tostring(camp.mission) .. ".txt"
+	local path = DebriefFilePath(tonumber(camp.mission), "DebriefTracks " .. tostring(camp.mission) .. ".txt")
 	local dst = io.open(path, "wb")
 	if not dst then
 		error("cannot write " .. path)

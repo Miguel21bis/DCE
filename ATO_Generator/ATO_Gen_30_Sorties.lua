@@ -5,7 +5,69 @@
 --Utilise les globales de Main : multiPlaneSet, draftSorties, baseFARP, priorityMaxValue, targetAssignedFirepower, status_counter_sorties ; et celles de ATO_Gen_20_Eligibility.lua.
 -------------------------------------------------------------------------------------------------------
 if not versionDCE then versionDCE = {} end
-versionDCE["ATO_Gen_30_Sorties.lua"] = "1.21.139"
+versionDCE["ATO_Gen_30_Sorties.lua"] = "1.21.142"
+--1.21.141 : trace MP (MP_TRACE) : fichier Debug/Wargame/ScriptsModPart/MP_Trace.log, ecrit seulement en multijoueur (Multi.NbGroup >= 1).
+--1.21.140 : MP, un seul draft par (squad, loadout, variante) avec TOUT le nombre demande par le joueur (avant : boucle par paquets de 4 -> 6 demandes = 6 + 2 avions),
+--           nombre force EXACTEMENT a la demande, sans limite de stock (MP_IGNORE_STOCK). Les drafts MP ne comptent plus dans targetAssignedFirepower
+--           (le complement IA est calcule dans ATO_Gen_60_Package.lua, MP_COMPLEMENT). Chercher "MP_ONE_DRAFT" / "MP_IGNORE_STOCK".
+if MP_IGNORE_STOCK == nil then MP_IGNORE_STOCK = true end
+
+--CSAR : un pilote ejecte est une cible comme les autres (chercher "CSAR_PROXI" et "CSAR_SELECTED_UNIT_ONLY").
+--  Avant : une seule escadrille par pilote (selectedUnitSAR, la plus proche), toutes les autres refusees (csar_not_selected_unit).
+--  Si cette escadrille n'avait plus d'appareil (pris par une tache plus prioritaire), le pilote n'avait aucune mission.
+--  Maintenant : toutes les escadrilles CSAR a portee font leur draft ; la plus proche est preferee par le score (CSAR_PROXI_KM).
+--CSAR_SELECTED_UNIT_ONLY = true : retour a l'ancien comportement (exclusion des autres escadrilles).
+--CSAR_PROXI_KM : score CSAR multiplie par CSAR_PROXI_KM / (CSAR_PROXI_KM + distance base-pilote en km)
+--  (100 : 37 km -> x0.73, 107 km -> x0.48, 281 km -> x0.26). 0 = pas de preference de distance.
+if CSAR_SELECTED_UNIT_ONLY == nil then CSAR_SELECTED_UNIT_ONLY = false end
+if CSAR_PROXI_KM == nil then CSAR_PROXI_KM = 100 end
+
+--MP_TRACE : journal dedie a la generation multijoueur (pourquoi tant de vols sur la cible MP ?). Mettre MP_TRACE = false pour couper.
+--Fichier : Campaigns\<campagne>\Debug\Wargame\ScriptsModPart\MP_Trace.log (ecrase au 1er passage, complete aux passes suivantes)
+if MP_TRACE == nil then MP_TRACE = true end
+MP_TRACE_DIR = "Debug/Wargame/ScriptsModPart"
+MP_TRACE_FILE = MP_TRACE_DIR.."/MP_Trace.log"
+
+function MpTrace(msg)
+	if not MP_TRACE then return end
+	if not (Multi and Multi.NbGroup and Multi.NbGroup >= 1) then return end
+
+	local mode = "a"
+	if not MP_TraceStarted then
+		mode = "w"
+		local dir = string.gsub(MP_TRACE_DIR, "/", "\\")
+		os.execute('if not exist "'..dir..'" mkdir "'..dir..'"')
+	end
+
+	local f = io.open(MP_TRACE_FILE, mode)
+	if f then
+		MP_TraceStarted = true
+		f:write(tostring(msg).."\n")
+		f:close()
+	end
+end
+
+--true si ce nom de cible est la cible MP choisie par le joueur pour ce camp
+function MpIsTarget(sideName, targetName)
+	return Multi ~= nil and Multi.Target ~= nil and Multi.Target[sideName] ~= nil and Multi.Target[sideName] == targetName
+end
+
+--resume lisible des supports d'un draft : "Escort:421st TFS x4, Strike:615th TFS x4(B)"
+function MpTraceSupports(draft)
+	local out = {}
+	if draft and draft.support then
+		for supportTask, tbl in pairs(draft.support) do
+			if type(tbl) == "table" then
+				for k, v in pairs(tbl) do
+					if type(v) == "table" and v.name then
+						out[#out + 1] = tostring(supportTask)..":"..tostring(v.name).." x"..tostring(v.number)..(v.overideMP_B and "(B)" or "")
+					end
+				end
+			end
+		end
+	end
+	return table.concat(out, ", ")
+end	--true : le nombre d'avions demande par un client n'est pas limite par le stock du squad
 -------------------------------------------------------------------------------------------------------
 --1.21.139 : MP, le nombre d'avions demande par le joueur (Multi.Group[k].NbPlane) etait compare a multiPlaneSet[..].NbPlane,
 --           qui vaut 0 des l'initialisation (ATO_Gen_Main.lua) : le relevement ne se faisait jamais (UH-1H CSAR x3 -> 1, C-130J Transport x4 -> 2 ou 3).
@@ -73,6 +135,7 @@ end
 --(addSupportToDraft le decremente) ; ce n'est PAS le nombre demande. Le nombre demande est dans Multi.Group[k].NbPlane
 --(precis : une ligne par groupe et par tache), ou a defaut dans InitNbPlane (somme de toutes les taches du squad).
 --Retourne 0 si aucune demande MP ne correspond.
+--SAR_FALLBACK : un groupe demande en CSAR et remplace par un SAR (group.sarFallback) compte comme une demande SAR.
 function getMultiRequestedNb(sideName, squadName, planeType, task, mp_Data)
 
 	local total = 0
@@ -83,7 +146,8 @@ function getMultiRequestedNb(sideName, squadName, planeType, task, mp_Data)
 				and group.side == sideName
 				and (group.squad or group.unitName) == squadName
 				and (group.plane or group.PlaneType) == planeType
-				and group.task == task then
+				and (group.task == task
+					or (task == "SAR" and group.task == "CSAR" and group.sarFallback)) then
 
 				total = total + (group.NbPlane or 0)
 			end
@@ -95,6 +159,111 @@ function getMultiRequestedNb(sideName, squadName, planeType, task, mp_Data)
 	end
 
 	return total
+end
+
+-------------------------------------------------------------------------------------------------------
+--ESCALE DE RAVITAILLEMENT SUR FARP (helicopteres) + SAR_FALLBACK
+-------------------------------------------------------------------------------------------------------
+--HELI_CLIENT_RANGE_X2 : ancien comportement, la portee des helicos clients (MP) est doublee (FARP "occasionnels").
+--true = on garde (corrige : une seule fois par loadout, avant : x2 a chaque variante jour/nuit donc x4)
+--false = plus de bonus, seules les escales FARP allongent la portee.
+if HELI_CLIENT_RANGE_X2 == nil then HELI_CLIENT_RANGE_X2 = true end
+
+--SAR_FALLBACK : squads qui volent en SAR a la place du CSAR demande par un client. [side][squad] = true
+--(rempli par ATO_Gen_Main.lua a chaque passe, lu par processEligibleLoadout et AnnounceMpExtras)
+SarFallbackSquad = SarFallbackSquad or {}
+
+--true si le draft est celui d'un humain : MP = vol demande par un client (overideMP_A), solo = squad du joueur.
+--Un FARP humainOnly n'est utilisable que par un humain.
+function FarpHumainDraft(draftContext, unit)
+	if draftContext and draftContext.overideMP_A then return true end
+	if Multi and Multi.NbGroup and Multi.NbGroup >= 1 then return false end
+	return (unit and (unit.player or unit.client)) and true or false
+end
+
+--Cherche le FARP d'escale le plus proche de la cible : base -> FARP dans l'autonomie aller-retour (range * 2),
+--FARP -> cible dans la portee (range). Retourne le FARP et sa distance a la cible, ou nil et toTarget.
+--humain = false : les FARP humainOnly sont ignores.
+function FindStopoverFARP(sideName, basePoint, target, toTarget, range, humain)
+
+	local bestFarp = nil
+	local bestDist = toTarget
+
+	for farpN, farp in pairs((baseFARP and baseFARP[sideName]) or {}) do
+		if farp.x and farp.y and farp.inactive ~= true and (humain or not farp.humainOnly) then
+			if GetDistance(basePoint, farp) <= range * 2 then
+				local farpToTarget = GetDistance(farp, target)
+				if farpToTarget <= range and farpToTarget < bestDist then
+					bestFarp = farp
+					bestDist = farpToTarget
+				end
+			end
+		end
+	end
+
+	return bestFarp, bestDist
+end
+
+--Tronçons d'une route avec escale (waypoint LandRefuel). Un humain se pose au FARP a l'aller, et au retour si besoin :
+--  A = depart -> FARP, B = FARP -> cible -> retour jusqu'au point Split, puis Split -> FARP, C = FARP -> base.
+--Retourne A, B, C (m) ou nil si la route n'a pas d'escale.
+function RouteLegsViaFarp(route, farp)
+
+	local nbWp = #route
+	if nbWp < 4 then return nil end
+
+	local idx = nil
+	for n = 1, nbWp do
+		if route[n].id == "LandRefuel" then
+			idx = n
+			break
+		end
+	end
+
+	if not idx or idx >= nbWp - 1 then return nil end
+
+	local legA = 0
+	for n = 1, idx - 1 do
+		legA = legA + GetDistance(route[n], route[n + 1])
+	end
+
+	local legB = 0
+	for n = idx, nbWp - 2 do
+		legB = legB + GetDistance(route[n], route[n + 1])
+	end
+	legB = legB + GetDistance(route[nbWp - 1], farp)
+
+	local legC = GetDistance(farp, route[nbWp])
+
+	return legA, legB, legC
+end
+
+--Annonce dans le briefing (une seule fois par squad / tache / cible) : SAR a la place du CSAR, escale FARP.
+--A appeler quand le vol principal d'un client est ajoute a l'ATO (ATO_Gen_60_Package.lua).
+local mpExtraAnnounced = {}
+
+local function mpAddBriefing(line)
+	Briefing_text = Briefing_text or ""
+	if not string.find(Briefing_text, line, 1, true) then
+		Briefing_text = Briefing_text.."\n"..line.."\n \n"
+	end
+end
+
+function AnnounceMpExtras(draft)
+
+	if not draft or not draft.main_overideMP then return end
+
+	local key = tostring(draft.name).."|"..tostring(draft.task).."|"..tostring(draft.target_name)
+	if mpExtraAnnounced[key] then return end
+	mpExtraAnnounced[key] = true
+
+	if draft.task == "SAR" and SarFallbackSquad and SarFallbackSquad[draft.side] and SarFallbackSquad[draft.side][draft.name] then
+		mpAddBriefing("CSAR requested but no pilot can be reached: "..tostring(draft.name).." flies SAR instead.")
+	end
+
+	if draft.viaFARPName then
+		mpAddBriefing("Refuel stop for "..tostring(draft.name)..": land at "..tostring(draft.viaFARPName).." (waypoint LandRefuel) on the way out, and on the way back if needed.")
+	end
 end
 
 -- --packages collaboratifs
@@ -185,6 +354,7 @@ local function buildDraftSorties(
 			id = "DraftId"..draftId.."_id"..#draftSorties[sideName]+1,
 			rejected = {},
 			main_overideMP = draftContext.overideMP_A,
+			viaFARPName = draftContext.state.viaFARP and draftContext.state.viaFARP.name or nil,
 			remainingFirepower = draftContext.state.remainingFirepower,
 			firepowerContribution = firepowerContribution,
 			packageTarget = target.titleName,
@@ -209,6 +379,18 @@ local function buildDraftSorties(
 			draftSortiesEntry.score = target.priority
 		else
 			draftSortiesEntry.score = target.priority / route_threat
+		end
+
+		--CSAR_PROXI : l'escadrille la plus proche du pilote est preferee (score plus haut), sans exclure les autres
+		if task == "CSAR" and CSAR_PROXI_KM and CSAR_PROXI_KM > 0 then
+			local csarBase = db_airbases[unit.base]
+			if csarBase and csarBase.x and csarBase.y and target.x and target.y then
+				local distKm = GetDistance(csarBase, target) / 1000
+				local proxiCoef = CSAR_PROXI_KM / (CSAR_PROXI_KM + distKm)
+				draftSortiesEntry.score = draftSortiesEntry.score * proxiCoef
+				draftSortiesEntry.csarDistKm = math.floor(distKm)		--lu par la trace CSAR (ATO_Gen_95_CsarTrace.lua)
+				draftSortiesEntry.csarProxiCoef = proxiCoef
+			end
 		end
 
 		if unit.player then
@@ -285,6 +467,13 @@ local function buildDraftSorties(
 		draftSorties[sideName][#draftSorties[sideName] + 1] = draftSortiesEntry
 		if MemTick then MemTick("A draft") end
 
+		if MpIsTarget(sideName, target.titleName) then
+			MpTrace("DRAFT_CREE id="..tostring(draftSortiesEntry.id).." squad="..tostring(unit.name).." type="..tostring(unit.type).." task="..tostring(task)
+				.." loadout="..tostring(currentLoadout.name).." fp_loadout="..tostring(currentLoadout.firepower)
+				.." number="..tostring(draftSortiesEntry.number).." main_overideMP="..tostring(draftSortiesEntry.main_overideMP)
+				.." variant="..tostring(draftContext.state.variant).." score="..tostring(draftSortiesEntry.score).." multipack="..tostring(multipack))
+		end
+
 		table.insert(
 			pendingPackages[target.titleName].sorties,
 			draftSortiesEntry.id
@@ -341,15 +530,16 @@ local function buildDraftSorties(
 
 		elseif draftContext.overideMP_A then
 
-			local splitSize = 4
-
-			draftContext.state.futureAircraftAssign = draftContext.state.futureAircraftAssign - splitSize
+			--MP_ONE_DRAFT : un seul draft porte tout le nombre demande par le joueur (addFlight le decoupe ensuite en vols de 4 maximum).
+			--Avant : paquets de 4 -> une demande de 6 donnait un draft de 6 puis un draft de 2.
+			draftContext.state.futureAircraftAssign = 0
 		else
 			draftContext.state.futureAircraftAssign = 0
 		end
 
 	until draftContext.state.futureAircraftAssign <= 0
 end
+
 
 --Traite un loadout entièrement validé jusqu'à la génération des sorties
 --Pourquoi: supprimer une énorme profondeur d'indentation du pipeline principal
@@ -359,6 +549,9 @@ function processEligibleLoadout(draftContext, sideName, task, target, target_nam
 
 	--attention, overideMP_A garde une ancienne valeur a true
 	draftContext.overideMP_A = false
+
+	--cible SAR créée automatiquement : réservée à son squad
+	if task == "SAR" and target.autoSarSquad and target.autoSarSquad ~= unit.name then return end
 
 	if ( target.base and  ((task == "Intercept" and target.base == unit.base) or (task == "SAR" and target.base == unit.base) ) or (task == "Transport" and target.base == unit.base) or (task == "Nothing" and target.base == unit.base)
 		) or (task ~= "Intercept" and task ~= "Transport" and task ~= "Nothing" and task ~= "SAR") then
@@ -395,6 +588,19 @@ function processEligibleLoadout(draftContext, sideName, task, target, target_nam
 			end
 
 			draftContext.clientPlayer = true
+		end
+
+		--SAR_FALLBACK : le client a demande un CSAR impossible (voir ATO_Gen_Main.lua) : ce squad vole en SAR pour lui.
+		--SarFallbackSquad n'est PAS dans multiPlaneSet : on ne touche donc ni a Multi.Target ni aux supports MP.
+		if task == "SAR" and SarFallbackSquad and SarFallbackSquad[sideName] and SarFallbackSquad[sideName][unit.name] then
+			draftContext.overideMP_A = true
+			draftContext.clientPlayer = true
+		end
+
+		if MpIsTarget(sideName, target_name) then
+			MpTrace("ELIGIBLE squad="..tostring(unit.name).." type="..tostring(unit.type).." task="..tostring(task).." loadout="..tostring(currentLoadout.name)
+				.." mpTask_Check="..tostring(mpTask_Check ~= nil).." mp_Data="..tostring(mp_Data ~= nil).." overideMP_A="..tostring(draftContext.overideMP_A)
+				.." mpRequestedNb="..tostring(getMultiRequestedNb(sideName, unit.name, unit.type, task, mp_Data)))
 		end
 
 		if isDebugModeA3 then
@@ -518,9 +724,10 @@ function processEligibleLoadout(draftContext, sideName, task, target, target_nam
 				)
 			end
 
-			--selectionne une escadrille CSAR la plus proche de l'EjectedPilot
+			--CSAR_SELECTED_UNIT_ONLY (false par defaut) : ancienne regle, une seule escadrille (selectedUnitSAR) par pilote ejecte.
+			--Desactivee : toutes les escadrilles CSAR a portee font leur draft, la plus proche est preferee par le score (CSAR_PROXI_KM, buildDraftSorties).
 			local proxiCSAR = true
-			if task == "CSAR" and target.selectedUnitSAR and target.selectedUnitSAR ~= "" then
+			if CSAR_SELECTED_UNIT_ONLY and task == "CSAR" and target.selectedUnitSAR and target.selectedUnitSAR ~= "" then
 				if unit.name ~= target.selectedUnitSAR then
 					proxiCSAR = false
 				end
@@ -528,6 +735,20 @@ function processEligibleLoadout(draftContext, sideName, task, target, target_nam
 
 			if draftContext.overideMP_A or unit.player or unit.client then
 				proxiCSAR = true
+			end
+
+			--ETAPE 2 (diagnostic) : ce refus etait silencieux (aucun rejectStep), donc invisible dans le FINAL SQUAD REPORT.
+			--Il n'arrete rien ici (le test "weatherEligible and proxiCSAR" plus bas fait le travail), il laisse juste une trace.
+			if not proxiCSAR then
+				rejectStep( draftContext, "csar", "csar_not_selected_unit",
+					{
+						target = target.titleName,
+						selectedUnitSAR = target.selectedUnitSAR,
+						unit = unit.name,
+					},
+					"BLOCK_A",
+					SafeGetLine()
+				)
 			end
 
 			if isDebugModeA3 then
@@ -638,26 +859,26 @@ function processEligibleLoadout(draftContext, sideName, task, target, target_nam
 						else
 							toTarget = GetDistance(airbasePoint, target)								--direct distance to target
 
-							if IsHelicopter[unit.type] and toTarget > currentLoadout.range then
-								for baseN, FARP in pairs(baseFARP[sideName]) do
-									local toFARP = GetDistance(airbasePoint, FARP)
+							draftContext.state.viaFARP = nil
 
-									if toFARP < (currentLoadout.range * 2) then
+							local rangeBase = currentLoadout.rangeOrig or currentLoadout.range		--portee d'origine du loadout (avant le x2 des helico client)
 
-										local farpToTarget = GetDistance(FARP, target)
-
-										if farpToTarget <= currentLoadout.range and farpToTarget < toTarget then
-											toTarget = farpToTarget
-											draftContext.state.viaFARP = FARP
-										end
-									end
+							if IsHelicopter[unit.type] and toTarget > rangeBase then
+								--escale de ravitaillement ; un FARP humainOnly n'est utilisable que par un humain (FarpHumainDraft)
+								local farpFound, farpDist = FindStopoverFARP(sideName, airbasePoint, target, toTarget, rangeBase, FarpHumainDraft(draftContext, unit))
+								if farpFound then
+									toTarget = farpDist
+									draftContext.state.viaFARP = farpFound
 								end
 							end
 						end
 
 						--augmente le rayon d'action pour les helico client (ils peuvent se ravitailler sur des FARP occasionel)
-						if draftContext.overideMP_A and IsHelicopter[unit.type] then
-							currentLoadout.range = currentLoadout.range *2
+						--HELI_CLIENT_RANGE_X2 : portee doublee des helicos clients (ancien comportement), appliquee UNE seule fois par loadout
+						if HELI_CLIENT_RANGE_X2 and draftContext.overideMP_A and IsHelicopter[unit.type] and not currentLoadout.rangeDoubled then
+							currentLoadout.rangeOrig = currentLoadout.range
+							currentLoadout.rangeDoubled = true
+							currentLoadout.range = currentLoadout.range * 2
 						end
 
 						if isDebugModeA3 then
@@ -698,7 +919,7 @@ function processEligibleLoadout(draftContext, sideName, task, target, target_nam
 							tempDebug = tempDebug.."\n"..("                    AtoG variant" )
 							if draftContext.state.variant == 1 or draftContext.state.variant == 4 then
 								tempDebug = tempDebug.."\n"..("AtoG passe  A_27a day")
-														-- GetRoute(basePoint, target, profile,		sideName,	task, time,	multipackn,	multipackmax, unit,	viaFARP)
+													-- GetRoute(basePoint, target, profile,		sideName,	task, time,	multipackn,	multipackmax, unit,	viaFARP)
 								draftContext.state.route = GetRoute(airbasePoint, target, currentLoadout, sideName, task, "day", math.random(1,multipack), multipack,    unit, draftContext.state.viaFARP)	or {}
 
 							elseif draftContext.state.variant == 2 or draftContext.state.variant == 3 then
@@ -752,7 +973,21 @@ function processEligibleLoadout(draftContext, sideName, task, target, target_nam
 					end
 
 					--if sortie route lenght is within range of aircraft-loadout
-					if draftContext.state.route and draftContext.state.route.lenght and draftContext.state.route.lenght <= currentLoadout.range * 2 and altiPass then
+					local routeLenOk = draftContext.state.route and draftContext.state.route.lenght and draftContext.state.route.lenght <= currentLoadout.range * 2
+
+					--escale FARP d'un humain : le ravitaillement coupe la route en troncons, chacun dans l'autonomie (aller-retour) du loadout
+					if not routeLenOk and draftContext.state.route and draftContext.state.route.lenght
+					and draftContext.state.viaFARP and FarpHumainDraft(draftContext, unit) then
+
+						local legA, legB, legC = RouteLegsViaFarp(draftContext.state.route, draftContext.state.viaFARP)
+						local budget = (currentLoadout.rangeOrig or currentLoadout.range) * 2
+
+						if legA and legA <= budget and legB <= budget and legC <= budget then
+							routeLenOk = true
+						end
+					end
+
+					if routeLenOk and altiPass then
 						if isDebugModeA3 then
 							debugLog("draftId"..draftId.." AtoG passe A_29_A After Range Condition | firepower.max: "..tostring(target.firepower.max).." / currentLoadout.firepower "..tostring(currentLoadout.firepower))
 						end
@@ -765,19 +1000,16 @@ function processEligibleLoadout(draftContext, sideName, task, target, target_nam
 
 						local remainingFirepowerNeeded = target.firepower.max - assignedFirepower
 
-						-- if remainingFirepowerNeeded <= 0 and not draftContext.overideMP_A then
+						--CSAR_PROXI : plusieurs escadrilles font maintenant un draft pour le meme pilote. Des la 2e, remainingFirepowerNeeded
+						--tombe a 0 puis en negatif : GetWeightedRandom(min, <min) peut rendre <= 0 et donc un draft a 0 appareil.
+						--Pour le CSAR, chaque draft demande au moins le minimum (1 helico) ; le package (nbPack = 1) n'en gardera qu'un.
+						if task == "CSAR" and remainingFirepowerNeeded < target.firepower.min then
+							remainingFirepowerNeeded = target.firepower.min
+						end
 
-						-- 	if isDebugModeA3 then
-						-- 		debugLog(
-						-- 			"draftId"..draftId .." A_29_B target already satisfied "
-						-- 			..target_name .." assigned: "..assignedFirepower .." / "..target.firepower.max
-						-- 		)
-						-- 	end
+						--SAR : chaque draft demande le nombre complet (un seul package par cible, donc pas de surplus)
+						if task == "SAR" then remainingFirepowerNeeded = target.firepower.max end
 
-						-- 	break
-						-- end
-
-						-- local firepowerRequest = GetWeightedRandom(target.firepower.min, target.firepower.max, bias)
 						local firepowerRequest = GetWeightedRandom( target.firepower.min, remainingFirepowerNeeded, bias )
 						draftContext.aircraft_requested = firepowerRequest / currentLoadout.firepower
 
@@ -859,10 +1091,15 @@ function processEligibleLoadout(draftContext, sideName, task, target, target_nam
 
 							--M11.z
 							--MP_REQUESTED : on force le nombre demande par le joueur (avant : compare a mp_Data.NbPlane qui vaut 0 -> jamais applique).
-							--La limite reste le stock reel du squad (AcftAvail[].available) : on ne cree jamais d'avion.
+							--Stock : voir MP_IGNORE_STOCK en tete de fichier (true = le client n est pas limite par le stock).
 							local mpRequestedNb = getMultiRequestedNb(sideName, unit.name, unit.type, task, mp_Data)
-							if mpRequestedNb > 0 and draftContext.state.futureAircraftAssign < mpRequestedNb then
-								draftContext.state.futureAircraftAssign = math.min(mpRequestedNb, math.floor(AcftAvail[unit.name].available))
+							if mpRequestedNb > 0 then
+								--MP_IGNORE_STOCK : le nombre demande par le client est applique tel quel (ni plus, ni moins) ; le complement IA est fait plus tard
+								if MP_IGNORE_STOCK then
+									draftContext.state.futureAircraftAssign = mpRequestedNb
+								else
+									draftContext.state.futureAircraftAssign = math.min(mpRequestedNb, math.floor(AcftAvail[unit.name].available))
+								end
 								logTmp = logTmp .. " /d "
 								debugMulti = debugMulti.."\n"..("AtoG_overideMP_A passe C MP_REQUESTED "..unit.type.." demande: "..tostring(mpRequestedNb).." aircraft_assign: "..tostring(draftContext.state.futureAircraftAssign))
 							end
@@ -876,7 +1113,7 @@ function processEligibleLoadout(draftContext, sideName, task, target, target_nam
 						end
 
 						--self escort
-						if currentLoadout.self_escort then															--if the loadout is capable of self-escort
+						if currentLoadout.self_escort then														--if the loadout is capable of self-escort
 							draftContext.state.route.threats.air_total = draftContext.state.route.threats.air_total / 2										--reduce the fighter threat by half
 							if draftContext.state.route.threats.air_total < 0.5 then
 								draftContext.state.route.threats.air_total = 0.5
@@ -903,7 +1140,10 @@ function processEligibleLoadout(draftContext, sideName, task, target, target_nam
 						local generatedFirepower = currentLoadout.firepower * assignedAircraft
 
 						--TODO ici, il ne faut mettre que les targets qui ont un packMax
-						targetAssignedFirepower[target_name] = (targetAssignedFirepower[target_name] or 0) + generatedFirepower
+						--les drafts MP ne comptent pas ici (1 par loadout/variante = cumul faux) ; leur firepower est suivie dans createATO_table (mpTargetFp)
+						if not draftContext.overideMP_A then
+							targetAssignedFirepower[target_name] = (targetAssignedFirepower[target_name] or 0) + generatedFirepower
+						end
 
 						if isDebugModeA3 then
 							debugLog(
@@ -917,7 +1157,7 @@ function processEligibleLoadout(draftContext, sideName, task, target, target_nam
 							debugLog(
 								"draftId"..draftId.." AtoG passe A_30 = = = = = = = = = = = = >>>>>>  buildDraftSorties() PACKAGE COMPLETE "
 								..target_name.." targetAssignedFirepower/target.firepower.max: "
-								..targetAssignedFirepower[target_name] .."/" ..target.firepower.max
+								..tostring(targetAssignedFirepower[target_name] or 0) .."/" ..target.firepower.max
 							)
 						end
 

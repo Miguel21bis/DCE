@@ -657,7 +657,8 @@ function MajPosition()
 										mission.trig.conditions[trig_n] = "return(true)"
 										-- mission.trig.actions[trig_n] = 'a_do_script(\\\"CarrierIntoWind(\\\\\\"' .. group.name .. '\\\\\\")\\\"); mission.trig.funcStartup[' .. trig_n .. ']=nil;'
 
-										mission.trig.actions[trig_n] = "a_do_script('CarrierIntoWind(\\\"" .. group.name .. "\\\")'); mission.trig.funcStartup[" .. trig_n .. "]=nil;"
+										-- mission.trig.actions[trig_n] = "a_do_script('CarrierIntoWind(\\\"" .. group.name .. "\\\")'); mission.trig.funcStartup[" .. trig_n .. "]=nil;"
+										mission.trig.actions[trig_n] = "a_do_script(\"CarrierIntoWind([==[" .. group.name .. "]==])\"); mission.trig.funcStartup[" .. trig_n .. "]=nil;"
 
 										mission.trigrules[trig_n] = {
 											["rules"] = {},
@@ -667,8 +668,8 @@ function MajPosition()
 											["actions"] = {
 												[1] = {
 													["predicate"] = "a_do_script",
-													["text"] = "CarrierIntoWind('" .. group.name .. "')",
-													["KeyDict_text"] = "CarrierIntoWind('" .. group.name .. "')",
+													["text"] = "CarrierIntoWind([==[" .. group.name .. "]==])",
+													["KeyDict_text"] = "CarrierIntoWind([==[" .. group.name .. "]==])",
 													["ai_task"] =
 													{
 														[1] = "",

@@ -80,6 +80,16 @@ local pack_L16_unitId = AtoFP.pack_L16_unitId
 local pack_SADL_unitId = AtoFP.pack_SADL_unitId
 local pack_IDM_unitId = AtoFP.pack_IDM_unitId
 
+-- Valeur -> chaîne Lua pour une commande de waypoint (les noms avec apostrophe ne cassent plus la commande).
+-- %q en temps normal ; [==[ ]==] si le texte contient " ou \ ou un retour ligne (%q ajouterait des \ que TableSerialization ne sait pas écrire)
+local function quote(v)
+	local t = tostring(v)
+	if t:find('["\\\r\n]') then
+		return "[==[" .. t .. "]==]"
+	end
+	return string.format("%q", t)
+end
+
 --= = = = = = = =  = = = = = = = = = =  = = = = = = = = = =  ==  = = =
 -- Préparation (A1) : base (FARP / porte-avions), modules requis, BaseAirStart.
 -- Code d'origine inchangé (décalé de 4 tabulations vers la gauche). Les paramètres sont les variables de la boucle / du vol utilisées.
@@ -1052,7 +1062,7 @@ elseif flight[f].route[w].id == "Land" then
 		dbg("AtoFP_route[w].id land = { Turning Point ")	
 
 
-		local task_entry = Task_Script(waypoints[w]["task"]["params"]["tasks"], "OrbitPosition('" .. groupName .. "', " .. waypoints[w]["alt"] .. ", " .. waypoints[w]["speed"] .. ", " .. stopTime .. ")", "orbit with BaseAirStart (name == Land)")
+		local task_entry = Task_Script(waypoints[w]["task"]["params"]["tasks"], string.format("OrbitPosition(%s, %s, %s, %s)", quote(groupName), tostring(waypoints[w]["alt"]), tostring(waypoints[w]["speed"]), tostring(stopTime)), "orbit with BaseAirStart (name == Land)")
 		table.insert(waypoints[w]["task"]["params"]["tasks"], task_entry)
 
 	else
@@ -1120,7 +1130,7 @@ elseif flight[f].route[w].id == "Land" then
 										["id"] = "Script",
 										["params"] =
 										{
-											["command"] = "OrbitPosition('" .. groupName .. "', " .. alt_orbit .. ", " .. waypoints[w-1]["speed"] .. ", " .. tostring(waypoints[w-1]["ETA"]+120) .. ")",
+											["command"] = string.format("OrbitPosition(%s, %s, %s, %s)", quote(groupName), tostring(alt_orbit), tostring(waypoints[w-1]["speed"]), tostring(waypoints[w-1]["ETA"]+120)),
 										},
 									},
 								},
@@ -1424,7 +1434,6 @@ local function WpAttackPrep(flight, f, role, altRole, is_helicopter, pn, w, wayp
 				elevBase = db_airbases[flight[f].base].elevation
 			end
 			if waypoints[1]["alt"] < elevBase + 500 then
-				AddLog("AtoFP Spawn alt trop basse "..tostring(waypoints[1]["alt"]).." ("..tostring(waypoints[1]["alt_type"])..") -> "..tostring(elevBase + 500 + ((pn-1) * 200) + (altRole * 50)).." BARO "..tostring(flight[f].name))
 				waypoints[1]["alt"] = elevBase + 500 + ((pn-1) * 200) + (altRole * 50)
 				waypoints[1]["alt_type"] = "BARO"
 			end
@@ -1551,7 +1560,7 @@ elseif  flight[f].route[w].id == "Attack" then
 			local AGAS_tgtList = ""
 			for n , element in ipairs(target_e) do
 				if element.x and element.y then
-					tgtlist2 = tgtlist2 .. "{'" .. element.name .. "','" .. tostring(element.class) .. "','" .. tostring(element.x) .. "','" .. tostring(element.y) .. "'}, "
+					tgtlist2 = tgtlist2 .. string.format("{%s,%s,%s,%s}, ", quote(element.name), quote(element.class), quote(element.x), quote(element.y))
 					AGAS_tgtList = AGAS_tgtList.. "{" .. element.x .. "," .. element.y .. "},"
 				else
 					AddLog("element "..tostring(element.name).." of target "..tostring(flight[f].target_name).." has no coordinates, skipped for attack task")
@@ -1572,7 +1581,7 @@ elseif  flight[f].route[w].id == "Attack" then
 								["id"] = "Script",
 								["params"] =
 								{
-									["command"] = "CustomMixClassAttack('" .. groupName .. "', {" .. tgtlist2 .. "}, '" .. expendQty .. "', '" .. weaponType .. "', '" .. attackType .. "', '" .. attackAlt .. "', '" .. goupTaskTemp ..  "')",	--this is a custom written task to allow all aircraft in flight to attack multiple static objects simultenously
+									["command"] = string.format("CustomMixClassAttack(%s, {%s}, %s, %s, %s, %s, %s)", quote(groupName), tgtlist2, quote(expendQty), quote(weaponType), quote(attackType), quote(attackAlt), quote(goupTaskTemp)),	--this is a custom written task to allow all aircraft in flight to attack multiple static objects simultenously
 								},
 
 							},
@@ -1597,7 +1606,7 @@ elseif  flight[f].route[w].id == "Attack" then
 								["params"] =
 								{
 												--AirGroundAttackTask(FlightName,				 Target,						 WeaponType,string			 expendQty,string		 dive,			 OffsetAngle, 			ClimbAngle, 		PopAlt, 		AttackDist, 			Reattack,			 Debug)
-									["command"] = "AirGroundAttackTask('" .. groupName .. "', {" .. AGAS_tgtList .. "}, '" .. weaponType_ .. "', '"  .. expendQty .. "', " .. tostring(dive) .. ", " .. tostring(offsetAngle) .. ", " .. tostring(climbAngle) ..", " .. tostring(popAlt) ..", " .. tostring(attackDist) ..", " .. tostring(reattack) .. ")",
+									["command"] = string.format("AirGroundAttackTask(%s, {%s}, %s, %s, %s, %s, %s, %s, %s, %s)", quote(groupName), AGAS_tgtList, quote(weaponType_), quote(expendQty), tostring(dive), tostring(offsetAngle), tostring(climbAngle), tostring(popAlt), tostring(attackDist), tostring(reattack)),
 								},
 							},
 						},
@@ -1632,7 +1641,7 @@ elseif  flight[f].route[w].id == "Attack" then
 							["id"] = "Script",
 							["params"] =
 							{
-								["command"] = "CustomAirbaseAttack('" .. groupName .. "', {x = " .. flight[f].target.x .. ", y = " .. flight[f].target.y .. "}, '" .. expendQty .. "', '" .. weaponType .. "', '" .. attackType .. "', " .. attackAlt .. ")",
+								["command"] = string.format("CustomAirbaseAttack(%s, {x = %s, y = %s}, %s, %s, %s, %s)", quote(groupName), tostring(flight[f].target.x), tostring(flight[f].target.y), quote(expendQty), quote(weaponType), quote(attackType), tostring(attackAlt)),
 							},
 						},
 					},
@@ -1655,7 +1664,7 @@ elseif  flight[f].route[w].id == "Attack" then
 								["params"] =
 								{
 												--AirGroundAttackTask(FlightName,				 Target,															 WeaponType,string			 expendQty,string		 dive,			 OffsetAngle, 			ClimbAngle, 		PopAlt, 		AttackDist, 			Reattack,			 Debug)
-									["command"] = "AirGroundAttackTask('" .. groupName .. "', {x = " .. flight[f].target.x .. ", y = " .. flight[f].target.y .. "}, '" .. weaponType_ .. "', '"  .. expendQty .. "', " .. tostring(dive) .. ", " .. tostring(offsetAngle) .. ", " .. tostring(climbAngle) ..", " .. tostring(popAlt) ..", " .. tostring(attackDist) ..", " .. tostring(reattack) .. ")",
+									["command"] = string.format("AirGroundAttackTask(%s, {x = %s, y = %s}, %s, %s, %s, %s, %s, %s, %s, %s)", quote(groupName), tostring(flight[f].target.x), tostring(flight[f].target.y), quote(weaponType_), quote(expendQty), tostring(dive), tostring(offsetAngle), tostring(climbAngle), tostring(popAlt), tostring(attackDist), tostring(reattack)),
 								},
 							},
 						},
@@ -1686,7 +1695,7 @@ elseif  flight[f].route[w].id == "Attack" then
 	elseif flight[f].task == "Runway Attack" then
 
 		if not isHumain then
-			local task_entry = Task_Script(waypoints[w]["task"]["params"]["tasks"], "CustomMapObjectAttack('" .. groupName .. "', {" .. tgtlist .. "}, '" .. expendQty .. "', '" .. weaponType .. "', '" .. attackType .. "', '" .. attackAlt .. "', '" .. goupTaskTemp ..  "')")
+			local task_entry = Task_Script(waypoints[w]["task"]["params"]["tasks"], string.format("CustomMapObjectAttack(%s, {%s}, %s, %s, %s, %s, %s)", quote(groupName), tgtlist, quote(expendQty), quote(weaponType), quote(attackType), quote(attackAlt), quote(goupTaskTemp)))
 			table.insert(waypoints[w]["task"]["params"]["tasks"], task_entry)
 		end
 
@@ -1736,7 +1745,7 @@ elseif  flight[f].route[w].id == "Attack" then
 							["params"] =
 							{
 											--AirGroundAttackTask(FlightName,				 Target,						 WeaponType,string			 expendQty,string		 dive,			 OffsetAngle, 			ClimbAngle, 		PopAlt, 		AttackDist, 			Reattack,			 Debug)
-								["command"] = "AirGroundAttackTask('" .. groupName .. "', '" .. flight[f].target.name .. "', '" .. weaponType_ .. "', '"  .. expendQty .. "', " .. tostring(dive) .. ", " .. tostring(offsetAngle) .. ", " .. tostring(climbAngle) ..", " .. tostring(popAlt) ..", " .. tostring(attackDist) ..", " .. tostring(reattack) .. ")",
+								["command"] = string.format("AirGroundAttackTask(%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)", quote(groupName), quote(flight[f].target.name), quote(weaponType_), quote(expendQty), tostring(dive), tostring(offsetAngle), tostring(climbAngle), tostring(popAlt), tostring(attackDist), tostring(reattack)),
 							},
 						},
 					},
@@ -1776,7 +1785,7 @@ elseif  flight[f].route[w].id == "Attack" then
 					["id"] = "Script",
 					["params"] =
 					{
-						["command"] = "CustomFlareAttack('" .. groupName .. "', '" .. tgtx .. "', '" .. tgty .. "', '" .. flight[f].target.name .. "', '" .. expend .. "', '" .. weaponType .. "', '" .. attackType .. "', '" .. attackAlt .. ")",	--this is a custom written task to allow coordinates bombing of target poistion at time of attack
+						["command"] = string.format("CustomFlareAttack(%s, %s, %s, %s, %s, %s, %s, %s)", quote(groupName), quote(tgtx), quote(tgty), quote(flight[f].target.name), quote(expend), quote(weaponType), quote(attackType), quote(attackAlt)),	--this is a custom written task to allow coordinates bombing of target poistion at time of attack
 					},
 				},
 			},
@@ -1824,7 +1833,7 @@ elseif  flight[f].route[w].id == "Attack" then
 					["id"] = "Script",
 					["params"] =
 					{
-						["command"] = "CustomLaserDesignation('" .. groupName .. "', '" .. tgt .. "', '" .. class .. "', '" .. flight[f].target.LaserCode .. "')",	--this is a custom written task to allow coordinates bombing of target poistion at time of attack
+						["command"] = string.format("CustomLaserDesignation(%s, %s, %s, %s)", quote(groupName), quote(tgt), quote(class), quote(flight[f].target.LaserCode)),	--this is a custom written task to allow coordinates bombing of target poistion at time of attack
 					},
 				},
 			},
@@ -1832,31 +1841,7 @@ elseif  flight[f].route[w].id == "Attack" then
 		table.insert(waypoints[w]["task"]["params"]["tasks"], task_entry)
 
 
-	--Custom_SAR
-	elseif flight[f].task == "CSAR" and not isHumain then
-
-		-- local grpname = "Pack " .. p .. " - " .. flight[f].name .. " - " .. flight[f].task .. " " .. (f + addNflight)
-		local alt_cruise = (db_airbases[flight[f].base].elevation + flight[f].target.z + 100 ) / 2
-
-		local task_entry = {																				--task is a command to run LUA code
-			["enabled"] = true,
-			["auto"] = false,
-			["id"] = "WrappedAction",
-			["number"] = #waypoints[w]["task"]["params"]["tasks"] + 1,
-			["params"] =
-			{
-				["action"] =
-				{
-					["id"] = "Script",
-					["params"] =
-					{
-									-- Custom_SAR(grpname, airdrome, airdromeX, airdromeY, mgrsChute, speed, alt)
-						["command"] = "Custom_SAR('" .. groupName .. "', '" .. flight[f].base .. "', '" .. db_airbases[flight[f].base].x .. "', '" .. db_airbases[flight[f].base].y .. "', '" .. flight[f].target_name .. "', '" .. flight[f].loadout.vCruise .. "', '" .. alt_cruise ..  "')",
-					},
-				},
-			},
-		}
-		table.insert(waypoints[w]["task"]["params"]["tasks"], task_entry)
+	--Custom_SAR : posée sur le nouveau WP2 (voir insertCsarWp2, phase I)
 	end
 end
 end
@@ -1990,8 +1975,8 @@ elseif flight[f].task == "Escort" then
 					["id"] = "Script",
 					["params"] = {
 						["command"] = string.format(
-							"Custom_ForceToLand('%s', %s, %s, %s, %s, %s)",
-							groupName,
+							"Custom_ForceToLand(%s, %s, %s, %s, %s, %s)",
+							quote(groupName),
 							tostring(flight[f].route[w].speed or 0),
 							tostring(flight[f].route[w].alt or 0),
 							tostring(flight[f].route[w].x or 0),
@@ -2022,8 +2007,8 @@ elseif flight[f].task == "Escort" then
 					["id"] = "Script",
 					["params"] = {
 						["command"] = string.format(
-							"Custom_ForceToLand('%s', %s, %s, %s, %s, %s)",
-							groupName,
+							"Custom_ForceToLand(%s, %s, %s, %s, %s, %s)",
+							quote(groupName),
 							tostring(flight[f].route[w].speed or 0),
 							tostring(flight[f].route[w].alt or 0),
 							tostring(flight[f].route[w].x or 0),
@@ -2165,7 +2150,7 @@ if flight[f].route[w].id == "Station" and flight[f].route[w + 1].id == "Station"
 					["id"] = "Script",
 					["params"] =
 					{
-						["command"] = "CustomDesignationAFAC('" .. groupName .. "', '" .. flight[f].target.x .. "', '" .. flight[f].target.y .. "',  '" .. tostring(flight[f].target.LaserCode) .. "')",
+						["command"] = string.format("CustomDesignationAFAC(%s, %s, %s, %s)", quote(groupName), quote(flight[f].target.x), quote(flight[f].target.y), quote(flight[f].target.LaserCode)),
 					},
 				},
 			},
@@ -2427,7 +2412,7 @@ if (flight[f].task == "Strike" or flight[f].task == "Anti-ship Strike" ) and fli
 				["id"] = "Script",
 				["params"] =
 				{
-					["command"] = "CustomRejoin('" .. groupName .. "')",
+					["command"] = string.format("CustomRejoin(%s)", quote(groupName)),
 				},
 			},
 		},
@@ -3295,6 +3280,15 @@ end
 -- Phase F : fréquences radio du vol et création de la table group (route, unités).
 -- Code d'origine inchangé (décalé de 4 tabulations vers la gauche). Les paramètres sont les variables de la boucle / du vol utilisées.
 -- Rend : group, type_withData
+-- decalage horizontal et vertical (m) d'un package, pour que deux packages n'apparaissent pas au meme endroit
+-- borne : 15 couloirs x 3 niveaux (avant : 275 m par numero de package, soit +12 km d'altitude au package 43)
+local function packOffset(p, spacing)
+	local lane = ((p - 1) % 15) - 7
+	local layer = math.floor((p - 1) / 15) % 3
+	local side = (lane + layer / 3) * spacing
+	return side, -side, layer * spacing
+end
+
 local function FlightFrequencyAndGroup(flight, f, p, sideName, goupTaskTemp, groupName, isHumain, navTargetPoints, start_time, type_withData, units, waypoints)
 	local taskOrHuman = isHumain and "player" or flight[f].task
 
@@ -3375,10 +3369,11 @@ local function FlightFrequencyAndGroup(flight, f, p, sideName, goupTaskTemp, gro
 	-- (v corrigee : "not flight[f].task == "AFAC"" etait toujours faux, ce bloc ne s'executait jamais)
 	if waypoints[1]["type"] == "Turning Point" and waypoints[1]["briefing_name"] == "Spawn" and flight[f].task ~= "AFAC" then
 		local spacing = 330 -- Mets ici la distance minimale souhaitee (en metres)
+		local packX, packY, packAlt = packOffset(p, spacing)
 		for n = 1, #group.units do
-			group.units[n].x = ((p-1) * spacing/1.2) + ((f-1) * spacing) + group.units[n].x + (spacing * n) 	--ANTI-COLLISION C
-			group.units[n].y = ((p-1) * spacing/1.2) + ((f-1) * spacing) + group.units[n].y + (spacing * n) 	--ANTI-COLLISION C
-			group.units[n].alt = ((p-1) * spacing/1.2) + ((f-1) * spacing) + waypoints[1]["alt"] + (spacing * n) 	--ANTI-COLLISION C
+			group.units[n].x = packX + ((f-1) * spacing) + group.units[n].x + (spacing * n) 	--ANTI-COLLISION C
+			group.units[n].y = packY + ((f-1) * spacing) + group.units[n].y + (spacing * n) 	--ANTI-COLLISION C
+			group.units[n].alt = packAlt + ((f-1) * spacing) + waypoints[1]["alt"] + (spacing * n) 	--ANTI-COLLISION C
 		end
 
 		waypoints[1].x = group.units[1].x
@@ -3414,16 +3409,9 @@ local function FlightFrequencyAndGroup(flight, f, p, sideName, goupTaskTemp, gro
 	---- unhide player package -----
 	if mission_ini.cheat_Mod_Eye then											--debug is on
 		group.hidden = false											--unhide all groups
-	elseif camp.player and camp.player.side == sideName then							--player side										
+	elseif camp.player and camp.player.side == sideName then							--player side
 		group.hidden = false											--unhide group
-		--if camp.player.pack_n == p then											--package is player package
-			--group.hidden = false											--unhide group
-		--elseif flight[f].task == "AWACS" then											--flight is an AWACS on player side
-			--group.hidden = false											--unhide group
-		--elseif flight[f].task == "Refueling" then											--flight is a tanker on player side
-			--group.hidden = false											--unhide group
-		--end
-	elseif camp.client and flight[f].IdClient and camp.client[flight[f].IdClient].side == sideName then							--player side										
+	elseif camp.client and flight[f].IdClient and camp.client[flight[f].IdClient].side == sideName then	--player side
 		group.hidden = false											--unhide group
 	end
 	return group, type_withData
@@ -3435,354 +3423,374 @@ end
 -- Code d'origine inchangé (décalé de 4 tabulations vers la gauche). Les paramètres sont les variables de la boucle / du vol utilisées.
 -- Rend : cv_nbPlanetDeck, start_time, tempDeckPlace
 local function FlightGroupAndSpawn(flight, f, p, role, addMessageForGroup, baseIsCarrier, baseIsFARP, carrierPlayer, cv_deckReservations, cv_nbPlaneSixPack, cv_nbPlanetDeck, cv_testSixPack, departure_time, farp_MorePlace, findDeckSlot, group, groupName, isHumain, limitedParkTiming, parkSarAirBase, pn, start_time, tempDeckPlace, testDeckPlace, waypoints)
-flight[f].groupName = groupName
+	flight[f].groupName = groupName
 
 
 
 
 
--- modification M31 	Remove all static aircraft from the deck
-if  mission_ini.CV_CleanDeck == true and string.find(flight[f].base,"CV") then
-	DeleteStaticOnCV(flight[f].base)
-end
-
-if not Data_configuration.SC_SpawnOn[flight[f].type] then Data_configuration.SC_SpawnOn[flight[f].type] = "deck" end
-
-local spawnDeck = true
-local spawnAir = false
-local spawnCata = false
-
-if baseIsCarrier and not isHumain then
-	if Data_configuration.SC_SpawnOn[flight[f].type] == "catapult" then
-		spawnDeck = false
-		spawnCata = true
-	elseif Data_configuration.SC_SpawnOn[flight[f].type] == "air" then
-		spawnDeck = false
-		spawnAir = true
+	-- modification M31 	Remove all static aircraft from the deck
+	if  mission_ini.CV_CleanDeck == true and string.find(flight[f].base,"CV") then
+		DeleteStaticOnCV(flight[f].base)
 	end
-end
 
+	if not Data_configuration.SC_SpawnOn[flight[f].type] then Data_configuration.SC_SpawnOn[flight[f].type] = "deck" end
 
+	local spawnDeck = true
+	local spawnAir = false
+	local spawnCata = false
+	local lateOnDeck = false			--true : le premier creneau libre sur le pont est trop tardif pour ce vol IA, il part en vol
+	local maxDeckDelay = 300			--s : retard maximum accepte au waypoint 2 a cause de la file d'attente du pont
 
-
---||||||| INFORMATIOn TUTORIAL TUTORIEL
-
---||||||| uncontrolled necessite START + a_set_ai_task
---||||||| lateActivation necessite a_activate_group (par seconde ou flag) 
-
-
-
-
---||||||| START seulement utile au sol
---||||||| uncontrolled : SOL :permet d'utiliser (START + a_set_ai_task) au SOL
-
---||||||| lateActivation : SOL + VOL + a_activate_group (invisible avant cela)
-
---|||||||  lateActivation : utile avec apparition joueur décalé sur PA (lié à activeGroup ou ai start?)
-
---||||||| conclusion:
---|||||||  SOL decale et visible : uncontrolled + (START + a_set_ai_task)
---|||||||  SOL decale 			 : lateActivation + a_activate_group
-
---|||||||  VOL decale			: ["start_time"] = 60, + ETA = 60 etc
---|||||||  VOL decale			: lateActivation + a_activate_group
-
---|||||||  VOL sur TRIGGER: lateActivation + triggerActiveGroup
-
---||||||| CV
---||||||| uncontrolled
---||||||| lateActivation
---||||||| a_activate_group (fait apparaitre l'avion sans pilote)
---||||||| (START + a_set_ai_task) (pilote + demarrage)
-
-
-
-
-dbg("")
-dbg("AtoFP FirstMsg " .. groupName)
-
-if (not start_time or start_time == nil or start_time == "") and departure_time ~= "" then
-	start_time = departure_time
-end
-
-local activate_time = start_time
-local flagInsertSixpack  = false
-
---limitedParkTiming RAPPEL concerne: CV LHA FARP et Petite BASE, si le nombre de place est superieur à db_airbases.LimitedParkNb				
------ late groups spawn uncontrolled at mission start -----
-if (( flight[f].task ~= "Intercept" and flight[f].task ~= "SAR") or limitedParkTiming ) and waypoints[1]["type"] ~= "Turning Point" then	--group launches after mission start																	-- calcul le nombre de flight dans un Package, en comptant ceux des Roles				
-	dbg("AtoFP passe AA limitedParkTiming "..tostring(limitedParkTiming))
-
-	if baseIsCarrier then			--for groups on aircraft carriers
-		dbg("AtoFP passe BB unitname+FARP "..group['route']['points'][1]["ETA"].." Multi.NbGroup?: "..tostring(Multi.NbGroup).." MultiPlayer.pack_n[p?: ".. tostring(camp.MultiPlayer.pack_n[p]) )
-
-		cv_nbPlaneSixPack[flight[f].base] = cv_nbPlaneSixPack[flight[f].base] or 0
-
-		--permet de spawner les avions avant qu'ils ne démarrent
-		if start_time - 120	> (mission_ini.startup_time_player + 600) then
-			activate_time = start_time - 120
+	if baseIsCarrier and not isHumain then
+		if Data_configuration.SC_SpawnOn[flight[f].type] == "catapult" then
+			spawnDeck = false
+			spawnCata = true
+		elseif Data_configuration.SC_SpawnOn[flight[f].type] == "air" then
+			spawnDeck = false
+			spawnAir = true
 		end
-
-		if SinglePlayer then
-			dbg("AtoFP passe CC SinglePlayer "..tostring(waypoints[1]["type"]))
+	end
 
 
-			-- = = = SixPack = = = = - = - = - = -- = - = - = - = - = - = - = - = - = - = -- = - =
 
-			--construit une table que l'on triera plus tard pour decider qui a le droit d etre sur le sixpack et ne pas gener les autres
-			-- if group['route']['points'][1].ETA < (mission_ini.startup_time_player + 200) and waypoints[1]["action"] ~= "Turning Point" and not spawnAir and not spawnCata then
-				-- and flight[f].type ~= "E-2C" and flight[f].type ~= "S-3B Tanker"
-			if group['route']['points'][1].ETA < (mission_ini.startup_time_player + 600) and waypoints[1]["action"] ~= "Turning Point" and not spawnAir and not spawnCata then
-				dbg("AtoFP passe DD -- == SixPack == -- ")
 
-				cv_deckReservations[flight[f].base] = cv_deckReservations[flight[f].base] or {}
+	--||||||| INFORMATIOn TUTORIAL TUTORIEL
 
-				local isProcessed = false
-				--sur le porte avion du joueur
-				if carrierPlayer.carrierName and carrierPlayer.carrierName == flight[f].base then
-					dbg("AtoFP passe 6p B "..tostring(carrierPlayer.packN).." ==? p: "..p)
-					
-					if carrierPlayer.packN == p then
-						dbg("AtoFP passe 6p C ")
+	--||||||| uncontrolled necessite START + a_set_ai_task
+	--||||||| lateActivation necessite a_activate_group (par seconde ou flag) 
+
+
+
+
+	--||||||| START seulement utile au sol
+	--||||||| uncontrolled : SOL :permet d'utiliser (START + a_set_ai_task) au SOL
+
+	--||||||| lateActivation : SOL + VOL + a_activate_group (invisible avant cela)
+
+	--|||||||  lateActivation : utile avec apparition joueur décalé sur PA (lié à activeGroup ou ai start?)
+
+	--||||||| conclusion:
+	--|||||||  SOL decale et visible : uncontrolled + (START + a_set_ai_task)
+	--|||||||  SOL decale 			 : lateActivation + a_activate_group
+
+	--|||||||  VOL decale			: ["start_time"] = 60, + ETA = 60 etc
+	--|||||||  VOL decale			: lateActivation + a_activate_group
+
+	--|||||||  VOL sur TRIGGER: lateActivation + triggerActiveGroup
+
+	--||||||| CV
+	--||||||| uncontrolled
+	--||||||| lateActivation
+	--||||||| a_activate_group (fait apparaitre l'avion sans pilote)
+	--||||||| (START + a_set_ai_task) (pilote + demarrage)
+
+
+
+
+	dbg("")
+	dbg("AtoFP FirstMsg " .. groupName)
+
+	if (not start_time or start_time == nil or start_time == "") and departure_time ~= "" then
+		start_time = departure_time
+	end
+
+	local activate_time = start_time
+	local flagInsertSixpack  = false
+
+	--limitedParkTiming RAPPEL concerne: CV LHA FARP et Petite BASE, si le nombre de place est superieur à db_airbases.LimitedParkNb				
+	----- late groups spawn uncontrolled at mission start -----
+	if (( flight[f].task ~= "Intercept" and flight[f].task ~= "SAR") or limitedParkTiming ) and waypoints[1]["type"] ~= "Turning Point" then	--group launches after mission start																	-- calcul le nombre de flight dans un Package, en comptant ceux des Roles				
+		dbg("AtoFP passe AA limitedParkTiming "..tostring(limitedParkTiming))
+
+		if baseIsCarrier then			--for groups on aircraft carriers
+			dbg("AtoFP passe BB unitname+FARP "..group['route']['points'][1]["ETA"].." Multi.NbGroup?: "..tostring(Multi.NbGroup).." MultiPlayer.pack_n[p?: ".. tostring(camp.MultiPlayer.pack_n[p]) )
+
+			cv_nbPlaneSixPack[flight[f].base] = cv_nbPlaneSixPack[flight[f].base] or 0
+
+			--permet de spawner les avions avant qu'ils ne démarrent
+			if start_time - 120	> (mission_ini.startup_time_player + 600) then
+				activate_time = start_time - 120
+			end
+
+			if SinglePlayer then
+				dbg("AtoFP passe CC SinglePlayer "..tostring(waypoints[1]["type"]))
+
+
+				-- = = = SixPack = = = = - = - = - = -- = - = - = - = - = - = - = - = - = - = -- = - =
+
+				--construit une table que l'on triera plus tard pour decider qui a le droit d etre sur le sixpack et ne pas gener les autres
+				-- if group['route']['points'][1].ETA < (mission_ini.startup_time_player + 200) and waypoints[1]["action"] ~= "Turning Point" and not spawnAir and not spawnCata then
+					-- and flight[f].type ~= "E-2C" and flight[f].type ~= "S-3B Tanker"
+				if group['route']['points'][1].ETA < (mission_ini.startup_time_player + 600) and waypoints[1]["action"] ~= "Turning Point" and not spawnAir and not spawnCata then
+					dbg("AtoFP passe DD -- == SixPack == -- ")
+
+					cv_deckReservations[flight[f].base] = cv_deckReservations[flight[f].base] or {}
+
+					local isProcessed = false
+					--sur le porte avion du joueur
+					if carrierPlayer.carrierName and carrierPlayer.carrierName == flight[f].base then
+						dbg("AtoFP passe 6p B "..tostring(carrierPlayer.packN).." ==? p: "..p)
 						
-						-- if role ~= "main" and (cv_nbPlaneSixPack[flight[f].base] + flight[f].number <= 4) then
-						-- if not flight[f].player and (cv_nbPlaneSixPack[flight[f].base] + flight[f].number <= 4) then
-						if not flight[f].player and flight[f].number == 4 and cv_nbPlaneSixPack[flight[f].base] < 4 then
-							dbg("AtoFP passe 6p D ")
+						if carrierPlayer.packN == p then
+							dbg("AtoFP passe 6p C ")
 							
-							-- local placeTiming = 75 * flight[f].number
+							-- if role ~= "main" and (cv_nbPlaneSixPack[flight[f].base] + flight[f].number <= 4) then
+							-- if not flight[f].player and (cv_nbPlaneSixPack[flight[f].base] + flight[f].number <= 4) then
+							if not flight[f].player and flight[f].number == 4 and cv_nbPlaneSixPack[flight[f].base] < 4 then
+								dbg("AtoFP passe 6p D ")
+								
+								-- local placeTiming = 75 * flight[f].number
 
-							-- cv_deckReservations[flight[f].base][placeTiming] = {
-							-- 	groupName = group.name,
-							-- 	number = flight[f].number,
-							-- 	type = flight[f].type,
-							-- 	isHumain = isHumain
-							-- }
+								-- cv_deckReservations[flight[f].base][placeTiming] = {
+								-- 	groupName = group.name,
+								-- 	number = flight[f].number,
+								-- 	type = flight[f].type,
+								-- 	isHumain = isHumain
+								-- }
 
-							local taxiTimePerPlane = 75
-							if string.find(flight[f].type, "F-14") then taxiTimePerPlane = 110 end
-							local duration = (flight[f].number * taxiTimePerPlane) + 120  --120 s necessaire pour le demarrage avant le taxiage
+								local taxiTimePerPlane = 75
+								if string.find(flight[f].type, "F-14") then taxiTimePerPlane = 110 end
+								local duration = (flight[f].number * taxiTimePerPlane) + 120  --120 s necessaire pour le demarrage avant le taxiage
 
+
+								table.insert(cv_deckReservations[flight[f].base],{
+									start = 0,
+									finish = duration,
+									groupName = group.name
+								})
+
+								start_time = 0
+								group.start_time = 0
+								waypoints[1].ETA = 0
+								cv_nbPlanetDeck = cv_nbPlanetDeck + flight[f].number
+								cv_nbPlaneSixPack[flight[f].base] = cv_nbPlaneSixPack[flight[f].base] + flight[f].number
+
+								flagInsertSixpack = true
+								isProcessed = true
+								spawnDeck = true
+							end
+
+							if flight[f].player and not flagInsertSixpack then
+								dbg("AtoFP passe 6p E ")
+								
+								-- cv_deckReservations déjà reservé en amont de ce script
+
+								start_time = 5 --information courcircuité plus tard pour PlacePA et etiquette
+								-- pour un group player, pas de activate_time, le joueur ne peut pas spawner
+								-- pour un group player, pas de lateActivation, le joueur ne peut pas spawner
+								
+								group.start_time = 5
+								waypoints[1].ETA = 5
+								cv_nbPlanetDeck = cv_nbPlanetDeck + flight[f].number
+								isProcessed = true
+								spawnDeck = true
+
+								local message = ""
+								if mission_ini.startup_time_player - 300 > 0 then
+									message = "Your group is due to depart in 5 minutes"
+									addMessageForGroup(group.name, mission_ini.startup_time_player - 300, message)
+								end
+								message = "Your taxiing slot is now"
+								addMessageForGroup(group.name, mission_ini.startup_time_player, message)
+							
+							end
+						end
+					end
+
+					if not isProcessed then
+						if debugStart then AtoFP.debugTxt_AtoFP = AtoFP.debugTxt_AtoFP.."\nAtoFP passe 6p F (hors sixpack)" end
+
+						local taxiTimePerPlane = 75
+						if string.find(flight[f].type, "F-14") then taxiTimePerPlane = 110 end
+						local duration = flight[f].number * taxiTimePerPlane
+
+						local placeTiming = findDeckSlot(flight[f].base, duration)
+
+						--le creneau est-il trop tardif ? on compare l'arrivee reelle au waypoint 2 avec l'heure prevue (ATO_Timing.lua)
+						--le creneau du joueur n'est jamais touche : c'est l'IA en retard qui part en vol, a son heure prevue
+						if placeTiming and not isHumain and waypoints[2] and waypoints[2].ETA and waypoints[2].speed and waypoints[2].speed > 0 then
+							local arrivalWp2 = placeTiming + duration + GetDistance(waypoints[1], waypoints[2]) / waypoints[2].speed
+							if arrivalWp2 > waypoints[2].ETA + maxDeckDelay then
+								lateOnDeck = true
+								dbg("AtoFP pont trop tard "..groupName.." creneau: "..placeTiming.." arrivee wp2: "..math.floor(arrivalWp2).." prevue: "..math.floor(waypoints[2].ETA).." -> spawn en vol")
+							end
+						end
+
+						if placeTiming and not lateOnDeck then
 
 							table.insert(cv_deckReservations[flight[f].base],{
-								start = 0,
-								finish = duration,
+								start = placeTiming,
+								finish = placeTiming + duration,
 								groupName = group.name
 							})
 
-							start_time = 0
-							group.start_time = 0
-							waypoints[1].ETA = 0
-							cv_nbPlanetDeck = cv_nbPlanetDeck + flight[f].number
-							cv_nbPlaneSixPack[flight[f].base] = cv_nbPlaneSixPack[flight[f].base] + flight[f].number
+							start_time = placeTiming - 120 --120 s necessaire pour le demarrage avant le taxiage
+							activate_time = 10
 
-							flagInsertSixpack = true
-							isProcessed = true
-							spawnDeck = true
-						end
-
-						if flight[f].player and not flagInsertSixpack then
-							dbg("AtoFP passe 6p E ")
-							
-							-- cv_deckReservations déjà reservé en amont de ce script
-
-							start_time = 5 --information courcircuité plus tard pour PlacePA et etiquette
-							-- pour un group player, pas de activate_time, le joueur ne peut pas spawner
-							-- pour un group player, pas de lateActivation, le joueur ne peut pas spawner
-							
-							group.start_time = 5
-							waypoints[1].ETA = 5
-							cv_nbPlanetDeck = cv_nbPlanetDeck + flight[f].number
-							isProcessed = true
 							spawnDeck = true
 
-							local message = ""
-							if mission_ini.startup_time_player - 300 > 0 then
-								message = "Your group is due to depart in 5 minutes"
-								addMessageForGroup(group.name, mission_ini.startup_time_player - 300, message)
-							end
-							message = "Your taxiing slot is now"
-							addMessageForGroup(group.name, mission_ini.startup_time_player, message)
-						
+							cv_nbPlanetDeck = cv_nbPlanetDeck + flight[f].number
+
 						end
 					end
 				end
 
-				if not isProcessed then
-					if debugStart then AtoFP.debugTxt_AtoFP = AtoFP.debugTxt_AtoFP.."\nAtoFP passe 6p F (hors sixpack)" end
+				if lateOnDeck then
+					--IA en retard sur le pont (porte-avions du joueur ou autre) : apparition en vol a l'heure prevue
+					local infoFrom =  " creneau de pont trop tardif "..debug.getinfo(1).currentline
+					local airSpawnTIme = math.max(waypoints[1]["etaSpawn"] or waypoints[1]["ETA"], 1)
+					spawnOn( "air", waypoints, group, pn, airSpawnTIme, infoFrom, flight, f, role)
+					start_time = airSpawnTIme
 
-					local taxiTimePerPlane = 75
-					if string.find(flight[f].type, "F-14") then taxiTimePerPlane = 110 end
-					local duration = flight[f].number * taxiTimePerPlane
+				elseif carrierPlayer.carrierName and carrierPlayer.carrierName == flight[f].base then
+				-- if carrierPlayer.carrierName and carrierPlayer.carrierName == flight[f].base and flight[f].task ~= "AWACS" and flight[f].task ~= "Refueling" then					--for flights in player's package and package does not cover a station and flight[f].task ~= "CAP"
+					dbg("AtoFP passe DD1 carrierName == base start_time: "..tostring(start_time))
 
-					local placeTiming = findDeckSlot(flight[f].base, duration)
 
-					if placeTiming then
+					--les Planes qui genent le taxiing spawn selon conf_mod
+					if not spawnDeck then
+						dbg("AtoFP passe DD2 ")
+						local bugFrom =  ""..debug.getinfo(1).currentline
+						-- = SixPack =
+						spawnOn(Data_configuration.SC_SpawnOn[flight[f].type], waypoints, group, pn, start_time, bugFrom, flight, f, role)
+					end
 
-						table.insert(cv_deckReservations[flight[f].base],{
-							start = placeTiming,
-							finish = placeTiming + duration,
-							groupName = group.name
-						})
+				-- Spawn en VOL tous les avions du debut de mission qui n'ont pas eu de place
+				elseif (group['route']['points'][1].ETA <= mission_ini.startup_time_player + 600) and db_airbases[flight[f].base].LimitedParkNb then																	
+					dbg("AtoFP passe FFa ETA mission_ini.startup_time_player + 600 & LimitedParkNb NbPlanetDeck: "..cv_nbPlanetDeck)
 
-						start_time = placeTiming - 120 --120 s necessaire pour le demarrage avant le taxiage
-						activate_time = 10
+					if not flagInsertSixpack and flight[f].number + cv_nbPlanetDeck >= db_airbases[flight[f].base].LimitedParkNb then										-- on ne dépasse pas le nb max de spawn sur le CV 
+						dbg("AtoFP passe FFb  NbPlanetDeck >= LimitedParkNb")
 
-						spawnDeck = true
-
-						cv_nbPlanetDeck = cv_nbPlanetDeck + flight[f].number
-
+						local infoFrom =  " NbPlanetDeck >= db_airbases[flight[f].base].LimitedParkNb "..debug.getinfo(1).currentline
+						local airSpawnTIme = waypoints[1]["etaSpawn"]
+						spawnOn( "air", waypoints, group, pn, airSpawnTIme, infoFrom, flight, f, role)
 					end
 				end
-			end
 
-			if carrierPlayer.carrierName and carrierPlayer.carrierName == flight[f].base then
-			-- if carrierPlayer.carrierName and carrierPlayer.carrierName == flight[f].base and flight[f].task ~= "AWACS" and flight[f].task ~= "Refueling" then					--for flights in player's package and package does not cover a station and flight[f].task ~= "CAP"
-				dbg("AtoFP passe DD1 carrierName == base start_time: "..tostring(start_time))
+				--TODO, c'est utile ça?
+				-- if limitedParkTiming or db_airbases[flight[f].base].BaseAirStart then
+				if db_airbases[flight[f].base].BaseAirStart and not lateOnDeck then
+					dbg("AtoFP passe LLLa BaseAirStart ")
+					local infoFrom =  " limitedParkTiming or BaseAirStart "..debug.getinfo(1).currentline
 
-
-				--les Planes qui genent le taxiing spawn selon conf_mod
-				if not spawnDeck then
-					dbg("AtoFP passe DD2 ")
-					local bugFrom =  ""..debug.getinfo(1).currentline
-					-- = SixPack =
-					spawnOn(Data_configuration.SC_SpawnOn[flight[f].type], waypoints, group, pn, start_time, bugFrom, flight, f, role)
-				end
-
-			-- Spawn en VOL tous les avions du debut de mission qui n'ont pas eu de place
-			elseif (group['route']['points'][1].ETA <= mission_ini.startup_time_player + 600) and db_airbases[flight[f].base].LimitedParkNb then																	
-				dbg("AtoFP passe FFa ETA mission_ini.startup_time_player + 600 & LimitedParkNb NbPlanetDeck: "..cv_nbPlanetDeck)
-
-				if not flagInsertSixpack and flight[f].number + cv_nbPlanetDeck >= db_airbases[flight[f].base].LimitedParkNb then										-- on ne dépasse pas le nb max de spawn sur le CV 
-					dbg("AtoFP passe FFb  NbPlanetDeck >= LimitedParkNb")
-
-					local infoFrom =  " NbPlanetDeck >= db_airbases[flight[f].base].LimitedParkNb "..debug.getinfo(1).currentline
 					local airSpawnTIme = waypoints[1]["etaSpawn"]
 					spawnOn( "air", waypoints, group, pn, airSpawnTIme, infoFrom, flight, f, role)
-				end
-			end
+					--TODO vérifier si c'est utile:
+					modify_Activate_GroupTime(group, airSpawnTIme - 1, debug.getinfo(1).currentline)
 
-			--TODO, c'est utile ça?
-			-- if limitedParkTiming or db_airbases[flight[f].base].BaseAirStart then
-			if db_airbases[flight[f].base].BaseAirStart then
-				dbg("AtoFP passe LLLa BaseAirStart ")
-				local infoFrom =  " limitedParkTiming or BaseAirStart "..debug.getinfo(1).currentline
-
-				local airSpawnTIme = waypoints[1]["etaSpawn"]
-				spawnOn( "air", waypoints, group, pn, airSpawnTIme, infoFrom, flight, f, role)
-				--TODO vérifier si c'est utile:
-				modify_Activate_GroupTime(group, airSpawnTIme - 1, debug.getinfo(1).currentline)
-
-			end
-
-			--au final, Start+Activate si le flight ne spawn sur le deck
-			--***********************************INSCRIPT CORRECT DANS LA MISSION***********************************
-			--***********************************INSCRIPT CORRECT DANS LA MISSION***********************************
-			--***********************************INSCRIPT CORRECT DANS LA MISSION***********************************
-			if waypoints[1]["action"] ~= "Turning Point" and not flagInsertSixpack and not isHumain then
-
-				if not activate_time then
-					AddLog("AtoFP not activate_time A")
-				end
-				group.start_time = start_time
-				waypoints[1].ETA = start_time
-				activate_group_time_after(group, activate_time, debug.getinfo(1).currentline )	-- = - = - = - = -- = - = - = - = - = - = - = - = - = - = --															
-				start_Set_Ai_Task(group, start_time, nil, debug.getinfo(1).currentline)			-- = - = - = - = -- = - = - = - = - = - = - = - = - = - = --
-
-				dbg("AtoFP spawnDECK + not flagInsertSixpack and not isHumain : activate_group_time_after() + start_Set_Ai_Task start_time: "..tostring(start_time))
-
-			end
-			--***********************************INSCRIPT CORRECT DANS LA MISSION***********************************
-			--***********************************INSCRIPT CORRECT DANS LA MISSION***********************************
-			--***********************************INSCRIPT CORRECT DANS LA MISSION***********************************
-
-		-- elseif (Multi.NbGroup >= 1 and not camp.MultiPlayer.pack_n[p]) or SingleWithDServerAiAir then
-		elseif (Multi.NbGroup >= 1 and not camp.MultiPlayer.pack_n[p])then	--en multiplayer: aucun décalage sur le pont, puisque tous les IA commencent en vol								
-			dbg("AtoFP passe GG Multi.NbGroup >= 1")
-
-
-			if not farp_MorePlace then
-				--les Planes qui genent le taxiing spawn selon conf_mod
-				if not spawnDeck or baseIsFARP then
-					--= SixPack =
-					local bugFrom =  " not SpawnDeck "..debug.getinfo(1).currentline
-					spawnOn(Data_configuration.SC_SpawnOn[flight[f].type], waypoints, group, pn, start_time + 30, bugFrom, flight, f, role)
-					if flagInsertSixpack then																			--si le vol postulait pour le sixpack, on le supprime de la table
-						table.remove(cv_testSixPack[flight[f].base])
-						flagInsertSixpack  = false
-						for forTiming, value in pairs(cv_deckReservations[flight[f].base]) do
-							if value == group.name then
-								cv_deckReservations[flight[f].base][value] = nil
-							end
-						end
-					end
 				end
 
 				--au final, Start+Activate si le flight ne spawn sur le deck
-				if waypoints[1]["action"] ~= "Turning Point" then
-					-- group['lateActivation'] = true	 --sera fait dans activate_group_time_after()
-					-- group['uncontrolled'] = true		--sera fait dans start_Set_Ai_Task()
+				--***********************************INSCRIPT CORRECT DANS LA MISSION***********************************
+				--***********************************INSCRIPT CORRECT DANS LA MISSION***********************************
+				--***********************************INSCRIPT CORRECT DANS LA MISSION***********************************
+				if waypoints[1]["action"] ~= "Turning Point" and not flagInsertSixpack and not isHumain then
+
+					if not activate_time then
+						AddLog("AtoFP not activate_time A")
+					end
+					group.start_time = start_time
+					waypoints[1].ETA = start_time
 					activate_group_time_after(group, activate_time, debug.getinfo(1).currentline )	-- = - = - = - = -- = - = - = - = - = - = - = - = - = - = --															
+					start_Set_Ai_Task(group, start_time, nil, debug.getinfo(1).currentline)			-- = - = - = - = -- = - = - = - = - = - = - = - = - = - = --
+
+					dbg("AtoFP spawnDECK + not flagInsertSixpack and not isHumain : activate_group_time_after() + start_Set_Ai_Task start_time: "..tostring(start_time))
+
+				end
+				--***********************************INSCRIPT CORRECT DANS LA MISSION***********************************
+				--***********************************INSCRIPT CORRECT DANS LA MISSION***********************************
+				--***********************************INSCRIPT CORRECT DANS LA MISSION***********************************
+
+			-- elseif (Multi.NbGroup >= 1 and not camp.MultiPlayer.pack_n[p]) or SingleWithDServerAiAir then
+			elseif (Multi.NbGroup >= 1 and not camp.MultiPlayer.pack_n[p])then	--en multiplayer: aucun décalage sur le pont, puisque tous les IA commencent en vol								
+				dbg("AtoFP passe GG Multi.NbGroup >= 1")
+
+
+				if not farp_MorePlace then
+					--les Planes qui genent le taxiing spawn selon conf_mod
+					if not spawnDeck or baseIsFARP then
+						--= SixPack =
+						local bugFrom =  " not SpawnDeck "..debug.getinfo(1).currentline
+						spawnOn(Data_configuration.SC_SpawnOn[flight[f].type], waypoints, group, pn, start_time + 30, bugFrom, flight, f, role)
+						if flagInsertSixpack then																		--si le vol postulait pour le sixpack, on le supprime de la table
+							table.remove(cv_testSixPack[flight[f].base])
+							flagInsertSixpack  = false
+							for forTiming, value in pairs(cv_deckReservations[flight[f].base]) do
+								if value == group.name then
+									cv_deckReservations[flight[f].base][value] = nil
+								end
+							end
+						end
+					end
+
+					--au final, Start+Activate si le flight ne spawn sur le deck
+					if waypoints[1]["action"] ~= "Turning Point" then
+						-- group['lateActivation'] = true	 --sera fait dans activate_group_time_after()
+						-- group['uncontrolled'] = true		--sera fait dans start_Set_Ai_Task()
+						activate_group_time_after(group, activate_time, debug.getinfo(1).currentline )	-- = - = - = - = -- = - = - = - = - = - = - = - = - = - = --															
+						start_Set_Ai_Task(group, start_time, nil,  debug.getinfo(1).currentline)			-- = - = - = - = -- = - = - = - = - = - = - = - = - = - = --
+						dbg("AtoFP spawnDECK + activate_group_time_after() + start_Set_Ai_Task start_time: "..tostring(start_time))
+					end
+				end
+			end
+
+
+			--permet de faire apparaitre sur CV des planes qui decolleront plus tard, mais qui ont de la place pour apparaitre sur le pont des le début de mission
+			--cela habille et occupe le  pont
+			-- la decision sera prise en bas, en parsant le tableau testDeckPlace
+			-- if group['route']['points'][1]["type"] ~= "Turning Point" and not flagInsertSixpack and not SingleWithDServerAiAir then
+			if group['route']['points'][1]["type"] ~= "Turning Point" and not flagInsertSixpack then
+				
+				dbg("AtoFP passe GGa table.insert(testDeckPlace |start_time: "..tostring(start_time))
+
+				tempDeckPlace = {
+					-- time = group['route']['points'][1].ETA ,
+					time = start_time,
+					groupName = group.name,
+					number = flight[f].number,
+					LimitedParkNb = db_airbases[flight[f].base].LimitedParkNb,
+					isHumain = isHumain,
+					}
+
+				-- flagInsertSixpack  = true
+				if not testDeckPlace[flight[f].base] then testDeckPlace[flight[f].base] = {} end
+				table.insert(testDeckPlace[flight[f].base], tempDeckPlace)
+			end
+
+		------------------	
+		--SUR PISTE DUR---
+		------------------	
+		elseif (flight[f].task ~= "Intercept" and flight[f].task ~= "SAR" and not parkSarAirBase[flight[f].base]) then
+			dbg("AtoFP passe II SUR PISTE DUR")
+
+			if not isHumain then
+				if limitedParkTiming or db_airbases[flight[f].base].BaseAirStart then
+					group['lateActivation'] = true
+					group['uncontrolled'] = false
+					dbg("AtoFP passe LLLb limitedParkTiming OR BaseAirStart ")
+					local infoFrom =  " limitedParkTiming or BaseAirStart "..debug.getinfo(1).currentline
+					local airSpawnTIme = waypoints[1]["etaSpawn"] or waypoints[1]["ETA"]
+					spawnOn( "air", waypoints, group, pn, airSpawnTIme, infoFrom, flight, f, role)
+					--TODO vérifier si c'est utile:
+					modify_Activate_GroupTime(group, airSpawnTIme - 1, debug.getinfo(1).currentline)
+
+
+				elseif group.route.points[1].action ~= "Turning Point" then
+
+					group['lateActivation'] = false
+
 					start_Set_Ai_Task(group, start_time, nil,  debug.getinfo(1).currentline)			-- = - = - = - = -- = - = - = - = - = - = - = - = - = - = --
-					dbg("AtoFP spawnDECK + activate_group_time_after() + start_Set_Ai_Task start_time: "..tostring(start_time))
+					dbg("AtoFP arg_group['uncontrolled']: "..tostring(group['uncontrolled']))
 				end
 			end
 		end
 
-
-		--permet de faire apparaitre sur CV des planes qui decolleront plus tard, mais qui ont de la place pour apparaitre sur le pont des le début de mission
-		--cela habille et occupe le  pont
-		-- la decision sera prise en bas, en parsant le tableau testDeckPlace
-		-- if group['route']['points'][1]["type"] ~= "Turning Point" and not flagInsertSixpack and not SingleWithDServerAiAir then
-		if group['route']['points'][1]["type"] ~= "Turning Point" and not flagInsertSixpack then
-			
-			dbg("AtoFP passe GGa table.insert(testDeckPlace |start_time: "..tostring(start_time))
-
-			tempDeckPlace = {
-				-- time = group['route']['points'][1].ETA ,
-				time = start_time,
-				groupName = group.name,
-				number = flight[f].number,
-				LimitedParkNb = db_airbases[flight[f].base].LimitedParkNb,
-				isHumain = isHumain,
-				}
-
-			-- flagInsertSixpack  = true
-			if not testDeckPlace[flight[f].base] then testDeckPlace[flight[f].base] = {} end
-			table.insert(testDeckPlace[flight[f].base], tempDeckPlace)
-		end
-
-	------------------	
-	--SUR PISTE DUR---
-	------------------	
-	elseif (flight[f].task ~= "Intercept" and flight[f].task ~= "SAR" and not parkSarAirBase[flight[f].base]) then
-		dbg("AtoFP passe II SUR PISTE DUR")
-
-		if not isHumain then
-			if limitedParkTiming or db_airbases[flight[f].base].BaseAirStart then
-				group['lateActivation'] = true
-				group['uncontrolled'] = false
-				dbg("AtoFP passe LLLb limitedParkTiming OR BaseAirStart ")
-				local infoFrom =  " limitedParkTiming or BaseAirStart "..debug.getinfo(1).currentline
-				local airSpawnTIme = waypoints[1]["etaSpawn"] or waypoints[1]["ETA"]
-				spawnOn( "air", waypoints, group, pn, airSpawnTIme, infoFrom, flight, f, role)
-				--TODO vérifier si c'est utile:
-				modify_Activate_GroupTime(group, airSpawnTIme - 1, debug.getinfo(1).currentline)
-
-
-			elseif group.route.points[1].action ~= "Turning Point" then
-
-				group['lateActivation'] = false
-
-				start_Set_Ai_Task(group, start_time, nil,  debug.getinfo(1).currentline)			-- = - = - = - = -- = - = - = - = - = - = - = - = - = - = --
-				dbg("AtoFP arg_group['uncontrolled']: "..tostring(group['uncontrolled']))
-			end
-		end
 	end
+	return cv_nbPlanetDeck, start_time, tempDeckPlace
+end
 
-end
-return cv_nbPlanetDeck, start_time, tempDeckPlace
-end
 
 
 --= = = = = = = =  = = = = = = = = = =  = = = = = = = = = =  ==  = = =
@@ -4661,6 +4669,108 @@ end
 
 
 --= = = = = = = =  = = = = = = = = = =  = = = = = = = = = =  ==  = = =
+-- CSAR (IA) : nouveau WP2 "SAR Departure" près du WP1, avec Custom_Altitude puis Custom_SAR.
+-- Appelée au début de la phase I : la position et l'heure du WP1 sont alors définitives.
+local CSAR_DIST_WP2 = 700		-- m entre le WP1 et le nouveau WP2
+
+local function insertCsarWp2(flight, f, group, groupName)
+	local fl = flight[f]
+	local points = group.route.points
+	local wp1 = points[1]
+	local base = db_airbases[fl.base]
+
+	-- direction : le WP suivant ; s'il est collé au WP1, le premier WP assez loin ; sinon plein nord
+	local towards, step = { x = wp1.x + CSAR_DIST_WP2, y = wp1.y }, CSAR_DIST_WP2
+	if points[2] and GetDistance(wp1, points[2]) >= 200 then
+		towards = points[2]
+		step = math.min(CSAR_DIST_WP2, GetDistance(wp1, points[2]) / 2)
+	else
+		for n = 3, #points do
+			if GetDistance(wp1, points[n]) >= 2 * CSAR_DIST_WP2 then
+				towards = points[n]
+				break
+			end
+		end
+	end
+	local dist = GetDistance(wp1, towards)
+
+	local onGround = wp1["type"] ~= "Turning Point"
+	local speed = fl.loadout.vCruise or (points[2] and points[2].speed) or wp1.speed
+	local alt, altType = wp1.alt, wp1.alt_type
+	if onGround then
+		alt, altType = (base.elevation or 0) + 100, "BARO"
+	end
+
+	local eta = wp1.ETA + step / speed
+	if onGround then eta = eta + (wp1.baseStartup or 0) end
+	if points[2] and points[2].ETA and eta > points[2].ETA then eta = math.max(wp1.ETA, points[2].ETA) end
+
+	-- un WP est inséré en position 2 : les numéros de WP >= 2 utilisés par les tâches avancent de 1
+	for _, wp in ipairs(points) do
+		for _, task in ipairs(wp.task.params.tasks) do
+			local p = task.params
+			if p and p.stopCondition and p.stopCondition.lastWaypoint and p.stopCondition.lastWaypoint >= 2 then
+				p.stopCondition.lastWaypoint = p.stopCondition.lastWaypoint + 1
+			end
+			if p and p.action and p.action.id == "SwitchWaypoint" then
+				for _, key in ipairs({ "fromWaypointIndex", "goToWaypointIndex" }) do
+					if p.action.params[key] >= 2 then p.action.params[key] = p.action.params[key] + 1 end
+				end
+			end
+		end
+	end
+
+	local tasks = {}
+	table.insert(tasks, Task_Script(tasks, string.format("Custom_Altitude(%s, nil, %s)", quote(groupName), tostring(2)), "Custom_Altitude"))
+
+	-- Custom_SAR(grpname, airdrome, airdromeX, airdromeY, mgrsChute, speed, alt)
+	local alt_cruise = ((base.elevation or 0) + fl.target.z + 100) / 2
+	local command = string.format("Custom_SAR(%s, %s, %s, %s, %s, %s, %s)",
+		quote(groupName), quote(fl.base), quote(base.x), quote(base.y),
+		quote(fl.target_name), quote(fl.loadout.vCruise), quote(alt_cruise))
+	table.insert(tasks, Task_Script(tasks, command, "Custom_SAR"))
+
+	table.insert(points, 2, {
+		["name"] = "SAR Departure",
+		["briefing_name"] = "SAR Departure",
+		["type"] = "Turning Point",
+		["action"] = "Turning Point",
+		["x"] = wp1.x + (towards.x - wp1.x) * step / dist,
+		["y"] = wp1.y + (towards.y - wp1.y) * step / dist,
+		["alt"] = alt,
+		["alt_type"] = altType,
+		["speed"] = speed,
+		["speed_locked"] = true,
+		["ETA"] = eta,
+		["ETA_locked"] = false,
+		["formation_template"] = "",
+		["task"] = { ["id"] = "ComboTask", ["params"] = { ["tasks"] = tasks } },
+	})
+
+	if Debug and Debug.debug then
+		AddLog("AtoFP CSAR WP2 ajoute | " .. tostring(groupName) .. " | a " .. math.floor(step) .. " m du WP1 | " .. #points .. " waypoints")
+	end
+end
+
+-- en debug : chaque commande de waypoint du groupe doit compiler
+local function checkCommands(group)
+	if not (Debug and Debug.debug) then return end
+	for w, wp in ipairs(group.route.points) do
+		for _, task in ipairs(wp.task and wp.task.params and wp.task.params.tasks or {}) do
+			local a = task.params and task.params.action
+			local cmd = a and a.id == "Script" and a.params and a.params.command
+			if cmd then
+				local ok, err = loadstring(cmd)
+				if not ok then
+					AddLog("AtoFP commande invalide | " .. tostring(group.name) .. " | wp " .. w .. " | " .. tostring(err) .. " | " .. cmd)
+				end
+			end
+		end
+	end
+end
+
+
+--= = = = = = = =  = = = = = = = = = =  = = = = = = = = = =  ==  = = =
 -- Phase I : stations de déroutement (briefing joueur), puis insertion du groupe dans la mission (mission.coalition[camp].country[x].plane / helicopter).
 -- Code d'origine inchangé (décalé de 4 tabulations vers la gauche).
 -- flight, f, p, sideName = le vol traité ; group = son groupe ; groupRTB = groupe de retour (peut être vide)
@@ -4724,6 +4834,12 @@ if isHumain then
 end
 
 
+--CSAR IA : nouveau WP2 (avant les Custom_Altitude ci-dessous, qui utilisent les numéros de WP)
+if flight[f].task == "CSAR" and not isHumain then
+	insertCsarWp2(flight, f, group, groupName)
+end
+
+
 --ajoute ici les Custom_Altitude car les num de wpt ne change plus
 if is_helicopter and not flight[f].client and not flight[f].player then
 	for n = 2, #group.route.points do
@@ -4765,8 +4881,8 @@ if is_helicopter and not flight[f].client and not flight[f].player then
 						["id"] = "Script",
 						["params"] = {
 							["command"] = string.format(
-								"Custom_Altitude('%s', nil, %s)",
-								groupName,
+								"Custom_Altitude(%s, nil, %s)",
+								quote(groupName),
 								tostring(n or 0)
 							),
 						},
@@ -4915,6 +5031,8 @@ else
 		table.insert(mission.coalition[sideName].country[addKeyCoalition].helicopter.group, groupRTB)
 	end
 end
+checkCommands(group)
+if groupRTB.groupId then checkCommands(groupRTB) end
 end
 
 
@@ -5322,6 +5440,377 @@ if Multi.NbGroup >= 1 and not Debug.AfficheFlight then
 end
 end
 
+--= = = = = = = =  = = = = = = = = = =  = = = = = = = = = =  ==  = = =
+-- HELICOPTERES : altitudes selon le relief connu (LL_Positions : elevation / elevMax)
+--
+-- elevMax = relief maximum (m, arrondi au-dessus) dans les 3 km autour d'un point connu (fichier Active/LL_Positions.lua,
+-- rempli en jeu par DCE_RadioF10.lua et relu par DC_UpdateTargetlist.lua : LL_Positions est une globale).
+-- Ce bloc ne change AUCUNE fonction existante de ce fichier : il ajoute des "corrections apres coup" (voir les lignes
+-- AtoFP.xxx = WrapAfter(...) tout en bas). Pour revenir en arriere : supprimer ce bloc et remettre les lignes d'export d'origine.
+--
+--   Spawn en vol (AI)     : alt = ReliefAround(theatre, x, y, 1500) + ORBIT_MARGE (grille du theatre, UTIL_Relief.lua), BARO ;
+--                           meme valeur sur wp1 et sur les unites (pas d'etagement).
+--                           Grille absente / zone non scannee (nil) / relief + marge au-dessus du plafond du type :
+--                           pas de spawn en vol ici, le spawn est ramene au-dessus de sa base
+--                           (alt = relief de la base + ORBIT_MARGE) ; jamais d'altitude inventee.
+--   Orbite Assemble (heli): alt = elevMax du point de la base + ORBIT_MARGE, MSL (BARO), meme valeur sur le waypoint et sur la tache Orbit.
+--   wp1 des spawns en vol : Custom_Altitude('<groupName>', nil, 1), meme commande que sur les waypoints "Assemble".
+--   Journal               : erreurs seulement (relief illisible : une ligne par base ; objectif au-dessus du plafond du type).
+local ORBIT_MARGE = 150			-- m ajoutes au relief max (orbite Assemble et spawn en vol)
+local HELI_RAYON_GRILLE = 1500	-- m : rayon lu dans la grille de relief du theatre autour du spawn (UTIL_Relief.lua)
+
+local heliInfo = setmetatable({}, { __mode = "k" })		-- infos par vol (cle = flight[f]) : altitudes calculees, sources, pour le journal
+local heliObjLogged = {}								-- objectifs deja signales (un seul message par type + objectif)
+
+local function Pack(...)
+	return { n = select("#", ...), ... }
+end
+
+-- WrapAfter(fonction, correction) : appelle la fonction d'origine (memes arguments, memes valeurs rendues),
+-- puis correction(res, ...) avec res = valeurs rendues (res[1], res[2]...) et les memes arguments.
+local function WrapAfter(orig, post)
+	return function(...)
+		local res = Pack(orig(...))
+		post(res, ...)
+		return unpack(res, 1, res.n)
+	end
+end
+
+-- plafond provisoire par type (m, MSL) : SA342 2000, Mi-24 3000 ; autres types : hHover de UTIL_Data, sinon 1500 (valeur deja utilisee par PrepParking)
+local function HeliCeiling(typeName)
+	local t = tostring(typeName)
+	if string.find(t, "SA342", 1, true) then return 2000 end
+	if string.find(t, "Mi-24", 1, true) then return 3000 end
+	if IsHelicopter[typeName] and IsHelicopter[typeName].hHover then return IsHelicopter[typeName].hHover end
+	return 1500
+end
+
+local function HeliBaseIsCarrier(baseName)
+	local b = db_airbases[baseName]
+	if not b then return false end
+	return (b.unitname ~= nil) or (string.match(baseName, "CV") ~= nil) or (string.match(baseName, "LHA") ~= nil)
+end
+
+-- point connu (meme x, y entiers) dans LL_Positions, ou nil
+local function LL_Find(x, y)
+	if not LL_Positions or not x or not y then return nil end
+	local fx = math.floor(x)
+	local fy = math.floor(y)
+	local bucket = LL_Positions[math.abs(fx)]
+	if bucket then
+		for _, p in pairs(bucket) do
+			if p.x == fx and p.y == fy then return p end
+		end
+	end
+	return nil
+end
+
+-- relief de la base : elevMax de son point connu, sinon elevation de db_airbases ; rend valeur, texte de la source (ou nil)
+local function HeliBaseRelief(baseName)
+	local b = db_airbases[baseName]
+	if not b then return nil, "base inconnue" end
+	local p = LL_Find(b.x, b.y)
+	if p and p.elevMax then return p.elevMax, "elevMax base" end
+	if b.elevation then return b.elevation, "elevation db_airbases" end
+	return nil, "pas de donnee"
+end
+
+-- relief max (m) autour d'un point ; s'il est illisible, une seule alerte par base dans le bug log
+local reliefBaseLogged = {}
+local function heliReliefAround(baseName, x, y)
+	local relief, why = nil, "UTIL_Relief.lua non charge"
+	if ReliefAround then
+		relief, why = ReliefAround(camp.theatre, x, y, HELI_RAYON_GRILLE)
+	end
+	if not relief and not reliefBaseLogged[baseName] then
+		reliefBaseLogged[baseName] = true
+		AddLog("AtoFP HELI relief illisible pour un depart en vol pres de |" .. tostring(baseName) .. "| : " .. tostring(why))
+	end
+	return relief
+end
+
+-- Appelee par spawnOn (ATO_FP_40_Spawn.lua) : helico prevu au sol mais finalement mis en vol (parking plein, pont trop tard...).
+-- Le depart en vol est au-dessus de sa base : altitude = relief max autour + ORBIT_MARGE, en BARO.
+-- Relief inconnu ou trop haut pour ce type : on ne touche a rien (spawnOn garde son altitude habituelle).
+function AtoFP.HeliSpawnOnRelief(fl, waypoints)
+	local info = heliInfo[fl]
+	if info and info.spawnAlt then return end			-- deja calcule par HeliSpawnFix
+	if HeliBaseIsCarrier(fl.base) then return end		-- en mer : pas de relief
+
+	local relief = heliReliefAround(fl.base, waypoints[1]["x"], waypoints[1]["y"])
+	if not relief then return end
+
+	local ceiling = HeliCeiling(fl.type)
+	local alt = math.ceil(relief + ORBIT_MARGE)
+	if alt > ceiling then return end
+
+	if not info then
+		info = { ceiling = ceiling }
+		heliInfo[fl] = info
+	end
+	info.spawnAlt = alt
+	waypoints[1]["alt"] = alt
+	waypoints[1]["alt_type"] = "BARO"
+end
+
+-- Apres WpAttackPrep : altitude du Spawn en vol des helicopters IA (et du Departure qui le suit : meme altitude, meme type BARO)
+local function HeliSpawnFix(res, flight, f, role, altRole, is_helicopter, pn, w, waypoints)
+	if not is_helicopter then return end
+	local fl = flight[f]
+
+	-- Departure juste apres un spawn en vol : WpTypesSpeeds recopie l'altitude du spawn, mais WpAltitudeLand
+	-- marque tout Departure d'helico en RADIO (hauteur sol) : on lui redonne le meme type que le spawn (BARO)
+	if fl.route[w].id == "Departure" and w > 1 and heliInfo[fl] and heliInfo[fl].spawnAlt then
+		waypoints[w]["alt"] = waypoints[w - 1]["alt"]
+		waypoints[w]["alt_type"] = waypoints[w - 1]["alt_type"]
+		return
+	end
+
+	if fl.route[w].id ~= "Spawn" or w ~= 1 then return end
+	if fl.player or fl.client or fl.task == "SAR" then return end		-- joueurs/clients : jamais en vol ; SAR : sa propre logique d'alerte
+	if not waypoints[1] or waypoints[1]["type"] ~= "Turning Point" then return end
+
+	local ceiling = HeliCeiling(fl.type)
+	local info = { ceiling = ceiling }
+	heliInfo[fl] = info
+
+	local base = db_airbases[fl.base]
+	local baseRelief = HeliBaseRelief(fl.base)
+	local relief, relocate
+
+	if HeliBaseIsCarrier(fl.base) then
+		relief = baseRelief or 0								-- en mer : pas de relief
+	else
+		local around = heliReliefAround(fl.base, waypoints[1]["x"], waypoints[1]["y"])
+		if around and around + ORBIT_MARGE <= ceiling then
+			relief = around
+		elseif baseRelief and base and base.x and base.y then
+			relief = baseRelief									-- repli : le spawn est ramene au-dessus de la base
+			relocate = { x = base.x, y = base.y }
+		else
+			return												-- aucune donnee : spawn inchange (deja signale par heliReliefAround)
+		end
+	end
+
+	local alt = math.ceil(relief + ORBIT_MARGE)
+	if alt > ceiling then alt = ceiling end
+
+	waypoints[1]["alt"] = alt
+	waypoints[1]["alt_type"] = "BARO"
+	info.spawnAlt = alt
+	info.relocate = relocate
+end
+
+-- Apres WpStationAssemble : orbite Assemble des helicopters = elevMax de la base + ORBIT_MARGE, en MSL (BARO)
+-- Helico parti d'une base sans taxi (fl.noTaxi, pose par ATO_Timing.lua : FARP, parkAlertSAR, porte-avions / LHA) : pas d'orbite du tout
+local function HeliAssembleFix(res, flight, f, p, groupName, is_helicopter, pack, speed, w, waypoints)
+	if not is_helicopter then return end
+	local fl = flight[f]
+	if fl.route[w].id ~= "Assemble" then return end
+
+	local info = heliInfo[fl]
+	if not info then
+		info = { ceiling = HeliCeiling(fl.type) }
+		heliInfo[fl] = info
+	end
+
+	-- base sans taxi : l'helico decolle a l'heure prevue et part directement, on retire l'orbite posee par WpStationAssemble
+	if fl.noTaxi then
+		local tasks = waypoints[w]["task"]["params"]["tasks"]
+		for i = #tasks, 1, -1 do
+			if tasks[i]["name"] == "orbit (id == Assemble)" then
+				table.remove(tasks, i)
+			end
+		end
+		for i = 1, #tasks do
+			tasks[i]["number"] = i
+		end
+		info.orbitSrc = "pas d'orbite : base sans taxi (noTaxi)"
+		return
+	end
+
+	local relief, src = HeliBaseRelief(fl.base)
+	if not relief then
+		info.orbitSrc = "repli : pas de donnee (orbite inchangee)"
+		return
+	end
+
+	local alt = math.ceil(relief + ORBIT_MARGE)
+	waypoints[w]["alt"] = alt
+	waypoints[w]["alt_type"] = "BARO"
+	-- la tache Orbit ajoutee par WpStationAssemble : meme altitude (MSL)
+	for _, task in ipairs(waypoints[w]["task"]["params"]["tasks"]) do
+		if task["name"] == "orbit (id == Assemble)" and task["params"] and task["params"]["task"] and task["params"]["task"]["id"] == "Orbit" then
+			task["params"]["task"]["params"]["altitude"] = alt
+		end
+	end
+	info.orbitAlt = alt
+	info.orbitRelief = relief
+	info.orbitSrc = src
+end
+
+-- Apres WpStationAssemble : orbite Race-Track des ravitailleurs a l'altitude de leur waypoint "Station"
+-- (altitude choisie hors des nuages par ATO_RG_40_Route.lua) au lieu de target.alt / hAttack.
+-- Route et orbite gardent ainsi la meme altitude.
+local function TankerOrbitFix(res, flight, f, p, groupName, is_helicopter, pack, speed, w, waypoints)
+	local fl = flight[f]
+	if fl.task ~= "Refueling" then return end
+	if not (fl.route[w] and fl.route[w + 1] and fl.route[w].id == "Station" and fl.route[w + 1].id == "Station") then return end
+
+	local alt = fl.route[w].alt
+	if not alt then return end
+
+	for _, task in ipairs(waypoints[w]["task"]["params"]["tasks"]) do
+		if task["id"] == "ControlledTask" and task["params"] and task["params"]["task"]
+		and task["params"]["task"]["id"] == "Orbit" and task["params"]["task"]["params"]
+		and task["params"]["task"]["params"]["pattern"] == "Race-Track" then
+			task["params"]["task"]["params"]["altitude"] = alt
+		end
+	end
+end
+
+-- Apres FlightFrequencyAndGroup : spawn en vol des helicopters IA
+--   - si le spawn doit etre ramene au-dessus de sa base : positions des unites, wp1, group, cap, ETA suivantes
+--   - meme altitude (et meme type) sur wp1 et sur les unites : pas d'etagement vertical
+local function HeliGroupFix(res, flight, f, p, sideName, goupTaskTemp, groupName, isHumain, navTargetPoints, start_time, type_withData, units, waypoints)
+	local group = res[1]
+	local fl = flight[f]
+	local info = heliInfo[fl]
+	if isHumain or not group or not info or not info.spawnAlt then return end
+	if waypoints[1]["type"] ~= "Turning Point" then return end
+
+	if info.relocate then
+		local spacing = 330
+		local packX, packY = packOffset(p, spacing)
+		for n = 1, #units do
+			units[n].x = packX + ((f - 1) * spacing) + info.relocate.x + (spacing * n)
+			units[n].y = packY + ((f - 1) * spacing) + info.relocate.y + (spacing * n)
+		end
+		waypoints[1].x = units[1].x
+		waypoints[1].y = units[1].y
+		group.x = units[1].x
+		group.y = units[1].y
+
+		if waypoints[2] then
+			local heading = math.atan2(waypoints[2].x - waypoints[1].x, waypoints[2].y - waypoints[1].y)
+			for n = 1, #units do
+				units[n].heading = heading
+				units[n].psi = -heading
+			end
+		end
+
+		-- ETA suivantes recalculees sur la nouvelle position, jusqu'au premier waypoint a ETA verrouillee (meme methode que l'anti-collision)
+		local etaFix = waypoints[1]["ETA"]
+		for w = 2, #waypoints do
+			if waypoints[w]["ETA_locked"] then break end
+			local speedFix = waypoints[w]["speed"] or fl.loadout.vCruise
+			if speedFix and speedFix > 0 then
+				etaFix = etaFix + (GetDistance(waypoints[w - 1], waypoints[w]) / speedFix)
+				waypoints[w]["ETA"] = etaFix
+			end
+		end
+	end
+
+	for n = 1, #units do
+		units[n].alt = waypoints[1]["alt"]
+		units[n].alt_type = waypoints[1]["alt_type"]
+	end
+end
+
+-- Avant FlightInsertInMission : Custom_Altitude sur wp1 (spawn en vol, helicopters IA) + objectif trop haut signale
+local function HeliFinish(flight, f, p, sideName, group, groupName, groupRTB, isHumain, is_helicopter, baseIsCarrier)
+	if not is_helicopter then return end
+	local fl = flight[f]
+	local info = heliInfo[fl] or {}
+	local ceiling = info.ceiling or HeliCeiling(fl.type)
+	local wp1 = group.route.points[1]
+
+	local airStart = wp1 ~= nil and wp1["type"] == "Turning Point" and wp1["action"] == "Turning Point"
+
+	if airStart and not fl.client and not fl.player and wp1["task"] and wp1["task"]["params"] and wp1["task"]["params"]["tasks"] then
+		local task_entry = {
+			["enabled"] = true,
+			["auto"] = false,
+			["id"] = "WrappedAction",
+			["number"] = #wp1["task"]["params"]["tasks"] + 1,
+			["params"] =
+			{
+				["action"] = {
+					["id"] = "Script",
+					["params"] = {
+						["command"] = string.format("Custom_Altitude(%s, nil, %s)", quote(groupName), tostring(1)),
+					},
+				},
+			},
+		}
+		table.insert(wp1["task"]["params"]["tasks"], task_entry)
+	end
+
+	-- objectif au-dessus du plafond du type : signale (pas interdit pour l'instant)
+	local tgt = fl.target
+	if tgt and tgt.elevation and tgt.elevation > ceiling then
+		local key = tostring(fl.type) .. "|" .. tostring(fl.target_name)
+		if not heliObjLogged[key] then
+			heliObjLogged[key] = true
+			AddLog("AtoFP HELI objectif au-dessus du plafond : " .. tostring(fl.target_name) .. " elevation " .. tostring(tgt.elevation) .. " m > plafond " .. tostring(ceiling) .. " m (" .. tostring(fl.type) .. ")")
+		end
+	end
+end
+
+--= = = = = = = =  = = = = = = = = = =  = = = = = = = = = =  ==  = = =
+-- Option IA 35 « échange de position dans la formation autorisé », posée sur le WP1
+-- des groupes 100 % IA de 2 avions ou plus (corrige l'ailier qui ne se pose pas).
+-- Pas pour les joueurs / clients, ni pour les tâches de soutien (liste FORMATION_SWAP_EXCLUDED).
+-- Appelée juste avant l'insertion du groupe dans la mission : le WP1 est alors définitif.
+local FORMATION_SWAP_EXCLUDED = {
+	["Refueling"] = true,
+	["AWACS"] = true,
+	["SAR"] = true,
+	["CSAR"] = true,
+	["Transport"] = true,
+	["Nothing"] = true,
+}
+
+local function AddFormationSwapOption(flight, f, group, isHumain)
+	if isHumain or flight[f].player or flight[f].client then return end
+	if FORMATION_SWAP_EXCLUDED[flight[f].task] then return end
+	if not group or not group.units or #group.units < 2 then return end
+	for _, u in ipairs(group.units) do
+		if u.skill == "Player" or u.skill == "Client" then return end
+	end
+
+	local wp1 = group.route and group.route.points and group.route.points[1]
+	if not (wp1 and wp1.task and wp1.task.params and wp1.task.params.tasks) then
+		AddLog("AtoFP formation swap: no task table on WP1 of " .. tostring(group.name))
+		return
+	end
+
+	local tasks = wp1.task.params.tasks
+	for _, t in ipairs(tasks) do		-- déjà présente : rien à faire
+		local a = t.params and t.params.action
+		if a and a.id == "Option" and a.params and a.params.name == 35 then return end
+	end
+
+	table.insert(tasks, {
+		["number"] = #tasks + 1,
+		["auto"] = false,
+		["id"] = "WrappedAction",
+		["enabled"] = true,
+		["name"] = "Allow formation position swap",
+		["params"] =
+		{
+			["action"] =
+			{
+				["id"] = "Option",
+				["params"] =
+				{
+					["value"] = true,
+					["name"] = 35,
+				},
+			},
+		},
+	})
+end
 
 -- Export vers ATO_FlightPlan.lua (dans l'ordre d'exécution)
 AtoFP.PrepBaseAndModules = PrepBaseAndModules
@@ -5333,21 +5822,27 @@ AtoFP.WpSpecialCases = WpSpecialCases
 AtoFP.WpTypesSpeeds = WpTypesSpeeds
 AtoFP.WpAltitudeLand = WpAltitudeLand
 AtoFP.WpDepartureSpawn = WpDepartureSpawn
-AtoFP.WpAttackPrep = WpAttackPrep
+AtoFP.WpAttackPrep = WrapAfter(WpAttackPrep, HeliSpawnFix)							-- hélicos : altitude du spawn en vol (relief connu)
 AtoFP.WpIpAttack = WpIpAttack
 AtoFP.WpTaskByRole = WpTaskByRole
-AtoFP.WpStationAssemble = WpStationAssemble
+AtoFP.WpStationAssemble = WrapAfter(WrapAfter(WpStationAssemble, HeliAssembleFix), TankerOrbitFix)	-- hélicos : orbite Assemble (relief de la base) ; ravitailleurs : orbite à l'altitude Station (hors nuages)
 AtoFP.WpSeadEgressRecon = WpSeadEgressRecon
 AtoFP.WpHumanBriefing = WpHumanBriefing
 AtoFP.FlightAfterWaypoints = FlightAfterWaypoints
 AtoFP.FlightCreateUnits = FlightCreateUnits
 AtoFP.FlightDatalink = FlightDatalink
-AtoFP.FlightFrequencyAndGroup = FlightFrequencyAndGroup
+AtoFP.FlightFrequencyAndGroup = WrapAfter(FlightFrequencyAndGroup, HeliGroupFix)	-- hélicos : spawn au-dessus de la base si pas de donnée, pas d'étagement d'altitude
 AtoFP.FlightGroupAndSpawn = FlightGroupAndSpawn
 AtoFP.FlightSarAlert = FlightSarAlert
 AtoFP.FlightInterceptAwacs = FlightInterceptAwacs
 AtoFP.FlightPedroSar = FlightPedroSar
 AtoFP.FlightStartAndCallsign = FlightStartAndCallsign
 AtoFP.FlightRecovery = FlightRecovery
-AtoFP.FlightInsertInMission = FlightInsertInMission
+AtoFP.FlightInsertInMission = function(...)											-- hélicos : Custom_Altitude sur wp1 + journal ; option 35 (formation) ; puis insertion d'origine
+	HeliFinish(...)
+	local flight, f, p, sideName, group, groupName, groupRTB, isHumain = ...
+	AddFormationSwapOption(flight, f, group, isHumain)
+	return FlightInsertInMission(...)
+end
 AtoFP.FlightTriggersAndDebug = FlightTriggersAndDebug
+AtoFP.heliInfo = heliInfo														-- lu par spawnOn (ATO_FP_40_Spawn.lua)

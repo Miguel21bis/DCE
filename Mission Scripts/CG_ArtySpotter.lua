@@ -994,6 +994,11 @@ end
 -- Event handler for map marker creation
 local function onPlayerAddMarker(event)
 
+	-- marqueurs posés par DCE_Markers : jamais traités comme une commande de joueur
+	if event.idx and DCE_Markers and DCE_Markers.ids[event.idx] then
+		return
+	end
+
 	if event.id == world.event.S_EVENT_BIRTH then
 
 		if event.initiator and Object.getCategory(event.initiator) then

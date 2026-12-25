@@ -428,7 +428,10 @@ local function faitRapport()
 		for _, l in ipairs(alea) do f:write(l .. "\n") end
 		f:close()
 	end
-	AddLog("|+FPCHK| FlightPlan check: " .. nbErreur .. " error(s), " .. nbAlerte .. " warning(s), " .. nbGroupe .. " groups -> Debug/ATO_FlightPlan_LOG/FlightPlan_Check.txt")
+	
+	local txtChk = "|+FPCHK| FlightPlan check: " .. nbErreur .. " error(s), " .. nbAlerte .. " warning(s), " .. nbGroupe .. " groups -> Debug/ATO_FlightPlan_LOG/FlightPlan_Check.txt"
+	if nbErreur > 0 or nbAlerte > 0 then AddLog(txtChk) elseif Debug and Debug.debug then print(txtChk) end
+
 end
 
 function AtoFP.CheckEnd()

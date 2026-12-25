@@ -58,10 +58,10 @@ mission_ini_check = {
 	
 		--***current date during this campaign***
 	current_date = {
-		setDateInNextMission = false,   -- @ui checkbox group="Date" label="Apply this date to next mission" help=If enabled, the date below is applied at the start of the next mission. [default: false]
-		day             = 7,             -- @ui numeric min=1 max=31 group="Date" label="Day"
-		year            = 1996,          -- @ui numeric min=1936 max=2100 group="Date" label="Year"
-		month           = 7,             -- @ui numeric min=1 max=12 group="Date" label="Month"
+		setDateInNextMission = false,   
+		day             = 7, 
+		year            = 1996,
+		month           = 7,
 	},
 	
 		--***difficulty option***
@@ -79,7 +79,7 @@ mission_ini_check = {
 	backupAllMissionFiles         = true,    -- @ui checkbox group="Misc" label="Backup all mission files" help=Saves every mission in the Debriefing directory instead of only the last one. [default: false]
 	cheat_Mod_Eye                 = false,   -- @ui checkbox group="Misc" label="Show all aircraft (cheat)" help=Reveals all friendly and enemy aircraft. [default: false]
 	unitSystem                    = "imperial", -- @ui combo group="Misc" label="Unit system" options="imperial:Imperial,metric:Metric" help=Unit system used throughout the campaign. [default: "imperial"]
-	flightTrack                   = false,   -- @ui checkbox group="Misc" label="Record player flight tracks" help=Records the player flights during the mission and draws them on the debriefing map. [default: false]
+	flightTrack                   = "all",   -- @ui combo group="Misc" label="Record flight tracks" options="false:None,true:Players and clients only,all:All aircraft" help=Records flight tracks during the mission and draws them on the debriefing map. None = nothing is recorded. Players and clients only = the player flights. All aircraft = every plane and helicopter, AI included (bigger file). Note: the Lua value is a bare boolean (false / true) or the quoted string "all". [default: all]
 
 		--***third-party mod option***
 	silenceATC                    = "auto",  -- @ui combo group="3rd-Party Mods" label="Silence ATC" options="auto:Auto (MP only),true:Always silence,false:Never silence" help=Silences the ATC to avoid repeated talking that blocks multiplayer flights (except the carrier). "auto" silences it in multiplayer only. Note: the Lua value is either the quoted string "auto" or a bare boolean - needs special handling in the writer. [default: "auto"]

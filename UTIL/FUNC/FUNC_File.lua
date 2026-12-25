@@ -74,12 +74,12 @@ end
 
 
 -- Safe helper: debug may be overridden in some environments, avoid calling nil
-
+--On ne demande plus que la ligne courante ("l"). Meme resultat, beaucoup moins cher.
 function SafeGetLine()
 
     if type(debug) == "table" and type(debug.getinfo) == "function" then
 
-        local info = debug.getinfo(2)
+        local info = debug.getinfo(2, "l")
 
         return info and info.currentline or 0
 
@@ -289,8 +289,10 @@ function LoadFileAndUpdate(from)
 	local changes = CompareTargetLists(targetlist_init, targetlist)
 
 	-- Afficher les résultats
-	for _, added in ipairs(changes.added) do
-		print("Added TargetList: Name:", added.data.name)
+	if Debug.debug then
+		for _, added in ipairs(changes.added) do
+			print("Added TargetList: Name:", added.data.name)
+		end
 	end
 	-- for _, removed in ipairs(changes.removed) do
 	-- 	print("Removed TargetList: Name:", removed.data.name)
@@ -367,12 +369,11 @@ function LoadFileAndUpdate(from)
 	changes = CompareTableAlphaNumeric(db_airbases_init, db_airbases)
 
 	-- Afficher les résultats
-	for _, added in ipairs(changes.added) do
-		print("\nAdded db_airbases Name:", added.name)
+	if Debug.debug then
+		for _, added in ipairs(changes.added) do
+			print("\nAdded db_airbases Name:", added.name)
+		end
 	end
-	-- for _, removed in ipairs(changes.removed) do
-	-- 	print("\nRemoved db_airbases: Name:", removed.name)
-	-- end
 
 	-- Ajouter les éléments manquants dans db_airbases
 	for _, added in ipairs(changes.added) do
@@ -412,7 +413,7 @@ function LoadFileAndUpdate(from)
 					-- Trouver le prochain index numérique libre
 					local idx = #oob_air[side] + 1
 					oob_air[side][idx] = unitInit
-					print("Ajouté à oob_air["..side.."] : "..unitInit.name)
+					if Debug.debug then print("Ajouté à oob_air["..side.."] : "..unitInit.name) end
 				end
 			end
 		end
@@ -421,13 +422,27 @@ function LoadFileAndUpdate(from)
 	-- Réparation : un squad déjà présent dans Active/oob_air.lua mais sans roster (ajout manuel,
 	-- ou écrit par un outil externe comme DCE_Manager) ferait planter DC_CampaignSettings.
 	-- On crée ce qui manque avec les valeurs d'un squad neuf, et on le signale dans le log.
+	-- Réparation : un squad déjà présent dans Active/oob_air.lua mais sans roster (ajout manuel,
+	-- ou écrit par un outil externe comme DCE_Manager) ferait planter DC_CampaignSettings.
+	-- On crée ce qui manque avec les valeurs d'un squad neuf, et on le signale UNE SEULE FOIS dans le log.
+	local repairCount = { blue = 0, red = 0 }
+	local repairNames = {}
 	for repairSide, repairSquads in pairs(oob_air) do
 		if type(repairSquads) == "table" then
 			for repairN = 1, #repairSquads do
 				if EnsureSquadRoster(repairSquads[repairN]) then
-					AddLog("LoadFileAndUpdate: roster/score missing on squad "..tostring(repairSquads[repairN].name).." ("..tostring(repairSide)..") -> created with default values")
+					repairCount[repairSide] = (repairCount[repairSide] or 0) + 1
+					table.insert(repairNames, tostring(repairSquads[repairN].name))
 				end
 			end
+		end
+	end
+	local repairTotal = #repairNames
+	if repairTotal > 0 then
+		if Debug.debug then print("LoadFileAndUpdate: roster/score manquants sur "..repairTotal.." squad(s) -> valeurs par defaut creees") end
+		-- le detail (noms des squads) reste disponible en mode debug seulement
+		if Debug.debug then
+			print("LoadFileAndUpdate roster/score crees pour : "..table.concat(repairNames, ", "))
 		end
 	end
 
@@ -623,7 +638,7 @@ function LoadFileAndUpdate(from)
 	Include("DC_CheckTriggers.lua")
 
 
-	print('campDate E '..camp.date.year)
+	if Debug.debug then print('campDate E '..camp.date.year) end
 	--**************INITIALEMENT DANS MAIN_NextMission *****************************
 	--**************INITIALEMENT DANS MAIN_NextMission *****************************
 
@@ -1016,3 +1031,108 @@ function ShowBugsWindows()
 		end
 	end
 end
+
+--=========================================================================
+-- A AJOUTER A LA FIN DE FUNC_File.lua
+--
+-- Classement du dossier Debriefing\ en un sous-dossier par mission :
+--     Debriefing\Mission_01\DebriefEvents 1.lua
+--     Debriefing\Mission_03\NAM-Blue 22.7_ongoing__03.miz  ...
+-- Les noms de fichiers restent inchanges.
+--
+-- DEBRIEF_SUBFOLDERS = false  -> retour a l'ancien rangement a plat.
+--
+-- L'ancien rangement a plat est migre automatiquement, une seule fois par
+-- session, au premier appel de DebriefFilePath(). Rien n'est jamais ecrase
+-- ni supprime : un fichier dont la destination existe deja reste en place.
+-- Compte rendu dans Debug/Debriefing_Migration.txt (seulement s'il y a eu
+-- quelque chose a deplacer ou une erreur).
+--=========================================================================
+
+DEBRIEF_SUBFOLDERS = true
+
+local debriefFolderDone = {}
+local debriefMigrationDone = false
+
+local function DebriefFolder(n)
+	return "Debriefing/Mission_" .. string.format("%02d", n)
+end
+
+local function DebriefMkdir(folder)
+	if debriefFolderDone[folder] then return end
+	debriefFolderDone[folder] = true
+	local winFolder = string.gsub(folder, "/", "\\")
+	pcall(os.execute, 'mkdir "' .. winFolder .. '" >nul 2>&1')
+end
+
+-- Range les anciens fichiers a plat dans leur sous-dossier Mission_NN.
+local function DebriefMigrateOldLayout()
+	if debriefMigrationDone then return end
+	debriefMigrationDone = true
+
+	local ok, pipe = pcall(io.popen, 'dir /b /a-d "Debriefing" 2>nul')
+	if not ok or not pipe then return end
+
+	local files = {}
+	for rawLine in pipe:lines() do
+		local line = string.gsub(rawLine, "[\r\n]+$", "")
+		if line ~= "" then files[#files + 1] = line end
+	end
+	pipe:close()
+
+	local patterns = {
+		"^DebriefEvents (%d+)%.lua$",
+		"^Debriefing (%d+)%.txt$",
+		"^DebriefTracks (%d+)%.txt$",
+		"^.+_first__(%d+)%.miz$",
+		"^.+_ongoing__(%d+)%.miz$",
+	}
+
+	local log = {}
+	for _, name in ipairs(files) do
+		local n
+		for _, pat in ipairs(patterns) do
+			n = string.match(name, pat)
+			if n then break end
+		end
+		if n then
+			local folder = DebriefFolder(tonumber(n))
+			DebriefMkdir(folder)
+			local src = "Debriefing/" .. name
+			local dst = folder .. "/" .. name
+			if FileExists(dst) then
+				log[#log + 1] = "IGNORE (destination existe deja) : " .. src
+			else
+				local moved, err = os.rename(src, dst)
+				if moved then
+					log[#log + 1] = "OK : " .. src .. " -> " .. dst
+				else
+					log[#log + 1] = "ECHEC : " .. src .. " -> " .. dst .. " (" .. tostring(err) .. ")"
+				end
+			end
+		end
+	end
+
+	if #log > 0 then
+		local f = io.open("Debug/Debriefing_Migration.txt", "a")
+		if f then
+			f:write("---- " .. os.date("%Y-%m-%d %H:%M:%S") .. " ----\n")
+			f:write(table.concat(log, "\n") .. "\n")
+			f:close()
+		end
+	end
+end
+
+-- Renvoie le chemin (relatif au dossier de campagne) d'un fichier de debriefing.
+--   n        : numero de mission (nil -> reste a plat dans Debriefing/)
+--   fileName : nom du fichier, inchange par rapport a l'ancien systeme
+function DebriefFilePath(n, fileName)
+	if not DEBRIEF_SUBFOLDERS or not n then
+		return "Debriefing/" .. fileName
+	end
+	DebriefMigrateOldLayout()
+	local folder = DebriefFolder(n)
+	DebriefMkdir(folder)
+	return folder .. "/" .. fileName
+end
+

@@ -5,11 +5,68 @@
 --garde ici : le reglage ESCORT_MINSCORE_DISCOUNT, les traces Ho*, la boucle de generation des drafts, le tri final, les dumps et l'appel de createATO_table
 -------------------------------------------------------------------------------------------------------
 if not versionDCE then versionDCE = {} end
-versionDCE["ATO_Gen_Main.lua"] = "1.21.137"
+--1.21.140 : MULTIPACK_SURPLUS (plus de squads que de cibles Strike -> plusieurs packages possibles par cible, voir MultipackSurplus)
+versionDCE["ATO_Gen_Main.lua"] = "1.21.140"
 -------------------------------------------------------------------------------------------------------
 
 if Debug.debug then
 	print("START ATO_Gen_Main.lua "..versionDCE["ATO_Gen_Main.lua"].." =-=-=-=-=-=-=-=-=-=-=-=-=-=-=")
+end
+
+--PERF etape 3a : chronometre de DeepCopy, SANS rien changer ailleurs (actif seulement si Debug.debug).
+--Il ecrit, en fin de generation, les 10 endroits du code qui copient le plus (fichier:ligne, nombre d'appels, temps cumule).
+--DeepCopyReport() (appelee en fin de ATO_Gen_Main.lua) remet le DeepCopy d'origine : aucun residu apres la generation.
+local genT0 = os.clock()
+DeepCopyStats = {}
+
+if Debug.debug and not DeepCopyOrig then
+	DeepCopyOrig = DeepCopy
+
+	local function DeepCopyProfiled(orig, copies)
+		if copies ~= nil or type(orig) ~= "table" then return DeepCopyOrig(orig, copies) end		--appel recursif ou valeur simple : on ne compte pas
+
+		local info = debug.getinfo(2, "Sl")
+		local key = info and (tostring(info.short_src)..":"..tostring(info.currentline)) or "?"
+		local st = DeepCopyStats[key]
+		if not st then st = { n = 0, t = 0 } ; DeepCopyStats[key] = st end
+
+		DeepCopy = DeepCopyOrig		--pas de surcout sur les appels recursifs pendant la copie
+		local t0 = os.clock()
+		local result = DeepCopyOrig(orig)
+		st.t = st.t + (os.clock() - t0)
+		st.n = st.n + 1
+		DeepCopy = DeepCopyProfiled
+		return result
+	end
+
+	DeepCopy = DeepCopyProfiled
+end
+
+function DeepCopyReport()
+	if not DeepCopyOrig then return end
+	DeepCopy = DeepCopyOrig
+	DeepCopyOrig = nil
+
+	local list, total, totalN = {}, 0, 0
+	for key, st in pairs(DeepCopyStats) do
+		list[#list + 1] = { key = key, n = st.n, t = st.t }
+		total = total + st.t
+		totalN = totalN + st.n
+	end
+	table.sort(list, function(a, b) return a.t > b.t end)
+
+	local txt = string.format("PERF DeepCopy : %d appels, %.2f s cumulees sur %.2f s de generation (os.clock, precision ~1 ms : les petites copies comptent ~0)", totalN, total, os.clock() - genT0)
+	for i = 1, math.min(10, #list) do
+		txt = txt..string.format("\n   %7.2f s  %7d appels  %s", list[i].t, list[i].n, list[i].key)
+	end
+	print(txt)
+
+	--fichier dedie (ajout a chaque tentative), au meme endroit que les autres fichiers Debug du generateur
+	local f = io.open("Debug/Perf_DeepCopy.log", "a")
+	if f then
+		f:write("---- "..os.date("%Y-%m-%d %H:%M:%S").." | passe "..tostring(GeneratorPass).." ----\n"..txt.."\n")
+		f:close()
+	end
 end
 
 -- ============================================================================
@@ -50,9 +107,17 @@ HO_TRACE_DIR = "Debug/Wargame/ScriptsModPart"
 HO_TRACE_FILE = HO_TRACE_DIR.."/HumainOnly_Trace.log"
 HO_TraceStarted = HO_TraceStarted or false
 
---ecrit une ligne (ouvre / ferme a chaque fois : le fichier survit a un plantage)
-function HoLog(msg)
-	if not HO_TRACE then return end
+--PERF (etape A) : avant, HoLog ouvrait puis fermait le fichier a CHAQUE ligne.
+--Maintenant les lignes sont gardees en memoire et ecrites par paquets (une seule ouverture / fermeture par paquet).
+--Le fichier reste ferme entre deux paquets (pas de verrou Windows pour DCE_Manager).
+--HoFlush() est appele : en fin de HoHeader, en fin de HoDumpATO, en fin de PruneHumainOnlyAI, et tous les HO_TRACE_BUFFER lignes.
+--Seul risque : si le process est tue brutalement, on peut perdre au plus HO_TRACE_BUFFER lignes (baisser la valeur pour plus de securite).
+HO_TRACE_BUFFER = 200
+HoBuffer = {}
+
+--ecrit les lignes en attente
+function HoFlush()
+	if #HoBuffer == 0 then return end
 
 	local mode = "a"
 	if not HO_TraceStarted then
@@ -64,8 +129,22 @@ function HoLog(msg)
 	local f = io.open(HO_TRACE_FILE, mode)
 	if f then
 		HO_TraceStarted = true
-		f:write(tostring(msg).."\n")
+		f:write(table.concat(HoBuffer, "\n"))
+		f:write("\n")
 		f:close()
+	end
+
+	HoBuffer = {}
+end
+
+--ajoute une ligne au paquet en attente
+function HoLog(msg)
+	if not HO_TRACE then return end
+
+	HoBuffer[#HoBuffer + 1] = tostring(msg)
+
+	if #HoBuffer >= HO_TRACE_BUFFER then
+		HoFlush()
 	end
 end
 
@@ -109,6 +188,9 @@ function HoHeader()
 		end
 	end
 	if nb == 0 then HoLog("(aucun squad humainOnly dans oob_air)") end
+
+	HoFlush()
+
 end
 
 --liste les vols de l'ATO qui appartiennent a un squad humainOnly.
@@ -184,6 +266,7 @@ function HoDumpATO(titre, apresAssign)
 			end
 		end
 	end
+	HoFlush()
 end
 
 -- ============================================================================
@@ -319,8 +402,11 @@ function PruneHumainOnlyAI()
 		end
 	end
 
+	HoFlush()
+	
 	if nbRemoved == 0 then return end
 	HoLog("  PRUNE : "..nbRemoved.." vol(s) IA retire(s) des squads humainOnly")
+	HoFlush()
 	if AddLog then AddLog("PruneHumainOnlyAI: "..nbRemoved.." AI flight(s) removed from humainOnly squads") end
 
 	--renumerotation des references a un numero de package
@@ -683,12 +769,26 @@ local totalPlanePerTask = {
 
 --check le Loadout pour voir s'il y a des erreurs
 -- require("Active/Loadouts_archive")
-local error = 0
+local nbError = 0
 local debugTempFLIGHT
+
+-- les erreurs sont regroupees : une ligne par (type d'avion, tache, pays), avec la liste des squads concernes
+local loadoutErrors = {}
+local loadoutErrorOrder = {}
+
+local function noteLoadoutError(code, side, unit, task, txt)
+	local key = code.."|"..tostring(unit.type).."|"..tostring(task).."|"..tostring(unit.country)
+	local e = loadoutErrors[key]
+	if not e then
+		e = {txt = txt, squads = {}}
+		loadoutErrors[key] = e
+		table.insert(loadoutErrorOrder, key)
+	end
+	table.insert(e.squads, tostring(unit.name).." ("..tostring(side)..")")
+	nbError = nbError + 1
+end
+
 for side, units in pairs(oob_air) do
--- db_loadouts = {
-	-- ["AV8BNA"] = {
-		-- ["Anti-ship Strike"] = {
 
 	for unitN, unit in pairs(units) do
 		if not unit.inactive then
@@ -733,29 +833,20 @@ for side, units in pairs(oob_air) do
 											end
 										end
 									else
-										-- print("AtoG error_A unit.type: |"..unit.type.."| not found in db_loadouts")
-										print("AtoG error_A: no task |"..tostring(task).."| in the loadout for this unit:? "..tostring(unit.type).."|")
-										error = error + 1
+										noteLoadoutError("A", side, unit, task, "AtoG error_A: le loadout |"..tostring(loadout_name).."| n'est pas une table, avion |"..tostring(unit.type).."| tache |"..tostring(task).."|")
 									end
 								end
 
 							elseif task ~= "Spotter" then
-
-								debugTempFLIGHT = "AtoG error_B: no task |"..tostring(task).."| in the loadout for this unit:? "..tostring(unit.type).."|"
-								AddLog(debugTempFLIGHT)
-								error = error + 1
+								noteLoadoutError("B", side, unit, task, "AtoG error_B: avion |"..tostring(unit.type).."| : aucun loadout pour la tache |"..tostring(task).."|")
 							end
 
 						else
-							debugTempFLIGHT = "AtoG error_C: |"..unit.type.."| not found in db_loadouts. A problem with the campaigns_code_loadout code? |"..tostring(camp.code_loadout).."|"
-							AddLog(debugTempFLIGHT)
-							error = error + 1
+							noteLoadoutError("C", side, unit, task, "AtoG error_C: avion |"..tostring(unit.type).."| absent de db_loadouts. Probleme avec campaigns_code_loadout ? |"..tostring(camp.code_loadout).."|")
 						end
 
 						if not foundTaskAndCountry then
-							debugTempFLIGHT = "AtoG error_D: |"..unit.type.."| |"..task.."| not found in db_loadouts for this country: |"..tostring(unit.country).."|"
-							AddLog(debugTempFLIGHT)
-							error = error + 1
+							noteLoadoutError("D", side, unit, task, "AtoG error_D: avion |"..tostring(unit.type).."| tache |"..tostring(task).."| : aucun loadout pour le pays |"..tostring(unit.country).."|")
 						end
 					end
 				end
@@ -764,30 +855,38 @@ for side, units in pairs(oob_air) do
 	end
 end
 
-if error >= 1 then
+if nbError >= 1 then
 
-	debugTempFLIGHT = "AtoG error: ".." With so many errors using the Central loadout, there may be a custom loadout in the /Init folder \n "
-	.."To do this, set the \"selectLoadout\" variable to \"init\" in the conf_mod"
+	if Debug and Debug.debug then
+		-- en debug : tous les details, une ligne par combinaison avec les squads concernes
+		table.sort(loadoutErrorOrder)
+		for _, key in ipairs(loadoutErrorOrder) do
+			local e = loadoutErrors[key]
+			AddLog(e.txt.." | squads : "..table.concat(e.squads, ", "))
+		end
+		debugTempFLIGHT = "AtoG loadouts : "..nbError.." erreur(s) en tout. Un loadout manquant peut etre ajoute dans /Init (selectLoadout = \"init\" dans conf_mod)"
+	else
+		debugTempFLIGHT = "AtoG loadouts : "..nbError.." erreur(s) (le detail est donne en mode debug)"
+	end
 
 	AddLog(debugTempFLIGHT)
 
 	local loadout_str = "Loadouts_archive = " .. TableSerialization(LoadoutsList, 0)	--make a string
-	local loadoutFile = io.open("Active/Loadouts_archive.lua", "w") or error("Failed to open debug file")
-	loadoutFile:write(loadout_str)																--save new data
-	loadoutFile:close()
+	local loadoutFile = io.open("Active/Loadouts_archive.lua", "w")
+	if loadoutFile then
+		loadoutFile:write(loadout_str)															--save new data
+		loadoutFile:close()
+	end
 
 	if BugList and type(BugList) == "table" and #BugList >= 1 then
 		local table_Str = "BugList = " .. TableSerialization(BugList, 0)
-		local bugFile = io.open("Debug/BugList.lua", "w") or error("Failed to open debug file")
-		bugFile:write(table_Str)
-		bugFile:close()
+		local bugFile = io.open("Debug/BugList.lua", "w")
+		if bugFile then
+			bugFile:write(table_Str)
+			bugFile:close()
+		end
 	end
 
-	-- os.execute('start "BugList" "notepad.exe" "Debug/BugList.lua"')			--open the BugList file with notepad
-
-	-- print("Read the Debug/BugList.lua file for more information about errors.")
-
-	-- os.execute 'pause'
 end
 
 local function table_move(src, start, stop, dest, tbl)
@@ -833,12 +932,14 @@ for baseName, base in pairs(db_airbases) do
 
 	if (base.type and base.type == "FARP") or (type(baseName) == "string" and string.find(baseName, "FARP")) then
 		--get airbase position
-		local farpData = {																				--get the x-y coordinates of the airbase where the unit is located
+		local farpData = {
 			x = base.x,
 			y = base.y,
 			h = base.elevation,
 			BaseAirStart = base.BaseAirStart,
 			name = baseName,
+			humainOnly = base.humainOnly,		--FARP reserve aux humains (FindStopoverFARP) : jamais utilise comme escale par une IA
+			inactive = base.inactive,
 		}
 		-- ensure BaseFARP[side] exists before inserting (avoid nil when base.side missing or unexpected)
 		if base and base.side then
@@ -1015,6 +1116,242 @@ end
 --///////////////////////------------MAIN------Bloc A------/////////////////////////////////////
 --///////////////////////------------MAIN------Bloc A------/////////////////////////////////////
 local EMPTY = {} -- Optimisation CPU : évite de recréer une table en mémoire
+
+-- ============================================================================
+-- CSAR : recalcul de selectedUnitSAR juste avant la generation
+-- ============================================================================
+--Pourquoi: selectedUnitSAR est fige au debrief (DC_UpdateSAR.lua) sur le STOCK de la roster
+--(ready + damaged + reserve >= 1). Au moment de la generation, l'escadrille choisie peut n'avoir aucun appareil
+--pret (rejet "no_aircraft_available") ; or processEligibleLoadout refuse alors toutes les AUTRES escadrilles CSAR
+--pour ce pilote -> aucune mission. Les escadrilles ajoutees depuis le debrief n'etaient jamais candidates.
+--Regle : escadrille active, avec la tache CSAR, roster.ready >= 1, pas humainOnly, base valide ; la plus proche du pilote.
+--Aucune candidate -> "" (plus de restriction : seuls un joueur/client ou une escadrille eligible pourront le prendre).
+--Seule la copie du generateur (tgtList_Gen) est modifiee ; targetlist n'est pas touchee (le debrief recalcule la sienne).
+--CSAR_RESELECT = false : retour au comportement precedent (valeur du debrief conservee).
+CSAR_RESELECT = true
+
+
+local function RecomputeSelectedUnitSAR()
+
+	if not CSAR_RESELECT then return end
+
+	local nbTarget, nbChanged, nbNone, nbTooHigh = 0, 0, 0, 0
+	local logLines = {}
+
+	for sideName, targets in pairs(tgtList_Gen) do
+
+		local squads = oob_air[sideName]
+
+		if squads then
+			for _, target in ipairs(targets) do
+
+				if type(target) == "table" and target.task == "CSAR" and not target.inactive and target.x and target.y then
+
+					nbTarget = nbTarget + 1
+
+					local bestName = ""
+					local bestDist = math.huge
+
+					for _, unit in pairs(squads) do
+						if type(unit) == "table" and not unit.inactive and unit.tasks and unit.tasks["CSAR"]
+							and unit.roster and (unit.roster.ready or 0) >= 1
+							and not HumainOnlyUnit(unit) then
+
+							local base = unit.base and db_airbases[unit.base]
+
+							if base and base.inactive ~= true and base.x and base.y then
+
+								--plafond : une escadrille qui ne peut pas monter jusqu'au pilote n'est pas candidate
+								if HeliSquadCanReach(unit, "CSAR", target) then
+									local dist = GetDistance(base, target)
+									if dist < bestDist then
+										bestDist = dist
+										bestName = unit.name
+									end
+								else
+									nbTooHigh = nbTooHigh + 1
+								end
+							end
+						end
+					end
+
+					if bestName == "" then nbNone = nbNone + 1 end
+
+					if bestName ~= (target.selectedUnitSAR or "") then
+						nbChanged = nbChanged + 1
+						logLines[#logLines + 1] = "   "..tostring(sideName).." "..tostring(target.titleName)..": '"..tostring(target.selectedUnitSAR).."' -> '"..bestName.."'"
+							..((bestName ~= "") and (" ("..math.floor(bestDist/1000).." km)") or " (aucune escadrille CSAR disponible)")
+					end
+
+					target.selectedUnitSAR = bestName
+				end
+			end
+		end
+	end
+
+	if nbTarget > 0 then
+		local txt = "AtoG CSAR_RESELECT : "..nbTarget.." pilote(s) a recuperer, "..nbChanged.." selectedUnitSAR modifie(s), "..nbNone.." sans escadrille disponible, "..nbTooHigh.." escadrille(s) ecartee(s) (pilote au-dessus du plafond)"
+		if #logLines > 0 then txt = txt.."\n"..table.concat(logLines, "\n") end
+		AddLog(txt)
+		if Debug.debug then print(txt) end
+	end
+end
+
+RecomputeSelectedUnitSAR()
+
+-- ============================================================================
+-- SAR_FALLBACK : un client MP demande un CSAR impossible -> son escadrille vole en SAR
+-- ============================================================================
+--Quand : des la 1re passe si aucun CSAR n'est faisable pour l'escadrille (aucun pilote ejecte actif, hors de portee
+--meme avec une escale sur un FARP, au-dessus du plafond...), ou apres SAR_FALLBACK_AFTER_FAILS passes ou ce groupe CSAR n'a pas ete servi
+--(compteur SarFallbackFails, incremente par ATO_PlayerAssign.lua).
+--Conditions : l'escadrille a la tache SAR (et un loadout SAR) et il existe une cible SAR active sur SA base.
+--Effet : group.sarFallback = true + SarFallbackSquad[side][squad] = true ; lu par processEligibleLoadout (ATO_Gen_30_Sorties.lua),
+--getMultiRequestedNb, ATO_PlayerAssign.lua (le slot SAR remplit la demande CSAR) et AnnounceMpExtras (briefing).
+--SAR_FALLBACK = false : desactive tout (comportement d'avant).
+if SAR_FALLBACK == nil then SAR_FALLBACK = true end
+if SAR_FALLBACK_AFTER_FAILS == nil then SAR_FALLBACK_AFTER_FAILS = 2 end
+SarFallbackFails = SarFallbackFails or {}		--[side|squad] = nombre de passes ou le groupe CSAR n'a pas ete servi
+SarFallbackSquad = {}							--[side][squad] = true (remis a zero a chaque passe)
+
+local function sarLoadoutCountryOk(ltable, unit)
+	if ltable.country == nil then return true end
+	local unitCountry = string.lower(tostring(unit.country))
+	if type(ltable.country) == "string" then
+		return string.lower(ltable.country) == unitCountry or string.lower(ltable.country) == "all"
+	end
+	if type(ltable.country) == "table" then
+		for _, countryLabel in pairs(ltable.country) do
+			if string.lower(countryLabel) == unitCountry or string.lower(countryLabel) == "all" then return true end
+		end
+	end
+	return false
+end
+
+--true si l'escadrille peut atteindre au moins un pilote ejecte (meme regles de portee que processEligibleLoadout, en ligne droite)
+local function csarGroupPossible(sideName, unit)
+
+	local base = db_airbases[unit.base]
+	if not (base and base.inactive ~= true and base.x and base.y) then
+		return false, "home base invalid or inactive"
+	end
+
+	local list = LoadoutsList[unit.type] and LoadoutsList[unit.type]["CSAR"]
+	if type(list) ~= "table" then
+		return false, "no CSAR loadout for this aircraft"
+	end
+
+	--cible MP deja choisie (menu T) : si c'est un pilote, c'est le seul qui compte
+	local targets = tgtList_Gen[sideName] or {}
+	local onlyName = nil
+	if Multi and Multi.Target and Multi.Target[sideName] then
+		for _, target in ipairs(targets) do
+			if type(target) == "table" and target.titleName == Multi.Target[sideName] and target.task == "CSAR" then
+				onlyName = target.titleName
+				break
+			end
+		end
+	end
+
+	local nbPilot = 0
+	local nearestKm = nil
+
+	for _, target in ipairs(targets) do
+		if type(target) == "table" and target.task == "CSAR" and not target.inactive and target.ATO and target.x and target.y
+			and (not onlyName or target.titleName == onlyName) then
+
+			nbPilot = nbPilot + 1
+			local toTarget = GetDistance(base, target)
+			if not nearestKm or toTarget / 1000 < nearestKm then nearestKm = toTarget / 1000 end
+
+			if HeliSquadCanReach(unit, "CSAR", target) then
+				for _, l in pairs(list) do
+					if type(l) == "table" and l.range and sarLoadoutCountryOk(l, unit) then
+
+						local factor = 1
+						if HELI_CLIENT_RANGE_X2 and IsHelicopter[unit.type] then factor = 2 end
+
+						if toTarget <= l.range * factor then
+							return true, "pilot in range"
+						end
+
+						if IsHelicopter[unit.type] and FindStopoverFARP(sideName, base, target, toTarget, l.range, true) then
+							return true, "pilot reachable via a FARP stop"
+						end
+					end
+				end
+			end
+		end
+	end
+
+	if nbPilot == 0 then
+		return false, "no active pilot to rescue on this side"
+	end
+
+	return false, nbPilot.." pilot(s), nearest "..math.floor(nearestKm or 0).." km: out of range or above ceiling"
+end
+
+--une cible SAR active sur la base de l'escadrille ?
+local function sarTargetOnBase(sideName, baseName)
+	for _, target in ipairs(tgtList_Gen[sideName] or {}) do
+		if type(target) == "table" and target.task == "SAR" and not target.inactive and target.ATO and target.base == baseName then
+			return true
+		end
+	end
+	return false
+end
+
+local function sarFallbackInit()
+
+	if not (Multi and Multi.Group and Multi.NbGroup and Multi.NbGroup >= 1) then return end
+
+	for k = 1, Multi.NbGroup do
+
+		local group = Multi.Group[k]
+
+		if group then
+			group.sarFallback = nil		--recalcule a chaque passe
+		end
+
+		if SAR_FALLBACK and group and group.task == "CSAR" then
+
+			local sideName = group.side
+			local squadName = group.squad or group.unitName
+			local unit = HoUnit(squadName)
+
+			if unit and unit.tasks and unit.tasks["SAR"] and LoadoutsList[unit.type] and LoadoutsList[unit.type]["SAR"] then
+
+				local possible, why = csarGroupPossible(sideName, unit)
+				local fails = SarFallbackFails[tostring(sideName).."|"..tostring(squadName)] or 0
+
+				if not possible or fails >= SAR_FALLBACK_AFTER_FAILS then
+
+					if sarTargetOnBase(sideName, unit.base) then
+						group.sarFallback = true
+						SarFallbackSquad[sideName] = SarFallbackSquad[sideName] or {}
+						SarFallbackSquad[sideName][squadName] = true
+
+						local txt = "AtoG SAR_FALLBACK groupe "..k.." "..tostring(squadName).." : CSAR remplace par SAR ("..(possible and ("CSAR non servi "..fails.." passe(s)") or why)..")"
+						AddLog(txt)
+						MpTrace(txt)
+						if Debug.debug then print(txt) end
+					else
+						local txt = "AtoG SAR_FALLBACK groupe "..k.." "..tostring(squadName).." : CSAR impossible ("..tostring(why)..") mais aucune cible SAR active sur la base "..tostring(unit.base)
+						AddLog(txt)
+						MpTrace(txt)
+					end
+				end
+
+			elseif unit then
+				local txt = "AtoG SAR_FALLBACK groupe "..k.." "..tostring(squadName).." : pas de repli SAR (tache ou loadout SAR absent)"
+				AddLog(txt)
+				MpTrace(txt)
+			end
+		end
+	end
+end
+
+sarFallbackInit()
 
 HoHeader()		--trace humainOnly : entete de passe
 
@@ -1363,11 +1700,6 @@ for sideName, units in pairs(oob_air) do
 								i_timmer01 = i_timmer01 +1
 								
 								if sideName == target_sideName then																--if the target is hostile
-									local totalTarget = 0
-									
-									for target_name, target in pairs(targets) do
-										totalTarget = totalTarget + 1
-									end
 
 									local iTarget = 0
 									for targetN, target in pairs(targets) do											--iterate through all hostile targets
@@ -1721,6 +2053,55 @@ for i, v in ipairs(oob_air["red"]) do
 end
 oob_air["red"] = shuffled
 
+-- ===== BLOC 1 : a inserer JUSTE AVANT la ligne "--inversion des 2 boucles draft_sortie en premier..." (Part B) =====
+--PERF (etape 2) : la liste des loadouts de support ne depend que de (type d'avion, pays, tache de support).
+--Avant : elle etait reconstruite et retriee pour CHAQUE couple (draft x squad de support x tache).
+--Maintenant : construite une seule fois par (type|pays|tache), meme filtre, meme tri (sortSupportLoadouts), memes references vers les loadouts globaux.
+--Le cache est local a ce passage du fichier (le fichier est re-inclus a chaque tentative de generation : cache neuf a chaque fois).
+local supportLoadoutCache = {}
+
+local function getSupportLoadouts(unitSupport, sptTask)
+
+	local cacheKey = tostring(unitSupport.type).."|"..tostring(unitSupport.country).."|"..tostring(sptTask)
+	local cached = supportLoadoutCache[cacheKey]
+	if cached then return cached end
+
+	local uSupportloadouts = {}														--table to hold all loadouts for this aircraft type and task
+
+	for loadout_name, ltable in pairs((LoadoutsList[unitSupport.type] and LoadoutsList[unitSupport.type][sptTask]) or {}) do			--iterate through all loadouts for the aircraft type and task
+		ltable.name = loadout_name
+		if ltable.standoff == nil then ltable.standoff = 0 end
+
+		local countryEligible = false
+		if ltable.country == nil  then
+			countryEligible = true
+		elseif type(ltable.country) == "string" then
+			if string.lower(ltable.country) == string.lower(unitSupport.country) or string.lower(ltable.country) == "all" then
+				countryEligible = true
+			end
+
+		elseif type(ltable.country) == "table" then
+			for n, countryLabel in pairs(ltable.country) do
+				if string.lower(countryLabel) == string.lower(unitSupport.country) or string.lower(countryLabel) == "all" then
+					countryEligible = true
+					break
+				end
+			end
+		end
+
+		if countryEligible then
+			uSupportloadouts[#uSupportloadouts+1] = ltable
+		end
+	end
+
+	-- trie par standoff
+	--avant : table.sort(uSupportloadouts, function(a,b) return a.standoff > b.standoff end)
+	sortSupportLoadouts(uSupportloadouts)
+
+	supportLoadoutCache[cacheKey] = uSupportloadouts
+	return uSupportloadouts
+end
+
 --inversion des 2 boucles draft_sortie en premier, oob_air ensuite, pour homogeniser les chances de sortie de tous les escadrons support
 for sideName, draftT in pairs(draftSorties) do
 	for draft_n, draft in ipairs(draftT) do
@@ -2011,38 +2392,8 @@ for sideName, draftT in pairs(draftSorties) do
 							if isDebugModeB then debugLog(draft.id.." AtoG II pass B_05  " ) end
 
 							--get possible loadouts
-							local uSupportloadouts = {}														--table to hold all loadouts for this aircraft type and task
-
-							for loadout_name, ltable in pairs((LoadoutsList[unitSupport.type] and LoadoutsList[unitSupport.type][sptTask]) or {}) do			--iterate through all loadouts for the aircraft type and task
-								ltable.name = loadout_name
-								if ltable.standoff == nil then ltable.standoff = 0 end
-
-								local countryEligible = false
-								if ltable.country == nil  then
-									countryEligible = true
-								elseif type(ltable.country) == "string" then
-									if string.lower(ltable.country) == string.lower(unitSupport.country) or string.lower(ltable.country) == "all" then
-										countryEligible = true
-									end
-
-								elseif type(ltable.country) == "table" then
-									for n, countryLabel in pairs(ltable.country) do
-										if string.lower(countryLabel) == string.lower(unitSupport.country) or string.lower(countryLabel) == "all" then
-											countryEligible = true
-											break
-										end
-									end
-								end
-
-								if countryEligible then
-									uSupportloadouts[#uSupportloadouts+1] = ltable
-								end
-
-							end
-
-							-- trie par standoff
-							--avant : table.sort(uSupportloadouts, function(a,b) return a.standoff > b.standoff end)
-							sortSupportLoadouts(uSupportloadouts)
+							--liste des loadouts de support (cache : voir getSupportLoadouts)
+							local uSupportloadouts = getSupportLoadouts(unitSupport, sptTask)
 
 							for l = 1, #uSupportloadouts do													--iterate through all available loadouts				
 
@@ -2307,7 +2658,15 @@ for sideName, draftT in pairs(draftSorties) do
 
 			
 													-- 3) Condition finale
-													if weather_eligible and passIsClientCondition then												--continue of this loadout is eligible for weather
+													--un hélico n'escorte jamais un avion, même sur demande multijoueur
+													local heliSurAvion = IsHelicopter[unitSupport.type] and not IsHelicopter[draft.type]
+														and (sptTask == "Escort" or sptTask == "SEAD" or sptTask == "Escort Jammer")
+
+													if heliSurAvion and not escortRejectReasons[unitSupport.name] then
+														AddEscortRejectReason(unitSupport.name, "un hélicoptère n'escorte pas un avion")
+													end
+
+													if weather_eligible and passIsClientCondition and not heliSurAvion then
 
 														TrackPlayability(unitSupport.player, "escort_weather")												--track playabilty criterium has been met								
 														--get airbase position
@@ -2568,6 +2927,61 @@ elseif #draftSorties.red == 0 then
 	print("AtoG ERROR no route could be generated in red camp? ")
 end
 
+--MULTIPACK_SURPLUS : plus de squads que de cibles -> une cible peut recevoir plusieurs packages
+--Pourquoi: nbPack (1 par defaut) bloque tous les drafts d'une cible des qu'un premier package l'a prise (message "MultiPACKAGE A 0").
+--Quand il y a beaucoup plus de squads Strike que de cibles Strike, les squads laisses de cote ne volent jamais (ex: Mi-24P rouges, 3 cibles prises par des avions).
+--Regle : par camp, S = nombre de squads ayant au moins un draft sur une tache MULTIPACK_SURPLUS_TASKS (avec des avions disponibles),
+--C = nombre de cibles de ces taches. Si S > C : chaque cible gagne (ceil(S / C) - 1) package(s), sans depasser MULTIPACK_SURPLUS_MAX au total.
+--MULTIPACK_SURPLUS = false : aucun effet (comportement d'avant).
+if MULTIPACK_SURPLUS == nil then MULTIPACK_SURPLUS = true end
+MULTIPACK_SURPLUS_MAX = MULTIPACK_SURPLUS_MAX or 3
+MULTIPACK_SURPLUS_TASKS = MULTIPACK_SURPLUS_TASKS or { ["Strike"] = true, ["Anti-ship Strike"] = true, ["Runway Attack"] = true }
+
+local function MultipackSurplus()
+
+	if not MULTIPACK_SURPLUS then return end
+
+	for side, drafts in pairs(draftSorties) do
+
+		local squads, targets = {}, {}
+		local nbSquads, nbTargets = 0, 0
+
+		for _, draft in ipairs(drafts) do
+			if MULTIPACK_SURPLUS_TASKS[draft.task] and draft.target_name and not draft.main_overideMP then
+
+				local av = AcftAvail and AcftAvail[draft.name]
+				if av and (av.unassigned or 0) > 0 and not squads[draft.name] then
+					squads[draft.name] = true
+					nbSquads = nbSquads + 1
+				end
+
+				if not targets[draft.target_name] then
+					targets[draft.target_name] = true
+					nbTargets = nbTargets + 1
+				end
+			end
+		end
+
+		if nbTargets > 0 and nbSquads > nbTargets then
+
+			local extra = math.ceil(nbSquads / nbTargets) - 1
+
+			for targetName in pairs(targets) do
+				local entry = multipackByTargetName[targetName]
+				if entry then
+					local before = entry.nbPack
+					local after = math.min(before + extra, math.max(before, MULTIPACK_SURPLUS_MAX))
+					entry.nbPack = after
+				end
+			end
+
+			local txt = "AtoG MULTIPACK_SURPLUS "..tostring(side)..": "..nbSquads.." squad(s) pour "..nbTargets.." cible(s) -> +"..extra.." package(s) possible(s) par cible (plafond "..MULTIPACK_SURPLUS_MAX..")"
+			if AddLog then AddLog(txt) end
+			if Debug.debug then print(txt) end
+		end
+	end
+end
+
 --creation de la table multipack (systeme cassé a cause du decoupage draft_sortie en plusieurs morceau/priorité)
 multipackByTargetName = {}
 for side, drafts in pairs(draftSorties) do
@@ -2583,53 +2997,9 @@ for side, drafts in pairs(draftSorties) do
 	end
 end
 
--- local priorityRef = {
--- 	blue =0,
--- 	red = 0,
--- }
--- local newDraftByPriority = {
--- 	blue = {},
--- 	red = {},
--- }
+MultipackSurplus()		--MULTIPACK_SURPLUS : a appeler une fois la table construite
 
--- --creation du targetlist par ordre de priorité
--- local targetListPrio = {
--- 	blue = {},
--- 	red = {},
--- }
--- local targetListPrioCheck = {
--- 	blue = {},
--- 	red = {},
--- }
--- local targetNamePrio = {
--- 	blue = {},
--- 	red = {},
--- }
--- for targetSide, targets in pairs(tgtList_Gen) do
--- 	for targetN, target in pairs(targets) do
--- 		if not target.inactive and target.ATO then  --and (target.task == "Strike" or  target.task == "Anti-ship Strike" or target.task == "Runway Attack")
 
--- 			--util pour eviter de cibler les memes target
--- 			if not targetNamePrio[targetSide][target.priority] then targetNamePrio[targetSide][target.priority] = {} end
--- 			local tempValue = {
--- 				name = target.titleName,
--- 				check = false,
--- 				priority = target.priority,
--- 			}
--- 			table.insert(targetNamePrio[targetSide][target.priority], tempValue)
-
--- 			--necessaire pour trier par ordre de priorité
--- 			if not targetListPrioCheck[targetSide][target.priority] then
--- 				table.insert(targetListPrio[targetSide], target.priority)
--- 				targetListPrioCheck[targetSide][target.priority] = true
--- 			end
-
--- 			if priorityRef[targetSide] < target.priority  then
--- 				priorityRef[targetSide] = target.priority
--- 			end
--- 		end
--- 	end
--- end
 
 for targetSide, targets in pairs(tgtList_Gen) do
 
@@ -2670,50 +3040,42 @@ table.sort(targetListPrio["blue"], function(a,b) return a > b  end)
 table.sort(targetListPrio["red"], function(a,b) return a > b  end)
 
 
-
--- for sidePrio, tableauPrio in pairs(targetListPrio) do
--- 	for tableN, value_prio in pairs(tableauPrio) do
-
--- 		for draftN, draft in pairs(draftSorties[sidePrio]) do
--- 			-- if draft.priorityIni == value_prio then
--- 			if draft.targetPriority == value_prio then
--- 				table.insert(newDraftByPriority[sidePrio], draft)
--- 			end
-
--- 		end
-
--- 		table.sort(newDraftByPriority[sidePrio], function(a,b) return a.score > b.score  end)
-
--- 		createATO_table(newDraftByPriority)
-
--- 		if Debug.Generator.affiche and newDraftByPriority ~= nil then
--- 			debugLog("\n"..debuGenTxt.." \n Side: "..sidePrio.."  tablePrio "..tostring(value_prio).."\n")
--- 			showAtoSort(newDraftByPriority, value_prio)
--- 		end
-
--- 		newDraftByPriority = {
--- 			blue = {},
--- 			red = {},
--- 		}
--- 	end
--- end
-
 -- ============================================================================
 -- PREFERENCE loadout de portee juste suffisante -- code deplace dans le dossier ATO_Generator\
 -- ============================================================================
 --Les REGLAGES LOADOUT_RANGE_* sont maintenant en tete de ATO_Gen_90_RangePref.lua
 Include("ATO_Generator/ATO_Gen_90_RangePref.lua")	--reglages, log dedie, sortDraftsByScoreAndRange, rangePrefReport
 
+-- ===== BLOC 3 : remplace la boucle "for sidePrio, tableauPrio in pairs(targetListPrio) do" (Part C, juste apres l'Include de ATO_Gen_90_RangePref.lua) =====
+--PERF (etape 2) : avant, pour CHAQUE niveau de priorite on reparcourait TOUS les drafts du camp (niveaux x drafts).
+--Maintenant : un seul passage range les drafts par priorite (meme ordre d'insertion qu'avant : ordre du tableau trie),
+--puis chaque niveau recupere sa liste toute faite. Le tri (sortDraftsByScoreAndRange) et createATO_table sont inchanges.
+--Les drafts dont targetPriority n'est dans aucun niveau de targetListPrio ne sont jamais traites (comme avant).
+local draftsByPriority = { blue = {}, red = {} }
+for sideBucket, drafts in pairs(draftSorties) do
+	local byPrio = {}
+	draftsByPriority[sideBucket] = byPrio
+	for draftN, draft in pairs(drafts) do
+		local p = draft.targetPriority
+		if p ~= nil and p == p then
+			local list = byPrio[p]
+			if not list then
+				list = {}
+				byPrio[p] = list
+			end
+			list[#list + 1] = draft
+		end
+	end
+end
+
 for sidePrio, tableauPrio in pairs(targetListPrio) do
 	for tableN, value_prio in pairs(tableauPrio) do
 
-		for draftN, draft in pairs(draftSorties[sidePrio]) do
-			-- if draft.priorityIni == value_prio then
-			if draft.targetPriority == value_prio then
-				table.insert(newDraftByPriority[sidePrio], draft)
-			end
-
-		end
+		newDraftByPriority = {
+			blue = {},
+			red = {},
+		}
+		newDraftByPriority[sidePrio] = (draftsByPriority[sidePrio] and draftsByPriority[sidePrio][value_prio]) or {}
 
 		--avant : table.sort(newDraftByPriority[sidePrio], function(a,b) return a.score > b.score  end)
 		sortDraftsByScoreAndRange(newDraftByPriority[sidePrio])
@@ -2739,7 +3101,22 @@ rangePrefReport(draftSorties, ATO)
 
 WG_AirliftAfterATO(draftSorties, ATO, multipackByTargetName)		--wargame airlift : bilan des drafts airlift apres createATO_table (log append)
 
+LogSquadStock()
+
 if Debug.debug then
+
+	--le rapport est aussi ecrit dans Debug/FinalSquadReport.log (print remplace le temps du rapport)
+	local reportPrintOrig = print
+	local reportFile = io.open("Debug/FinalSquadReport.log", "a")
+	if reportFile then
+		reportFile:write("\n######## PASSE "..tostring(GeneratorPass).." ########\n")
+		print = function(...)
+			reportPrintOrig(...)
+			local parts = {}
+			for i = 1, select("#", ...) do parts[i] = tostring((select(i, ...))) end
+			reportFile:write(table.concat(parts, "\t").."\n")
+		end
+	end
 
 	print("\n========== FINAL SQUAD REPORT ==========\n")
 
@@ -2862,6 +3239,9 @@ if Debug.debug then
 	end
 
 	print("\n========================================\n")
+
+		print = reportPrintOrig
+	if reportFile then reportFile:close() end
 end
 
 local allFlightName_AtoG = {}
@@ -2991,6 +3371,8 @@ if Debug.debug then
 	campFile:close()
 
 end
+
+DeepCopyReport()		--PERF 3a : bilan des DeepCopy (log + console), remet le DeepCopy d'origine
 
 --trace humainOnly : etat de l'ATO a la fin du generateur (avant l'affectation du joueur)
 HoDumpATO("FIN generateur (avant ATO_PlayerAssign) : vols candidats", false)
