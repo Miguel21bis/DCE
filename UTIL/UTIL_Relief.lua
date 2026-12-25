@@ -4,7 +4,7 @@
 -- (ne pas modifier le fichier a la main). Lu ici (generation) et par DCE_Altitude.lua (en jeu).
 --   LoadRelief(theatre)                      charge le fichier une fois ; rend true si la grille est disponible
 --   ReliefAround(theatre, x, y, r, useMin)   relief MAX (ou MIN si useMin) des cellules couvertes par le rayon r autour de (x, y)
---                                            nil = hors grille, cellule "ff", ou theatre sans fichier : ne jamais deviner
+--                                            nil + raison = hors grille, cellule "ff", ou theatre sans fichier : ne jamais deviner
 -- Coordonnees .miz : x = nord, y = est.
 --=======================================================================================
 
@@ -14,7 +14,7 @@ local reliefDecoded = {}		-- lignes deja decodees : reliefDecoded["<cle>_max"][i
 local reliefMissingLogged = {}
 
 -- cle reelle du theatre dans DCE_ReliefData (le fichier ecrit "Caucasus", camp.theatre peut etre en minuscules)
-local function ReliefKey(theatre)
+local function reliefKey(theatre)
 	if not DCE_ReliefData or not theatre then return nil end
 	if DCE_ReliefData[theatre] then return theatre end
 	local low = string.lower(tostring(theatre))
@@ -25,16 +25,19 @@ local function ReliefKey(theatre)
 end
 
 function LoadRelief(theatre)
-	if ReliefKey(theatre) then return true end
-	if not theatre then return false end
+	if reliefKey(theatre) then return true end
+	if not theatre then
+		AddLog("UTIL_Relief : nom du theatre inconnu, grille de relief non chargee")
+		return false
+	end
 
 	-- le nom du fichier garde la casse ecrite par le scanner ; Windows ne fait pas la difference
 	local path = ReliefDataFolder .. "DCE_ReliefData_" .. tostring(theatre) .. ".lua"
-	local f = loadfile(path)
+	local f, errLoad = loadfile(path)
 	if not f then
 		if not reliefMissingLogged[theatre] then
 			reliefMissingLogged[theatre] = true
-			AddLog("UTIL_Relief : relief absent pour " .. tostring(theatre) .. " (" .. path .. "), replis habituels, aucune altitude inventee")
+			AddLog("UTIL_Relief : relief absent ou illisible pour " .. tostring(theatre) .. " (" .. tostring(errLoad) .. ")")
 		end
 		return false
 	end
@@ -45,14 +48,22 @@ function LoadRelief(theatre)
 		return false
 	end
 
-	return ReliefKey(theatre) ~= nil
+	if not reliefKey(theatre) then
+		local keys = {}
+		for key in pairs(DCE_ReliefData or {}) do keys[#keys + 1] = tostring(key) end
+		AddLog("UTIL_Relief : " .. path .. " est lu, mais il ne contient pas le theatre |" .. tostring(theatre) .. "| (contenu : " .. table.concat(keys, ", ") .. ")")
+		return false
+	end
+
+	return true
 end
 
 function ReliefAround(theatre, x, y, r, useMin)
-	local key = ReliefKey(theatre)
+	local key = reliefKey(theatre)
 	local d = key and DCE_ReliefData[key]
 	local src = d and (useMin and d.rowsMin or d.rows)
-	if not src or not x or not y then return nil end
+	if not src then return nil, "grille absente pour le theatre " .. tostring(theatre) end
+	if not x or not y then return nil, "position inconnue" end
 
 	local cacheKey = key .. (useMin and "_min" or "_max")
 	reliefDecoded[cacheKey] = reliefDecoded[cacheKey] or {}
@@ -65,19 +76,21 @@ function ReliefAround(theatre, x, y, r, useMin)
 
 	local best = nil
 	for i = i0, i1 do
-		if i < 0 or i >= d.nx then return nil end
+		if i < 0 or i >= d.nx then return nil, "hors de la grille" end
 		local row = cache[i]
 		if not row then
-			row = {}
 			local s = src[i]
+			if not s then return nil, "ligne " .. i .. " absente de la grille" end
+			row = {}
 			for k = 0, d.nz - 1 do
 				row[k] = tonumber(string.sub(s, 2 * k + 1, 2 * k + 2), 16)
 			end
 			cache[i] = row
 		end
 		for j = j0, j1 do
-			local v = (j >= 0 and j < d.nz) and row[j] or 255
-			if v == 255 then return nil end
+			if j < 0 or j >= d.nz then return nil, "hors de la grille" end
+			local v = row[j] or 255
+			if v == 255 then return nil, "zone non scannee" end
 			local h = v * d.q
 			if not best or (useMin and h < best) or (not useMin and h > best) then best = h end
 		end

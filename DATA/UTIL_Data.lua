@@ -606,7 +606,7 @@ TaskByPlane = {
 		["C-17A"] = true,
 
 		["vwv_sh2f"] = true,			--Mod
-		["vwv_hh2d"] = true,			--Mod
+
 		["CH-53E"] = true,
 		["UH-60A"] = true,
 		["UH-60L"] = true,			--Mod
@@ -824,17 +824,6 @@ Data_divers = {
 		moduleName = "VSN_F105",	--self_ID  require module name
 		folderModName = "VSN_F105",
 		EPLRS_Capacity = false,
-	-- 	Tasks = {
-	-- 		aircraft_task(CAP),
-	-- 		aircraft_task(Escort),
-	-- 		aircraft_task(FighterSweep),
-	-- 		aircraft_task(Intercept),
-	-- 		aircraft_task(Reconnaissance),
-	-- 		aircraft_task(GroundAttack),
-	-- 		aircraft_task(CAS),
-	-- 		aircraft_task(RunwayAttack),
-	-- 		aircraft_task(AntishipStrike),
-	--   },
 		playable = true,
 		vCruise = 205.5,	--TODO a confirmer
 		hCruise = 5315.2,
@@ -1560,6 +1549,7 @@ Data_divers = {
 		folderModName = "AH-1G",
 		vCruise = 55,	--TODO a verifier
 		hCruise = 50,
+		hHover = 2500,	--OGE m MSL (a confirmer)
 	},
 	["AH-1W"] = {
 		instrumentUnits = "imperial",
@@ -1573,77 +1563,40 @@ Data_divers = {
 		vCruise = 55,	--TODO a verifier
 		hCruise = 50,
 	},
-
-	["uh2a"] = {--mod
+	["uh2_base"] = {--mod
 		instrumentUnits = "imperial",
 		EPLRS_Capacity = false,
 		requiredModules = true,						--itsModule jjj_Kaman
 		moduleName = "jjj_Kaman",		--self_ID  require module name
 		folderModName = "[VWV] H-2",
+		addTasks = {
+			aircraft_task(SAR),
+			aircraft_task(CSAR),
+		},
 		vCruise = 40,	--TODO a verifier
 		hCruise = 500,
+		hHover = 2500,	--OGE m MSL (a confirmer)
+	},
+	["uh2a"] = {--mod
+		inheritedFrom = "uh2_base",
+		instrumentUnits = "imperial",
+		EPLRS_Capacity = false,
 		hHover = 2500,	--OGE m MSL (a confirmer)
 	},
 	["uh2b"] = {--mod
+		inheritedFrom = "uh2_base",
 		instrumentUnits = "imperial",
-		EPLRS_Capacity = false,
-		requiredModules = true,						--itsModule jjj_Kaman
-		moduleName = "jjj_Kaman",		--self_ID  require module name
-		folderModName = "[VWV] H-2",
-		vCruise = 40,	--TODO a verifier
-		hCruise = 500,
 		hHover = 2500,	--OGE m MSL (a confirmer)
 	},
 	["uh2c"] = {--mod
-		instrumentUnits = "imperial",
-		EPLRS_Capacity = false,
-		requiredModules = true,						--itsModule jjj_Kaman
-		moduleName = "jjj_Kaman",		--self_ID  require module name
-		folderModName = "[VWV] H-2",
-		vCruise = 40,	--TODO a verifier
-		hCruise = 500,
+		inheritedFrom = "uh2_base",
 		hHover = 2500,	--OGE m MSL (a confirmer)
 	},
 	["sh2f"] = {--mod
-		instrumentUnits = "imperial",
-		EPLRS_Capacity = false,
-		requiredModules = true,						--itsModule jjj_Kaman
-		moduleName = "jjj_Kaman",		--self_ID  require module name
-		folderModName = "[VWV] H-2",
-		vCruise = 40,	--TODO a verifier
-		hCruise = 500,
-	},
-	["vwv_uh2a"] = {--mod
-		instrumentUnits = "imperial",
-		EPLRS_Capacity = false,
-		requiredModules = true,						--itsModule
-		moduleName = "jjj_uh2a",		--self_ID  require module name
-		folderModName = "[VWV] UH-2A",
-		vCruise = 40,	--TODO a verifier
-		hCruise = 500,
+		inheritedFrom = "uh2_base",
 		hHover = 2500,	--OGE m MSL (a confirmer)
 	},
-	["vwv_uh2b"] = {--mod
-		instrumentUnits = "imperial",
-		EPLRS_Capacity = false,
-		requiredModules = true,						--itsModule
-		moduleName = "jjj_uh2b",		--self_ID  require module name
-		folderModName = "[VWV] UH-2B",
-		vCruise = 40,	--TODO a verifier
-		hCruise = 500,
-		hHover = 2500,	--OGE m MSL (a confirmer)
-	},
-	["vwv_uh2c"] = {--mod
-		instrumentUnits = "imperial",
-		EPLRS_Capacity = false,
-		requiredModules = true,						--itsModule
-		moduleName = "jjj_uh2c",
-		folderModName = "[VWV] UH-2C",
-		savedGameMod = true,
-		vCruise = 40,	--TODO a verifier
-		hCruise = 500,
-		hHover = 2500,	--OGE m MSL (a confirmer)
-	},
+	
 	["SH-3D"] = {--mod
 		instrumentUnits = "imperial",
 		requiredModules = true,						--itsModule
@@ -1652,26 +1605,6 @@ Data_divers = {
 		vCruise = 40,	--TODO a verifier
 		hCruise = 500,
 		hHover = 2500,	--OGE m MSL
-		addTasks = {
-			aircraft_task(SAR),
-			aircraft_task(CSAR),
-		},
-	},
-	["vwv_sh2f"] = {--mod
-		instrumentUnits = "imperial",
-		moduleName = "vwv_sh2f",
-		folderModName = "[VWV] SH-2F",
-		requiredModules = true,						--itsModule
-		hHover = 2500,	--OGE m MSL (a confirmer)
-	},
-	["vwv_ch46d"] = {
-		instrumentUnits = "imperial",
-		requiredModules = true,
-		moduleName = "tetet_ch46d",
-		folderModName = "[VWV] CH-46D",
-		hCruise = 200,
-		vCruise = 75, -- (m/s, ≈ 270 km/h)
-		hHover = 2500,	--OGE m MSL (a confirmer)
 		addTasks = {
 			aircraft_task(SAR),
 			aircraft_task(CSAR),
@@ -1687,6 +1620,20 @@ Data_divers = {
 		},
 		playable = true,
 	},
+	["vwv_ch46d"] = {
+		instrumentUnits = "imperial",
+		requiredModules = true,
+		moduleName = "tetet_ch46d",
+		folderModName = "[VWV] CH-46D",
+		hCruise = 200,
+		vCruise = 75, -- (m/s, ≈ 270 km/h)
+		hHover = 2500,	--OGE m MSL (a confirmer)
+		addTasks = {
+			aircraft_task(SAR),
+			aircraft_task(CSAR),
+		},
+	},
+
 	["CH-47D"] = {
 		instrumentUnits = "imperial",
 		EPLRS_Capacity = false,
@@ -1695,6 +1642,7 @@ Data_divers = {
 		},
 		hCruise = 200,
 		vCruise = 75, -- (m/s, ≈ 270 km/h)
+		hHover = 2500,	--OGE m MSL (a confirmer)
 		addTasks = {
 			aircraft_task(SAR),
 			aircraft_task(CSAR),
@@ -1713,6 +1661,26 @@ Data_divers = {
 			aircraft_task(CSAR),
 		},
 	},
+	["CH-53E"] = {
+		instrumentUnits = "imperial",
+		vCruise = 65,
+		hCruise = 500,
+		addTasks = {
+			aircraft_task(SAR),
+			aircraft_task(CSAR),
+		},
+		hHover = 2500,	--OGE m MSL (a confirmer)
+	},
+	["UH-60A"] = {
+		instrumentUnits = "imperial",
+		vCruise = 65,
+		hCruise = 500,
+		addTasks = {
+			aircraft_task(SAR),
+			aircraft_task(CSAR),
+		},
+		hHover = 2500,	--OGE m MSL (a confirmer)
+	},
 	["SH-60B"] = {
 		instrumentUnits = "imperial",
 		vCruise = 65,
@@ -1721,6 +1689,7 @@ Data_divers = {
 			aircraft_task(SAR),
 			aircraft_task(CSAR),
 		},
+		hHover = 2500,	--OGE m MSL (a confirmer)
 	},
 	["UH-60L"] = {
 		instrumentUnits = "imperial",
@@ -1729,6 +1698,7 @@ Data_divers = {
 			aircraft_task(SAR),
 			aircraft_task(CSAR),
 		},
+		hHover = 2500,	--OGE m MSL (a confirmer)
 	},
 	["OH58D"] = {
 		instrumentUnits = "imperial",
@@ -1737,6 +1707,11 @@ Data_divers = {
 		folderModName = "OH-58D",
 		hCruise = 150,
 		vCruise = 65, -- (m/s, ≈ 235 km/h)
+		hHover = 2000,	--OGE m MSL (a confirmer)
+		addTasks = {
+			aircraft_task(SAR),
+			aircraft_task(CSAR),
+		},
 	},
 
 
@@ -2044,6 +2019,10 @@ Data_divers = {
 	["Ka-27"] = {
 		instrumentUnits = "russian",
 		EPLRS_Capacity = false,
+		addTasks = {
+			aircraft_task(SAR),
+			aircraft_task(CSAR),
+		},
 	},
 	["Mi-8MT"] = {--data a garder, ancien module, information non accessible
 		instrumentUnits = "russian",
@@ -2090,6 +2069,10 @@ Data_divers = {
 	},
 	["Mi-26"] = {
 		hHover = 1500,
+		addTasks = {
+			aircraft_task(SAR),
+			aircraft_task(CSAR),
+		},
 	},
 	["Mi-28N"] = {
 		instrumentUnits = "russian",
@@ -2309,17 +2292,8 @@ IsHelicopter = {
 	["uh2b"] = {},                            --mod
 	["uh2c"] = {},                            --mod
 	["uh2d"] = {},                            --mod
+	["sh2f"] = {},                            --mod
 
-	["vwv_uh2a"] = {},                            --mod
-	["vwv_uh2b"] = {},                            --mod
-	["vwv_uh2c"] = {},                            --mod
-	["vwv_sh2f"] = {},                            --mod
-	["vwv_hh2d"] = {},                            --mod
-
-
-	-- ["vwv_ch46d"] = {},
-	-- ["CH-47D"] = {},
-	-- ["CH-47Fbl1"] = {},
 	["CH-53E"] = {},
 	["SH-3D"] = {},
 	["SH-60B"] = {},
@@ -4121,17 +4095,54 @@ end
 
 
 
-local function getDcsRootFromExe()
-    if not arg or type(arg[-1]) ~= "string" then
-        return nil
-    end
+-- Racine de DCS : premier dossier qui contient vraiment CoreMods/aircraft/A-10/entry.lua (meme test que DCEM_Function).
+-- Ordre : pathDCS (path.bat), luae.exe, camp, puis registre Windows seulement si les autres sont faux.
+-- Aucun dossier valable : une ligne dans le BugList, et on rend le premier chemin connu (comme avant).
+local function getDcsRoot()
+	local firstPath = nil
+	local tried = {}
 
-    -- normalisation séparateurs
-    local exe = arg[-1]:gsub("/", "\\")
+	local function check(path)
+		if type(path) ~= "string" then return nil end
+		path = path:gsub('"', ""):gsub("\\", "/"):gsub("%s+$", "")
+		if path == "" then return nil end
+		if not path:find("/$") then path = path .. "/" end
+		firstPath = firstPath or path
+		tried[#tried + 1] = path
+		local f = io.open(path .. "CoreMods/aircraft/A-10/entry.lua", "r")
+		if f then
+			f:close()
+			return path
+		end
+		return nil
+	end
 
-    -- retire \bin\luae.exe
-    local root = exe:match("^(.*)bin\\[^\\]+%.exe$")
-    return root
+	local exePath = nil
+	if arg and type(arg[-1]) == "string" then
+		exePath = arg[-1]:gsub("\\", "/"):match("^(.*/)bin[^/]*/[^/]+%.exe$")
+	end
+
+	local root = check(os.getenv("pathDCS")) or check(exePath)
+		or check(camp and camp.pathDCS) or check(camp and camp.path_dcs)
+	if root then return root end
+
+	if io.popen then
+		for _, key in ipairs({ "DCS World OpenBeta", "DCS World" }) do
+			local ok, p = pcall(io.popen, 'reg query "HKCU\\Software\\Eagle Dynamics\\' .. key .. '" /v Path 2>nul')
+			if ok and p then
+				local out = p:read("*a") or ""
+				p:close()
+				root = check(out:match("REG_SZ%s+([^\r\n]+)"))
+				if root then return root end
+			end
+		end
+	end
+
+	if type(AddLog) == "function" then
+		AddLog("DataDiscoveryA2 : dossier DCS introuvable, taches et radios des modules non lues. Chemins essayes : "
+			.. (#tried > 0 and table.concat(tried, " ; ") or "aucun"))
+	end
+	return firstPath
 end
 
 
@@ -4175,7 +4186,8 @@ function DataCompilation_DataDiscoveryA2(opts)
 	end
 
 	local path_camp = withSlash(opts.pathSavedGames or os.getenv('pathSavedGames') or (camp and camp.path))
-	local path_dcs  = withSlash(opts.pathDCS or os.getenv("pathDCS") or getDcsRootFromExe() or (camp and camp.path_dcs))
+	-- local path_dcs  = withSlash(opts.pathDCS or os.getenv("pathDCS") or getDcsRootFromExe() or (camp and camp.path_dcs))
+	local path_dcs  = withSlash(opts.pathDCS or getDcsRoot())
 
 	if stats then
 		stats.dcsRoot    = path_dcs or false
@@ -4477,9 +4489,16 @@ function DataCompilation_DataDiscoveryA2(opts)
 		if not path_dcs then return nil end
 		if not techIndex then
 			techIndex = {}
+			-- emplacements possibles du fichier qui declare les avions (HeavyMetalCore : Database/Aircraft/init.lua)
+			local initFiles = { "init.lua", "entry.lua", "Database/init.lua", "Database/Aircraft/init.lua" }
+
 			for _, modName in ipairs(techMods) do
+				-- modRoot reste la racine du module : c'est le current_mod_path attendu par les dofile de init.lua
 				local modRoot = path_dcs .. "CoreMods/tech/" .. modName
-				for _, file in ipairs({ "init.lua", "entry.lua" }) do
+				local nbFound = 0
+				local why = "aucun init.lua / entry.lua trouve"
+
+				for _, file in ipairs(initFiles) do
 					local fp = modRoot .. "/" .. file
 					local f = io.open(fp, "r")
 					if f then
@@ -4490,11 +4509,18 @@ function DataCompilation_DataDiscoveryA2(opts)
 								local n = aircraft.Name or aircraft.self_ID
 								if type(n) == "string" and not techIndex[n] then
 									techIndex[n] = { fullPath = fp, modRoot = modRoot }
+									nbFound = nbFound + 1
 								end
 							end
+							why = file .. " : " .. tostring(cacheInfo[fp] and cacheInfo[fp].err or "aucun avion declare")
+						else
+							why = file .. " : " .. tostring(collected)
 						end
-						break
 					end
+				end
+
+				if nbFound == 0 then
+					log("DataDiscoveryA2 : aucun avion lu dans " .. modRoot .. " : " .. why)
 				end
 			end
 		end
@@ -4694,6 +4720,7 @@ function DataCompilation_TaskByPlane()
 	-- taches declarees "a part" : absentes de la table statique TaskByPlane
 	TaskByPlane["SAR"] = TaskByPlane["SAR"] or {}
 	TaskByPlane["CSAR"] = TaskByPlane["CSAR"] or {}
+	TaskByPlane["Laser Illumination"] = TaskByPlane["Laser Illumination"] or {}
 
 	-- 1) addTasks : on les ajoute a Tasks quand elles n'y sont pas deja
 	for planeName, planeData in pairs(Data_divers) do
@@ -4761,7 +4788,7 @@ function DataCompilation_TaskByPlane()
 		if #manque > 0 then
 			table.sort(manque)
 			local txt = "UTIL_Data DataCompilation_TaskByPlane: helicos Transport sans SAR et/ou CSAR declare(s) : "..table.concat(manque, ", ")
-			print(txt)
+			-- print(txt)
 			if AddLog then AddLog(txt) end
 		end
 	end

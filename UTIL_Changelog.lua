@@ -1,8 +1,8 @@
 if not versionDCE then versionDCE = {} end
 
-versionDCE["UTIL_Changelog.lua"] = "22.115.645"
+versionDCE["UTIL_Changelog.lua"] = "22.121.663"
 if not VersionDCE then VersionDCE = {} end
-VersionDCE["UTIL_Changelog.txt"] = "22.115.645"
+VersionDCE["UTIL_Changelog.txt"] = "22.121.663"
 
 
 
@@ -16,42 +16,48 @@ and campaign customization.
 It is intended for **players and campaign makers**, not only developers.
 
 ---
-
-known issues:
-- [pedro]	lands on another ship instead of CV or LHA
-- [target]	a squadron is assigned to a target while another squadron (identical type&task) is based closer to it.
-
-known issues:
+---
+---known issues:
 - [pedro]    lands on another ship instead of CV or LHA
 - [target]   a squadron is assigned to a target while another squadron (identical type&task) is based closer to it
 - [heli]     SA342 may still crash into mountainsides
 
+NOTE: everything about the Wargame is not finished yet. The Wargame itself cannot be used for now.
 
--- ##  Version xx.xxx.xxx
+-- ##  Version 22.121.663
     ###  Fixed
-        RadioF10: crashes in ReFueling/RequestCAP (no tanker/CAP found), bingo distance cache, "Get out" menu targeting wrong player
-        SAR: radio beacon bugs; CSAR direct return with empty route
-        removed Perf_* instrumentation (crash when campL.debug enabled)
+        Generator: no more flights than available aircraft, no more duplicated support flights
+        Red helicopters (Mi-24P...) not flying: up to 3 packages per target when squadrons outnumber targets
+        humainOnly: AI flights no longer fly when the player picks another squadron
+        AI wingmen not landing
+        AI flights too late on the carrier deck now start in the air
+        AI air starts far too high in campaigns with many packages
+        Helicopters circling for a long time after take-off (FARP, carrier, SAR/CSAR)
+        CSAR: few or no missions despite ejected pilots waiting; direct return with empty route
+        SAR: radio beacon bugs
+        F10 menu: crashes in Refueling/Request CAP, "Get out" applied to the wrong player
+        Duplicate TACAN (mostly FARP)
+        Duplicate group/unit IDs and names after template import (base_mission kept)
+        Mods required by activated templates were lost after a few missions
     ###  Changed
-        helicopters: new valley-following altitude algorithm (DCE_Altitude.lua), no fixed attack altitude
-        SAR/CSAR: hoist rescue only, CSAR returns through valleys
-        scripts reorganised (DCE_ prefix, DCE_Util_Common / DCE_Background / DCE_RadioF10)
-    ###  Add
-        DCE_Convoys, DCE_Airlift (Wargame), flight tracks (MissionTracks.txt), DCE_Markers (F10 markers from DCE_Manager)
-        compatible with DCE_Manager
-		
-
-	### Fixed
-	- Generator: no more flights created beyond available aircraft; support flights no longer duplicated; 1-2 aircraft rules respected
-	- Duplicate group/unit IDs and names after template import (base_mission kept, imported element renumbered)
-	- Red helicopters (Mi-24P...) not flying: up to 3 packages per target when squadrons outnumber targets
-	- humainOnly: AI flights of a human-only squadron no longer fly when the player picks another squadron
-	### Added
-	- humainProhibit_IAOnly squadron flag (squadron never offered to a human)
-	- Wargame airlift: AI and player helicopter supply flights, deliveries counted in the debrief
-	- Wargame: a captured airbase is destroyed for good (squads and aircraft unusable)
-	- Helicopter spawn/orbit altitude adapted to terrain relief (Caucasus, Kola)
-
+        Helicopters: follow valleys, spawn/orbit altitude adapted to terrain (Caucasus, Kola, Syria, PG)
+        Helicopters: targets above their ceiling are refused; they no longer escort planes
+        SAR/CSAR: hoist rescue only
+        CSAR: any squadron in range can go, the closest is preferred
+        SAR: a squadron without a SAR target gets one automatically (2 helicopters)
+        Tankers: patterns placed outside cloud layers
+        MP: no more AI flights with the same task added to the clients' package (AI escort/SEAD kept)
+        MP: an impossible CSAR request is replaced by SAR
+        First missions: loadout minscore reduced, so more flights
+        conf_mod: dayMarginMin (minutes) replaces hourlyTolerance
+        A player squadron without any usable loadout stops the generation and gives the reason
+    ###  Added
+        Compatible with DCE_Manager (F10 markers, automatic dawn/dusk...)
+        conf_mod: flightTrack, records flights and draws them on the debriefing map
+        humainProhibit_IAOnly squadron flag: AI only, never offered to a human (opposite of humainOnly)
+        CampaignMaker: menu [K] of FirstMission removes from camp_triggers_init the triggers using units missing from base_mission, AND all triggers using templates (list + confirmation + backup)
+        Wargame: road convoys, helicopter supply flights (AI and player) counted in the debrief
+        Wargame: a captured airbase is destroyed for good (squads and aircraft unusable)
 
 
 -- ##  Version 22.115.645

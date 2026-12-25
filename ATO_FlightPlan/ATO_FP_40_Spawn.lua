@@ -68,7 +68,12 @@ local function spawnOn(arg_Spawn, arg_Waypoints, arg_Group, arg_Pn, arg_SpawnTim
 		alt_Role = 2
 	end
 
-	-- helico dont le spawn en l'air a deja ete calcule avec le relief (ATO_FP_60_Loop.lua : HeliSpawnFix) :
+	-- helico prevu au sol et finalement mis en vol ici : son altitude est calculee avec le relief autour de sa base
+	if arg_Spawn == "air" and AtoFP.is_helicopter and AtoFP.HeliSpawnOnRelief then
+		AtoFP.HeliSpawnOnRelief(arg_Flight[arg_f], arg_Waypoints)
+	end
+
+	-- helico dont le spawn en l'air a deja ete calcule avec le relief (ATO_FP_60_Loop.lua : HeliSpawnFix / HeliSpawnOnRelief) :
 	-- on garde son altitude et sa position, sans decalage lateral ni etagement vertical
 	local heliPlan = AtoFP.heliInfo and arg_Flight[arg_f] and AtoFP.heliInfo[arg_Flight[arg_f]]
 	local heliKeep = AtoFP.is_helicopter and heliPlan and heliPlan.spawnAlt and true or false
@@ -184,6 +189,7 @@ local function spawnOn(arg_Spawn, arg_Waypoints, arg_Group, arg_Pn, arg_SpawnTim
 			if AtoFP.is_helicopter then
 				if heliKeep then
 					arg_Group.units[n].alt = arg_Waypoints[1]["alt"]					-- meme altitude que wp1 (calculee avec le relief), pas d'etagement
+					arg_Group.units[n].alt_type = arg_Waypoints[1]["alt_type"]			-- et meme type (BARO)
 				else
 					-- group.units[n]["alt"] = alt  + (Pn * 10) + alt_Role * 11
 					arg_Group.units[n].alt = ((arg_Pn-1) * spacing/1.2) + ((arg_f-1) * spacing) + arg_Waypoints[1]["alt"] + (spacing * n) 		--ANTI-COLLISION A

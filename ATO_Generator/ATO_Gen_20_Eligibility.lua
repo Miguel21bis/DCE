@@ -384,14 +384,40 @@ local SOLO_TASKS = {
 	["AFAC"] = true,
 	["Refueling"] = true,
 	["Reconnaissance"] = true,
+	["SAR"] = true,
+	["CSAR"] = true,
 }
 
+--Vrai si la tâche a au moins une cible active que ce squad pourrait prendre.
+--Pourquoi: sans pilote éjecté, le CSAR gardait quand même des hélicos, et le SAR n'avait plus rien.
+--Seulement CSAR / SAR / Transport : les autres tâches gardent leur part comme avant.
+local function taskHasTarget(unit, taskName)
+
+	if taskName ~= "CSAR" and taskName ~= "SAR" and taskName ~= "Transport" then return true end
+
+	--camp du squad
+	local unitSide
+	for sideName, units in pairs(oob_air) do
+		for _, squad in pairs(units) do
+			if squad == unit then unitSide = sideName end
+		end
+	end
+
+	for _, target in pairs((unitSide and targetlist[unitSide]) or {}) do
+		if type(target) == "table" and target.task == taskName and not target.inactive and target.ATO then
+			--SAR et Transport : la cible doit partir de la base du squad (sauf airlift wargame)
+			if taskName == "CSAR" or target.wargameLogistic == "airlift" or target.base == unit.base then
+				return true
+			end
+		end
+	end
+
+	return false
+end
+
 --Répartit les avions d'un squad entre ses tâches actives, au prorata de tasksCoef, par paires
---(unité de 2, sauf tâches solo type AWACS/AFAC/Refueling/Reconnaissance = unité de 1).
---Pourquoi: un squad avec Escort=5 et CAP=1 doit voir ses avions se répartir ~5/6 Escort, ~1/6 CAP,
---pas systématiquement 100% sur l'une ou l'autre. Une tâche dont la part arrondie tombe à 0 est
---simplement absente de la table retournée (pas assez d'avions pour l'ouvrir en paire complète).
---Le résultat est stocké dans AcftAvail[squad].prorataTask (ex-taskCap) : la part "prorata" de chaque tâche pour les vols de l'IA.
+--(unité de 2, sauf tâches de SOLO_TASKS = unité de 1).
+--Le résultat est stocké dans AcftAvail[squad].prorataTask : la part de chaque tâche pour les vols de l'IA.
 --(Une demande multijoueur n'est PAS limitée par cette part : voir MP_Overdrive dans ATO_Gen_60_Package.lua)
 local function allocateAircraftByTask(unit, totalAvailable)
 
@@ -403,7 +429,7 @@ local function allocateAircraftByTask(unit, totalAvailable)
 	local totalCoef = 0
 
 	for taskName, enabled in pairs(unit.tasks) do
-		if enabled then
+		if enabled and taskHasTarget(unit, taskName) then
 			local coef = unit.tasksCoef[taskName] or 1
 			if coef > 0 then
 				candidates[#candidates + 1] = {
@@ -438,9 +464,7 @@ local function allocateAircraftByTask(unit, totalAvailable)
 	end
 
 	--2eme passage: distribue ce qui reste (par paquets de unitSize) aux tâches ayant le plus gros reste
-	--CORRECTION (bug 14) : a reste egal, table.sort n'est pas stable et 'candidates' vient de pairs() (ordre indefini) :
-	--la tache qui recevait l'avion restant changeait d'une generation a l'autre. On departage par le nom de la tache
-	--pour obtenir une repartition reproductible.
+	--à reste égal, on départage par le nom de la tâche pour une répartition reproductible
 	table.sort(candidates, function(a, b)
 		if a.remainder ~= b.remainder then
 			return a.remainder > b.remainder

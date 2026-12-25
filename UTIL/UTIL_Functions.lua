@@ -814,20 +814,37 @@ function AssignCallnameSquad()
 	end
 end
 
+--messages d'information : ils ne vont dans la BugList qu'en debug (texte cherche tel quel dans le message)
+local infoMessages = {
+	"|+T",											--controles des vols de ATO_FP_60_Loop (T1 a T18)
+	"|+FPCHK| FlightPlan check: 0 error",
+	"RadioAudit :",
+	"AtoFP if not TaskByPlane",
+	"AtoTE pas de menace air",
+	"MainNM doublons corriges",
+	"MainNM date du .miz corrigee",
+	"WG airlift: ",
+}
+
 function AddLog(txt)
 	if not BugList then BugList = {} end
 
-	if #BugList >=1 then
-		for n=1, #BugList do
-			if BugList[n] == txt then
-				-- le bug est déjà enregistré, inutile de l'ajouter
+	if Debug and not Debug.debug then
+		for n = 1, #infoMessages do
+			if string.find(tostring(txt), infoMessages[n], 1, true) then
 				return
 			end
 		end
 	end
 
-	table.insert(BugList,txt)
+	for n = 1, #BugList do
+		if BugList[n] == txt then
+			-- le bug est déjà enregistré, inutile de l'ajouter
+			return
+		end
+	end
 
+	table.insert(BugList, txt)
 end
 
 	--sort() trie la table alpha en fonction du priority

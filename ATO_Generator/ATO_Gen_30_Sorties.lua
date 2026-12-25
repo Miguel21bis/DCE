@@ -550,6 +550,9 @@ function processEligibleLoadout(draftContext, sideName, task, target, target_nam
 	--attention, overideMP_A garde une ancienne valeur a true
 	draftContext.overideMP_A = false
 
+	--cible SAR créée automatiquement : réservée à son squad
+	if task == "SAR" and target.autoSarSquad and target.autoSarSquad ~= unit.name then return end
+
 	if ( target.base and  ((task == "Intercept" and target.base == unit.base) or (task == "SAR" and target.base == unit.base) ) or (task == "Transport" and target.base == unit.base) or (task == "Nothing" and target.base == unit.base)
 		) or (task ~= "Intercept" and task ~= "Transport" and task ~= "Nothing" and task ~= "SAR") then
 		--intercept and transport missions are only assigned to units of a certain base as per targetlist
@@ -1004,19 +1007,9 @@ function processEligibleLoadout(draftContext, sideName, task, target, target_nam
 							remainingFirepowerNeeded = target.firepower.min
 						end
 
-						-- if remainingFirepowerNeeded <= 0 and not draftContext.overideMP_A then
+						--SAR : chaque draft demande le nombre complet (un seul package par cible, donc pas de surplus)
+						if task == "SAR" then remainingFirepowerNeeded = target.firepower.max end
 
-						-- 	if isDebugModeA3 then
-						-- 		debugLog(
-						-- 			"draftId"..draftId .." A_29_B target already satisfied "
-						-- 			..target_name .." assigned: "..assignedFirepower .." / "..target.firepower.max
-						-- 		)
-						-- 	end
-
-						-- 	break
-						-- end
-
-						-- local firepowerRequest = GetWeightedRandom(target.firepower.min, target.firepower.max, bias)
 						local firepowerRequest = GetWeightedRandom( target.firepower.min, remainingFirepowerNeeded, bias )
 						draftContext.aircraft_requested = firepowerRequest / currentLoadout.firepower
 

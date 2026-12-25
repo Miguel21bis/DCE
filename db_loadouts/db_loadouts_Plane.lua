@@ -19854,6 +19854,30 @@ db_loadouts = {
 				},
 			},
 		},
+		["Laser Illumination"] = {
+			["Laser no weapons"] = {
+				attributes =  { },
+				code_loadout =  { "All" },
+				night = true,
+				adverseWeather = true,
+				range = 500000,
+				firepower = 1,
+				vCruise = 110,
+				vAttack = 110,
+				hCruise = 9000,
+				hAttack = 9000,
+				tStation = 18000,
+				sortie_rate = 6,
+				stores = {
+					pylons = {
+					},
+					fuel = 1300,
+					flare = 0,
+					chaff = 0,
+					gun = 0,
+				},
+			},
+		},
 	},
 	["F-117A"] = {
 		Strike = {

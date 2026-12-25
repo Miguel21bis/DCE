@@ -1707,35 +1707,35 @@ if Debug.debug then
 	campFile:write(camp_str)															--save new data
 	campFile:close()
 
-	local function diagMenaceAir(sideName)
-		if #Fighterthreats[sideName] > 0 then return end
-		local c = {squads = 0, inactive = 0, base = 0, ready0 = 0, noTask = 0, noLoadout = 0}
-		local airTasks = {["Escort"] = true, ["Fighter Sweep"] = true, ["CAP"] = true, ["Intercept"] = true}
-		for _, sq in ipairs(oob_air[sideName] or {}) do
-			c.squads = c.squads + 1
-			local b = db_airbases[sq.base]
-			if sq.inactive then
-				c.inactive = c.inactive + 1
-			elseif not (b and b.inactive ~= true and b.x and b.y) then
-				c.base = c.base + 1
-			elseif not (sq.roster and sq.roster.ready and sq.roster.ready > 0) then
-				c.ready0 = c.ready0 + 1
-			else
-				local hasTask, hasLoadout = false, false
-				for task, on in pairs(sq.tasks or {}) do
-					if on and airTasks[task] then
-						hasTask = true
-						if LoadoutsList[sq.type] and LoadoutsList[sq.type][task] then hasLoadout = true end
-					end
-				end
-				if not hasTask then c.noTask = c.noTask + 1
-				elseif not hasLoadout then c.noLoadout = c.noLoadout + 1 end
-			end
-		end
-		AddLog("AtoTE pas de menace air "..sideName.." : "..c.squads.." squad(s) -> inactif "..c.inactive..", base invalide/inactive "..c.base..", 0 avion pret "..c.ready0..", sans tache air-air "..c.noTask..", sans loadout air-air "..c.noLoadout.." (details : Debug/threat_Fighterthreats_AtoTE.lua)")
-	end
-	diagMenaceAir("blue")
-	diagMenaceAir("red")
+	-- local function diagMenaceAir(sideName)
+	-- 	if #Fighterthreats[sideName] > 0 then return end
+	-- 	local c = {squads = 0, inactive = 0, base = 0, ready0 = 0, noTask = 0, noLoadout = 0}
+	-- 	local airTasks = {["Escort"] = true, ["Fighter Sweep"] = true, ["CAP"] = true, ["Intercept"] = true}
+	-- 	for _, sq in ipairs(oob_air[sideName] or {}) do
+	-- 		c.squads = c.squads + 1
+	-- 		local b = db_airbases[sq.base]
+	-- 		if sq.inactive then
+	-- 			c.inactive = c.inactive + 1
+	-- 		elseif not (b and b.inactive ~= true and b.x and b.y) then
+	-- 			c.base = c.base + 1
+	-- 		elseif not (sq.roster and sq.roster.ready and sq.roster.ready > 0) then
+	-- 			c.ready0 = c.ready0 + 1
+	-- 		else
+	-- 			local hasTask, hasLoadout = false, false
+	-- 			for task, on in pairs(sq.tasks or {}) do
+	-- 				if on and airTasks[task] then
+	-- 					hasTask = true
+	-- 					if LoadoutsList[sq.type] and LoadoutsList[sq.type][task] then hasLoadout = true end
+	-- 				end
+	-- 			end
+	-- 			if not hasTask then c.noTask = c.noTask + 1
+	-- 			elseif not hasLoadout then c.noLoadout = c.noLoadout + 1 end
+	-- 		end
+	-- 	end
+	-- 	AddLog("AtoTE pas de menace air "..sideName.." : "..c.squads.." squad(s) -> inactif "..c.inactive..", base invalide/inactive "..c.base..", 0 avion pret "..c.ready0..", sans tache air-air "..c.noTask..", sans loadout air-air "..c.noLoadout.." (details : Debug/threat_Fighterthreats_AtoTE.lua)")
+	-- end
+	-- diagMenaceAir("blue")
+	-- diagMenaceAir("red")
 
 end
 

@@ -784,6 +784,25 @@ end
 function AssignedFrequencies()
 	Assigned_freq = {}
 
+	--fréquence (MHz) d'un porte-avions, lue sur le bateau dans oob_ground.
+	--Pourquoi: db_airbases ne la reçoit que plus tard (DC_NavalEnvironment.lua), elle n'était donc pas réservée ici.
+	local function shipFrequency(unitName)
+		for _, side in pairs(oob_ground or {}) do
+			for _, country in pairs(side) do
+				if type(country) == "table" and country.ship and country.ship.group then
+					for _, group in pairs(country.ship.group) do
+						for _, unit in pairs(group.units or {}) do
+							if unit.name == unitName and tonumber(unit.frequency) then
+								return tonumber(unit.frequency) / 1000000
+							end
+						end
+					end
+				end
+			end
+		end
+		return nil
+	end
+
 	--liste toutes les Fréquences déjà existantes pour ne pas creer de doublon
 	for basename, base in pairs(db_airbases) do
 		if base.ATC_frequency and base.ATC_frequency ~= "" and type(base.ATC_frequency)~= "table" then
@@ -795,25 +814,19 @@ function AssignedFrequencies()
 					AddLog("BUG whith AssignedFrequencies(): base.ATC_frequency is not a number for base "..basename)
 				end
 			end
-			-- print("DEBUG AssignedFrequencies() base.ATC_frequency: "..tostring(base.ATC_frequency).." for base "..basename)
-			-- Assigned_freq[tonumber(base.ATC_frequency)] = basename
 		elseif base.ATC_frequency and type(base.ATC_frequency)== "table" then
 			for n , freq in ipairs(base.ATC_frequency) do
 				Assigned_freq[tonumber(freq)] = basename
 			end
 		else
-			-- print("BUG whith AssignedFrequencies():")
-			AddLog("BUG whith AssignedFrequencies(): base.ATC_frequency is nil for base "..basename)
+			local freqShip = base.unitname and shipFrequency(base.unitname)
+			if freqShip then
+				Assigned_freq[freqShip] = basename
+			else
+				AddLog("BUG whith AssignedFrequencies(): base.ATC_frequency is nil for base "..basename)
+			end
 		end
 	end
-
-	-- camp_str = "Assigned_freq = " .. TableSerialization(Assigned_freq, 0)						--make a string
-	-- campFile = io.open("Debug/RADIO_Assigned_freq.lua", "w")  or error("Failed to open debug file")
-	-- campFile:write(camp_str)																		--save new data
-	-- campFile:close()
-
-	-- print("AssignedFrequencies()")
-	-- os.execute 'pause'
 end
 
 

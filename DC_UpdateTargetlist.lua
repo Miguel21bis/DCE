@@ -53,6 +53,86 @@ for sideName, targets in pairs(targetlist) do
 	end
 end
 
+--Crée une cible SAR par squad SAR actif, sur chaque base qui n'a aucune cible SAR définie dans targetlist.
+--Chaque cible demande 2 hélicos et elle est réservée à son squad (autoSarSquad, lu par ATO_Gen_30_Sorties.lua).
+--Une cible SAR définie par le campaign maker, même inactive, est toujours respectée : rien n'est créé sur sa base.
+local function addMissingSarTargets()
+
+	if type(oob_air) ~= "table" or type(db_airbases) ~= "table" then return end
+
+	for sideName, targets in pairs(targetlist) do
+
+		--les cibles automatiques de la mission précédente sont refaites à neuf (un squad a pu changer de base)
+		for i = #targets, 1, -1 do
+			if targets[i].autoSarSquad then table.remove(targets, i) end
+		end
+
+		local baseDone = {}		--bases qui ont une cible SAR du campaign maker
+		local nameUsed = {}
+		local model				--une cible SAR existante du camp : on reprend son radius et sa priority
+
+		for _, target in ipairs(targets) do
+			nameUsed[tostring(target.titleName or target.name)] = true
+			if target.task == "SAR" and target.base then
+				baseDone[target.base] = true
+				model = model or target
+			end
+		end
+
+		for _, unit in ipairs(oob_air[sideName] or {}) do
+
+			local base = unit.base and db_airbases[unit.base]
+			local loadouts = LoadoutsList and LoadoutsList[unit.type] and LoadoutsList[unit.type]["SAR"]
+
+			if not unit.inactive and unit.tasks and unit.tasks["SAR"] and loadouts
+				and base and base.inactive ~= true and not baseDone[unit.base] then
+
+				--le radius ne doit pas dépasser la portée du loadout SAR, sinon le vol est refusé
+				local rangeMax = 0
+				for _, loadout in pairs(loadouts) do
+					if type(loadout) == "table" and (tonumber(loadout.range) or 0) > rangeMax then
+						rangeMax = tonumber(loadout.range)
+					end
+				end
+
+				if rangeMax > 0 then
+
+					--"FARP London SAR Alert", puis "FARP London SAR Alert 2" pour le 2e squad de la base
+					local targetName = unit.base.." SAR Alert"
+					local n = 2
+					while nameUsed[targetName] do
+						targetName = unit.base.." SAR Alert "..n
+						n = n + 1
+					end
+					nameUsed[targetName] = true
+
+					targets[#targets + 1] = {
+						name = targetName,
+						titleName = targetName,
+						task = "SAR",
+						base = unit.base,
+						autoSarSquad = unit.name,
+						radius = math.min((model and tonumber(model.radius)) or 150000, rangeMax),
+						priority = (model and tonumber(model.priority)) or 10,
+						firepower = { min = 1, max = 2 },		--2 hélicos, ou 1 seul s'il n'en reste qu'un
+						attributes = {},
+						inactive = false,
+						ATO = true,
+					}
+
+					--console seulement : ce n'est pas un bug, donc pas de AddLog
+					if Debug.debug then
+						print("DC_UT cible SAR creee : |"..targetName.."| ("..tostring(sideName)..") pour le squad |"..tostring(unit.name).."|")
+					end
+				end
+			end
+		end
+	end
+end
+
+addMissingSarTargets()
+
+
 if not DC_UpdateTargetlist_counter then
 	DC_UpdateTargetlist_counter = 1
 else
@@ -572,7 +652,6 @@ local function checkRequiredModules()
 	table.sort(sortedFiles)
 
 	--2) leurs modules requis -> ListRequiredModules (meme structure qu'avant : name + origine)
-	local nbModules = 0
 	for _, file in ipairs(sortedFiles) do
 		for _, moduleName in ipairs(readTemplateModules(file)) do
 			local origine = "Template: "..file
@@ -583,18 +662,12 @@ local function checkRequiredModules()
 					["name"] = moduleName,
 					["origine"] = { origine },
 				}
-				nbModules = nbModules + 1
 			end
 		end
 	end
 
-	if Debug.debug and #sortedFiles > 0 then
-		AddLog("DC_UT requiredModules : "..#sortedFiles.." template(s) actif(s) dans oob_ground ("..table.concat(sortedFiles, ", ").."), "..nbModules.." module(s) requis ajoute(s)")
-	end
-
 	return false
 end
-
 
 
 checkRequiredModules()
