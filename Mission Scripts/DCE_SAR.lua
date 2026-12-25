@@ -1,7 +1,7 @@
 -- auteur : Miguel21
--- 
+--
 -- .
-------------------------------------------------------------------------------------------------------- 
+-------------------------------------------------------------------------------------------------------
 
 
 local nbManhunt = {
@@ -11,6 +11,11 @@ local nbManhunt = {
 }
 
 local NB_MAX_MANHUNT = 20
+
+-- logs de suivi : ecrits seulement en mode debug (campL.debug). Les erreurs restent ecrites par env.info.
+local function logSar(txt)
+	if campL and campL.debug then env.info(txt) end
+end
 
 local guideSAR = {}
 local walkEjectedPilot = {}
@@ -22,7 +27,7 @@ local createWreckCrew = {}
 -- --prepare campaign path
 -- path = string.gsub(camp.path, "/", "\\")																		--replace slashes in campaign path with double-backslashes
 -- if  string.sub (camp.path, 2, 2) ~= ":" then																		--si le chemin est differen de C:\Users ou D:\Users
--- 	path = os.getenv('USERPROFILE') .. "\\" .. path																	--get path of windows userprofile and add to campaign path	
+-- 	path = os.getenv('USERPROFILE') .. "\\" .. path															--get path of windows userprofile and add to campaign path
 -- else
 -- 	pathDD = string.sub (camp.path, 1, 2)
 
@@ -82,6 +87,80 @@ if campL.debug then
 end
 
 
+-------------------------------------------------------------------------------------------------------
+-- POIDS DU PILOTE RECUPERE (trigger.action.setUnitInternalCargo)
+-- ajoute la masse du pilote a l'helico a l'embarquement, remet a 0 quand l'helico se pose sur une base
+-------------------------------------------------------------------------------------------------------
+local PILOT_WEIGHT_ENABLE = true -- false = aucun poids ajoute (joueur ET IA)
+local PILOT_WEIGHT_AI     = true -- false = poids uniquement pour les helicos joueurs (coupe la partie IA en cas de probleme)
+local PILOT_WEIGHT_KG     = 100  -- masse d'un pilote recupere (kg), equipement compris
+
+local PilotWeightOnBoard  = {}   -- [nom de l'unite helico] = nombre de pilotes a bord
+local PilotWeightDone     = {}   -- [nom du pilote] = true : evite de compter 2 fois le meme pilote
+
+local function addPilotWeight(uName, pilotName)
+	if not PILOT_WEIGHT_ENABLE or not uName or PilotWeightDone[pilotName] then
+		return
+	end
+
+	local ok, err = pcall(function()
+		local u = Unit.getByName(uName)
+		if not u or not u:isExist() then
+			return
+		end
+
+		local isPlayer = (u:getPlayerName() ~= nil)
+		if not isPlayer and not PILOT_WEIGHT_AI then
+			return
+		end
+
+		PilotWeightDone[pilotName] = true
+
+		local n = (PilotWeightOnBoard[uName] or 0) + 1
+		PilotWeightOnBoard[uName] = n
+		trigger.action.setUnitInternalCargo(uName, n * PILOT_WEIGHT_KG)
+
+		logSar("DCE_SAR pilotWeight ADD helico: " ..
+		tostring(uName) ..
+		" player: " .. tostring(isPlayer) .. " pilotes: " .. tostring(n) .. " masse: " .. tostring(n * PILOT_WEIGHT_KG))
+	end)
+
+	if not ok then
+		env.info("DCE_SAR pilotWeight ERROR add: " .. tostring(err))
+	end
+end
+
+--remet la masse a 0 quand l'helico se pose sur une base (airbase, FARP, navire)
+local pilotWeightHandler = {}
+function pilotWeightHandler:onEvent(event)
+	if event.id ~= world.event.S_EVENT_LAND or not event.place then
+		return
+	end
+
+	local init = event.initiator
+	if not init then
+		return
+	end
+
+	local ok, uName = pcall(function() return init:getName() end)
+
+	if ok and uName and PilotWeightOnBoard[uName] then
+		PilotWeightOnBoard[uName] = nil
+
+		local ok2, err = pcall(trigger.action.setUnitInternalCargo, uName, 0)
+		if not ok2 then
+			env.info("DCE_SAR pilotWeight ERROR reset: " .. tostring(err))
+		end
+
+		logSar("DCE_SAR pilotWeight RESET helico: " .. tostring(uName))
+	end
+end
+
+if PILOT_WEIGHT_ENABLE then
+	world.addEventHandler(pilotWeightHandler)
+end
+
+
 function DespawnSoldierAliasPilot(arg)
 	local pilotName = arg[1]
 	local embarkation = arg[2]
@@ -89,22 +168,34 @@ function DespawnSoldierAliasPilot(arg)
 	local uSAR_Name = arg[4]
 
 
-	env.info("DCE_DespawnSoldierAliasPilot START "..tostring(pilotName))
+	logSar("DCE_DespawnSoldierAliasPilot START " .. tostring(pilotName))
+
+	--14/12/2026 : l'helico doit exister et etre vivant pour embarquer le pilote.
+	--Cas du log du 14/12 : CSAR abattu en stationnaire, la tache suivante du waypoint a quand meme lance cette commande avec
+	--uSAR_Name = nil -> "table index is nil" (ligne EjectedPilotOnBoard[uSAR_Name]) et pilote marque "rescued" a tort.
+	local uSAR = uSAR_Name and Unit.getByName(uSAR_Name)
+	if not (uSAR and uSAR:isExist() and uSAR:getLife() >= 1) then
+		env.info("DCE_DespawnSoldierAliasPilot ANNULE : helico absent ou detruit (" .. tostring(uSAR_Name) .. "), pilote " .. tostring(pilotName) .. " laisse au sol")
+		return
+	end
 
 	for MGRS_Chute, zone in pairs(ZoneSAR) do
 		for pilotN, ejectedPilot in ipairs(zone) do
-			if ejectedPilot.name and ejectedPilot.name == pilotName    then	--and ejectedPilot.embarked ~= true
-
-				env.info( "DCE_SAR: the pilot :"..pilotName.." is on board ".." ejectedPilot.coalitionId: "..tostring(ejectedPilot.coalitionId))
+			if ejectedPilot.name and ejectedPilot.name == pilotName then --and ejectedPilot.embarked ~= true
+				logSar("DCE_SAR: the pilot :" ..
+				pilotName .. " is on board " .. " ejectedPilot.coalitionId: " .. tostring(ejectedPilot.coalitionId))
 				-- trigger.action.outText("DCE_SAR: the pilot:"..EjectedPilotName.." is on board", 10)
 
 				if ejectedPilot.coalitionId then
-					trigger.action.outTextForCoalition(ejectedPilot.coalitionId, "SAR Coalition: the pilot:"..pilotName.." is on board", 10)
+					trigger.action.outTextForCoalition(ejectedPilot.coalitionId,
+						"SAR Coalition: the pilot:" .. pilotName .. " is on board", 10)
 				end
 
 				EjectedPilotOnBoard[uSAR_Name] = EjectedPilotOnBoard[uSAR_Name] or {}
-				table.insert(EjectedPilotOnBoard[uSAR_Name],pilotName)
+				table.insert(EjectedPilotOnBoard[uSAR_Name], pilotName)
 				-- _affiche(EjectedPilotOnBoard)
+
+				addPilotWeight(uSAR_Name, pilotName)
 
 				ejectedPilot.embarked = embarkation
 				ejectedPilot.status = "rescued"
@@ -123,16 +214,16 @@ function DespawnSoldierAliasPilot(arg)
 
 				local soldier = Unit.getByName(pilotName)
 
-				if soldier and soldier:isExist()  then
+				if soldier and soldier:isExist() then
 					-- if not embarkation or embarkation == nil then
-						soldier:destroy()
-						env.info("DCE_DespawnSoldierAliasPilot despawn/destroy ")
+					soldier:destroy()
+					logSar("DCE_DespawnSoldierAliasPilot despawn/destroy ")
 					-- end
 					-- trigger.action.outText("DespawnSoldierAliasPilot "..tostring(EjectedPilot.name), 30)
 
 					StopRadioTransmission(pilotName)
 
-					env.info("DCE_DespawnSoldierAliasPilot FIN "..tostring(pilotName))
+					logSar("DCE_DespawnSoldierAliasPilot FIN " .. tostring(pilotName))
 				end
 			end
 		end
@@ -141,7 +232,7 @@ end
 
 function AddSoldierAliasPilot(element)
 
-	env.info( "DCE_SAR_AddSoldierAliasPilot name:  "..tostring(element.name).." countryId: "..tostring(element.countryId))
+	logSar( "DCE_SAR_AddSoldierAliasPilot name:  "..tostring(element.name).." countryId: "..tostring(element.countryId))
 
 	local hidden = true
 	if campL.debug then
@@ -320,7 +411,7 @@ function AddSoldierAliasPilot(element)
 			env.info("DCE_SAR_AddSoldierAliasPilot: Failed to open log file for writing.")
 		end
 
-		env.info( "DCE_SAR_AddSoldierAliasPilot write debug file "..tostring(ElementNameClean))
+		logSar( "DCE_SAR_AddSoldierAliasPilot write debug file "..tostring(ElementNameClean))
 	end
 
 end
@@ -330,7 +421,7 @@ function AddSoldierAliasManhunt(ejectedPilot)
 	local manhuntN = 0
 	local function AddMultipleSoldier(ejectedPilotName, randomIdCountry, point, n)
 
-		env.info( "DCE_SAR_AddSoldierAliasManhunt B ejectedPilotName:  "..tostring(ejectedPilotName).." randomIdCountry: "..tostring(randomIdCountry).." n: "..tostring(n))
+		logSar( "DCE_SAR_AddSoldierAliasManhunt B ejectedPilotName:  "..tostring(ejectedPilotName).." randomIdCountry: "..tostring(randomIdCountry).." n: "..tostring(n))
 
 		local hidden = true
 		if campL.debug then
@@ -383,7 +474,7 @@ function AddSoldierAliasManhunt(ejectedPilot)
 			["hidden"] = hidden,
 			["units"] =
 			{
-				-- [1] = 
+				-- [1] =
 				-- {
 				-- 	["type"] = "Infantry AK ver2",
 				-- 	-- ["livery_id"] = "winter",
@@ -438,10 +529,10 @@ function AddSoldierAliasManhunt(ejectedPilot)
 		local portionCercle = 60*n
 		local distance = math.random(35, 65) * 100
 		-- local testAlti = land.getHeight({x = PosEjectedPilot.x, y = PosEjectedPilot.z})
-			-- land.SurfaceType 
+			-- land.SurfaceType
 			-- LAND             1
 			-- SHALLOW_WATER    2
-			-- WATER            3 
+			-- WATER            3
 			-- ROAD             4
 			-- RUNWAY           5
 			-- local point = {
@@ -457,13 +548,14 @@ function AddSoldierAliasManhunt(ejectedPilot)
 			y = posEjectedPilotVec3.z,
 			z = posEjectedPilotVec3.y,
         }
-		
+
 		repeat
 
 			portionCercle = portionCercle + 1
 			i = i + 1
 			local testPoint = GetOffsetPoint( {x=posEjectedPilotVec3.x, y=posEjectedPilotVec3.z}, portionCercle, distance)
-			local testAlti = land.getHeight({testPoint.x, testPoint.y})
+			-- FAUTE CORRIGEE : land.getHeight attend {x = , y = } (la table {testPoint.x, testPoint.y} n'avait pas les bons champs)
+			local testAlti = land.getHeight({x = testPoint.x, y = testPoint.y})
 			local testLand = land.getSurfaceType({x = testPoint.x, y = testPoint.y})
 
 			if testAlti < altiSelected and (testLand ~= 2 and testLand ~= 3) then
@@ -496,7 +588,7 @@ function AddSoldierAliasManhunt(ejectedPilot)
 
 		end
 		if altiSelected < 999999 and randomSpawn and rightSide then
-			env.info( "DCE_SAR_AddSoldierAliasManhunt G ejectedPilotName:  "..tostring(ejectedPilotName).." randomIdCountry: "..tostring(randomIdCountry).." n: "..tostring(n))
+			logSar( "DCE_SAR_AddSoldierAliasManhunt G ejectedPilotName:  "..tostring(ejectedPilotName).." randomIdCountry: "..tostring(randomIdCountry).." n: "..tostring(n))
 			AddMultipleSoldier(ejectedPilotName, randomIdCountry, pointSelected, n)
 		end
 	end
@@ -506,6 +598,9 @@ function AddSoldierAliasManhunt(ejectedPilot)
 end	--function AddSoldierAliasManhunt(EjectedPilot)
 
 
+-- distance (m) entre la base et le WP2 de l'ALLER : WP2 porte Custom_Altitude, donc le calcul de vallee demarre des le decollage.
+-- Si le pilote est a moins de 2 x cette distance, WP2 reste au milieu du trajet.
+local distWpt2SAR = 700
 
 local function startSAR(arg)
 
@@ -537,12 +632,12 @@ local function startSAR(arg)
 
 
 	local heading1 = GetHeading(arg_flightSAR, { x = arg_ejPil.pos.x, y = arg_ejPil.pos.y })
-	local distanceAfterPt2 = distance01/2
+	local distanceAfterPt2 = math.min(distWpt2SAR, distance01 / 2)
 
 	local point2 = GetOffsetPoint(arg_flightSAR, heading1, distanceAfterPt2)
 	local point2_z = land.getHeight({x =point2.x, y = point2.y})
 
-	env.info( "DCE_SAR startSAR point_2z "..tostring(point2_z).." heading1: "..tostring(heading1))
+	logSar( "DCE_SAR startSAR point_2z "..tostring(point2_z).." heading1: "..tostring(heading1))
 	-- trigger.action.outText("SAR startSAR point_2z "..tostring(point_2z).." heading1: "..tostring(heading1), 30)
 
 	local altiTarget = arg_ejPil.pos.z + 100
@@ -589,7 +684,7 @@ local function startSAR(arg)
 			["x"] = point1.x,
 			["formation_template"] = "",
 			["speed_locked"] = true,
-		}, -- end of [1] 
+		}, -- end of [1]
 		{
 			["alt"] = tonumber(point2_z + 100 ),
 			["action"] = "Turning Point",
@@ -611,7 +706,7 @@ local function startSAR(arg)
 								['action'] = {
 									['id'] = 'Script',
 									['params'] = {
-										["command"] = string.format ("Custom_Altitude('%s',   nil ,  %d)", arg_flightSAR.name, 2),
+										["command"] = string.format("Custom_Altitude(%q, nil, %d)", tostring(arg_flightSAR.name), 2), -- %q : nom avec apostrophe accepte
 									},
 								},
 							},
@@ -680,19 +775,19 @@ local function startSAR(arg)
 									["params"] =
 									{
 													-- Custom_SAR(grpname, airdrome, airdromeX2d, airdromeY2d, mgrsChute, speed, alt)
-										["command"] = string.format("Custom_SAR('%s', '%s', %d, %d, '%s', %d, %d)",
-											arg_flightSAR.name,
-											arg_flightSAR.airdromeName,
+										["command"] = string.format("Custom_SAR(%q, %q, %d, %d, %q, %d, %d)", -- %q : nom avec apostrophe accepte (ex. Tha'lah)
+											tostring(arg_flightSAR.name),
+											tostring(arg_flightSAR.airdromeName),
 											arg_flightSAR.x,
 											arg_flightSAR.y,
-											arg_ejPil.MGRS_Chute,
+											tostring(arg_ejPil.MGRS_Chute),
 											arg_flightSAR.vCruise,
 											alt_cruise
 										),
 									}, -- end of ["params"]
 								}, -- end of ["action"]
 							}, -- end of ["params"]
-						}, -- end of [1]			
+						}, -- end of [1]
 					}, -- end of ["tasks"]
 				}, -- end of ["params"]
 			}, -- end of ["task"]
@@ -706,7 +801,8 @@ local function startSAR(arg)
 			["speed_locked"] = true,
 		},
 		{
-			["alt"] = tonumber(point2_z + 100 ),
+			-- FAUTE CORRIGEE : ce point est sur le pilote, mais son altitude utilisait le sol du point 2 (point2_z, qui est maintenant a 700 m de la base)
+			["alt"] = tonumber(altiTarget),
 			["action"] = "Turning Point",
 			["alt_type"] = "BARO",
 			["speed"] = tonumber(arg_flightSAR.vCruise),
@@ -802,10 +898,10 @@ end
 
 function CheckImmediatSAR(ejPilot)
 
-	env.info( "DCE_CheckImmediatSAR START A "..tostring(ejPilot.name))
+	logSar( "DCE_CheckImmediatSAR START A "..tostring(ejPilot.name))
 
 	if ejPilot and ejPilot.pos.x then
-		
+
 		local t = timer.getTime()
 
 		ejPilot.type = "ejectedPilot"
@@ -848,18 +944,18 @@ function CheckImmediatSAR(ejPilot)
 		local ENI_Side = DCS_ENI_Side[ejPilot.sideName]
 		if campL.boundary and campL.boundary[ENI_Side] and campL.boundary[ENI_Side] ~= nil then
 			wrongSide = CheckPointInPoly_XY_2({x=ejPilot.pos.x,y=ejPilot.pos.y} , campL.boundary[ENI_Side])
-			env.info( "DCE_CheckImmediatSAR C ?  boundary wrongSide ? __"..tostring(wrongSide))
+			logSar( "DCE_CheckImmediatSAR C ?  boundary wrongSide ? __"..tostring(wrongSide))
 			if wrongSide  then
-                env.info("DCE_CheckImmediatSAR? D boundary rightSideOfBorder __FALSE__ Return ")
+                logSar("DCE_CheckImmediatSAR? D boundary rightSideOfBorder __FALSE__ Return ")
 				return
 			end
 		end
 
 		--si ejectedPilot sur une VILLE on ne lance pas de SAR ni de CSAR
 		local nameTheatre =  string.lower(env.mission.theatre)
-		env.info( "DCE_CheckImmediatSAR? NameTheatre "..tostring(nameTheatre))
+		logSar( "DCE_CheckImmediatSAR? NameTheatre "..tostring(nameTheatre))
 		if circleCity and circleCity[nameTheatre] then
-			env.info( "DCE_CheckImmediatSAR? Passe 1 NameTheatre  ")
+			logSar( "DCE_CheckImmediatSAR? Passe 1 NameTheatre  ")
 
 			for nCircle, circle in ipairs(circleCity[nameTheatre]) do
 				--voir le code identique sur DC_UpdateSAR.lua
@@ -870,17 +966,17 @@ function CheckImmediatSAR(ejPilot)
 				-- env.info( "CheckImmediatSAR? Passe 2  mission2d_x: "..tostring(mission2d_x).." |mission2d_y: "..tostring(mission2d_y))
 
 				if math.abs(ejPilot.pos.x - mission2d_x) <= 50000 and math.abs(ejPilot.pos.y - mission2d_y) <= 50000 then
-					env.info( "DCE_CheckImmediatSAR? Passe 3 <= 50000  ")
+					logSar( "DCE_CheckImmediatSAR? Passe 3 <= 50000  ")
 
 					local result = math.pow ((ejPilot.pos.x - mission2d_x), 2) + math.pow((ejPilot.pos.y - mission2d_y), 2) <= math.pow((circle.radius * 47.229042083728), 2)
-					env.info( "DCE_CheckImmediatSAR? Passe 4 result?  "..tostring(result))
+					logSar( "DCE_CheckImmediatSAR? Passe 4 result?  "..tostring(result))
 
 					local debugA = type(result)
-					env.info( "DCE_CheckImmediatSAR? Passe 5 debugA?  "..tostring(debugA))
+					logSar( "DCE_CheckImmediatSAR? Passe 5 debugA?  "..tostring(debugA))
 
 					if result then
 
-						--le soldierejectedPilot est déjà dans une zone CITY 
+						--le soldierejectedPilot est déjà dans une zone CITY
 						-- pas de SAR ni CSAR
 
 						-- rightSideOfBorder =  CheckPointInPoly_XY_2(pointSelected, camp.boundary[manhuntSide])
@@ -891,13 +987,13 @@ function CheckImmediatSAR(ejPilot)
 
 						end
 
-						env.info("DCE_SAR zone CITY rightSideOfBorde B? "..tostring(rightSideOfBorder))
+						logSar("DCE_SAR zone CITY rightSideOfBorde B? "..tostring(rightSideOfBorder))
 						if rightSideOfBorder then
 							ejPilot.status = "Rescued"
-							env.info("DCE_SAR zone CITY Rescued B ")
+							logSar("DCE_SAR zone CITY Rescued B ")
 						else
 							ejPilot.status = "MIA"
-							env.info("DCE_SAR zone CITY POW B ")
+							logSar("DCE_SAR zone CITY POW B ")
 						end
 
                         ejPilot.landingPossible = false
@@ -918,11 +1014,12 @@ function CheckImmediatSAR(ejPilot)
 		for i, gp in pairs(groups) do
 
 			local units = gp:getUnits()
-			local _unit = units[1]
+			-- FAUTE CORRIGEE : un groupe sans unite (units[1] = nil) faisait planter Unit.getName(nil) et coupait la recherche du SAR
+			local _unit = units and units[1]
 			-- local gpName = Group.getName(gp)
-			local uName = Unit.getName(_unit)
+			local uName = _unit and Unit.getName(_unit)
 
-			if string.find(uName,"CV") or string.find(uName,"LHA")  then
+			if uName and (string.find(uName,"CV") or string.find(uName,"LHA"))  then
 
 				-- local callsign = _unit:getCallsign()
 				-- local ShipTypeName = _unit:getTypeName()
@@ -956,10 +1053,10 @@ function CheckImmediatSAR(ejPilot)
 		end
 
 		local chute = ZoneSAR[ejPilot.MGRS_Chute]
-		
+
 		--si le crash est proche du CV, c'est le pedro qui y va
 		if selected_distance < 6000 then
-			env.info( "DCE_CheckImmediatSAR? EE <6000 donc AERONAVAL?   ")
+			logSar( "DCE_CheckImmediatSAR? EE <6000 donc AERONAVAL?   ")
 			--temp de reaction en fonction de la distance
 			--6000 -> 30 s
 			--m 	-> x s
@@ -968,30 +1065,30 @@ function CheckImmediatSAR(ejPilot)
 
 		elseif chute and (not chute.groupSAR or chute.groupSAR == "") then
 
-			env.info( "DCE_CheckImmediatSAR? FFa >6000 donc TERRESTRE?   ")
+			logSar( "DCE_CheckImmediatSAR? FFa >6000 donc TERRESTRE?   ")
 
 			-- _affiche(ejPilot, "ejPilot ")
-			
+
 			--find all flights in range to Ejected Pilot and hover ceiling
 			local eligible_flights = {}
 			if ejPilot.sideName then
 				for baseName, base in pairs(campL.SAR.alertSAR[ejPilot.sideName].base) do
-					env.info( "DCE_CheckImmediatSAR? FFb  base_name "..tostring(baseName))
+					logSar( "DCE_CheckImmediatSAR? FFb  base_name "..tostring(baseName))
 					for flightN, flightSAR in ipairs(base.ready) do
 
 						local distance = math.sqrt(math.pow(flightSAR.x - ejPilot.pos.x, 2) + math.pow(flightSAR.y - ejPilot.pos.y, 2))
 
 						if distance >= flightSAR.range  then
-							env.info( "DCE_CheckImmediatSAR? trop loin : "..tostring(distance).." > flight.range: "..tostring(flightSAR.range))
+							logSar( "DCE_CheckImmediatSAR? trop loin : "..tostring(distance).." > flight.range: "..tostring(flightSAR.range))
 						end
 
 						if ejPilot.pos.z >= flightSAR.hHover then
-							env.info( "DCE_CheckImmediatSAR? trop haut : "..tostring(ejPilot.pos.z).." > flight.hHover: "..tostring(flightSAR.hHover))
+							logSar( "DCE_CheckImmediatSAR? trop haut : "..tostring(ejPilot.pos.z).." > flight.hHover: "..tostring(flightSAR.hHover))
 						end
 
 						if distance < flightSAR.range and ejPilot.pos.z < flightSAR.hHover then
 							eligible_flights[flightSAR.name] = distance
-							env.info( "DCE_CheckImmediatSAR? FFc eligible_flights?   "..tostring(flightSAR.name).."|distance: "..tostring(distance))
+							logSar( "DCE_CheckImmediatSAR? FFc eligible_flights?   "..tostring(flightSAR.name).."|distance: "..tostring(distance))
 						end
 					end
 				end
@@ -999,7 +1096,7 @@ function CheckImmediatSAR(ejPilot)
 				env.info( "DCE_CheckImmediatSAR? DCE_ERROR  no ejPilot.sideName "..tostring(ejPilot.sideName))
 			end
 
-			env.info( "DCE_CheckImmediatSAR? interB   ")
+			logSar( "DCE_CheckImmediatSAR? interB   ")
 			-- _affiche(eligible_flights, "eligible_flights interB")
 
 			--select the flight closest to rescue Ejected Pilot
@@ -1010,22 +1107,22 @@ function CheckImmediatSAR(ejPilot)
 					selected_flight = flight_name
 					test_distance = distance
 					--TODO ajouter ici une table de plusieurs choix de SAR
-					env.info( "DCE_CheckImmediatSAR? HH selected_flight?   "..tostring(selected_flight))
+					logSar( "DCE_CheckImmediatSAR? HH selected_flight?   "..tostring(selected_flight))
 				end
 			end
 
-			env.info( "DCE_CheckImmediatSAR? interC  selected_flight  "..tostring(selected_flight))
+			logSar( "DCE_CheckImmediatSAR? interC  selected_flight  "..tostring(selected_flight))
 
 			--assign selected flight to rescue
 			if selected_flight then
-				env.info( "DCE_CheckImmediatSAR? II   ")
+				logSar( "DCE_CheckImmediatSAR? II   ")
 				for base_name, base in pairs(campL.SAR.alertSAR[ejPilot.sideName].base) do
 					for flight_n, flightSAR in pairs(base.ready) do
 						if flightSAR.name == selected_flight then
-							env.info( "CheckImmediatSAR? JJ    selected_flight: "..tostring(selected_flight))
-							trigger.action.setUserFlag(flightSAR.flag, true)		--set flag true to launch SAR Alert					
+							logSar( "CheckImmediatSAR? JJ    selected_flight: "..tostring(selected_flight))
+							trigger.action.setUserFlag(flightSAR.flag, true)		--set flag true to launch SAR Alert
 
-							env.info( "DCE_CheckImmediatSAR? YY launch SAR Alert ejPilot.side:  "..tostring(ejPilot.sideName).." flightSAR.name: "..tostring(flightSAR.name).." chute.MGRS_Chute_10KM: "..tostring(chute.MGRS_Chute_10KM).." flight_n: "..tostring(flight_n).." base_name: "..tostring(base_name))
+							logSar( "DCE_CheckImmediatSAR? YY launch SAR Alert ejPilot.side:  "..tostring(ejPilot.sideName).." flightSAR.name: "..tostring(flightSAR.name).." chute.MGRS_Chute_10KM: "..tostring(chute.MGRS_Chute_10KM).." flight_n: "..tostring(flight_n).." base_name: "..tostring(base_name))
 							trigger.action.outTextForCoalition(CoalitionNameToId[ejPilot.sideName], "SAR pilot:  " ..tostring(flightSAR.name), 60 , true)
 							trigger.action.outTextForCoalition(CoalitionNameToId[ejPilot.sideName], "move your ass to recover the ejected pilot at the location, ASAP: " ..tostring(chute.MGRS_Chute_10KM), 60 , false)
 
@@ -1044,7 +1141,7 @@ function CheckImmediatSAR(ejPilot)
 		end
 	end
 
-	env.info("DCE_CheckImmediatSAR FIN Z " .. tostring(ejPilot.name))
+	logSar("DCE_CheckImmediatSAR FIN Z " .. tostring(ejPilot.name))
 end
 
 --{selectedPoint, ejectedPilot}
@@ -1069,15 +1166,15 @@ function PedroSAR(arg)
 	local unitName = "Unit_Pedro_"..name
 	local groupName = "Group_Pedro_"..name
 
-	env.info("DCE_PedroSAR A name: "..tostring(name).." unitName: "..tostring(unitName).." groupName: "..tostring(groupName))
+	logSar("DCE_PedroSAR A name: "..tostring(name).." unitName: "..tostring(unitName).." groupName: "..tostring(groupName))
 
 	local current_time = timer.getTime() +1
 	local speed = 75		-- v = m/s 46
 
 	local uPedro = Unit.getByName(unitName)
 
-	if not uPedro then 
-		env.info("DCE_PedroSAR B return name: "..tostring(name))
+	if not uPedro then
+		logSar("DCE_PedroSAR B return name: "..tostring(name))
 		return
 	end
 
@@ -1122,8 +1219,8 @@ function PedroSAR(arg)
 										['id'] = 'Script',
 										['params'] = {
                                         -- ["command"] = "Custom_Altitude(" .. groupName .. ",    nil  , " .. "1" .. ")",
-										["command"] = string.format("Custom_Altitude('%s',   nil ,  %d)",
-											groupName, 1),
+										["command"] = string.format("Custom_Altitude(%q, nil, %d)",
+											tostring(groupName), 1), -- %q : nom avec apostrophe accepte
 										},
 									},
 								},
@@ -1138,7 +1235,7 @@ function PedroSAR(arg)
 				["name"] = "",
 				["formation_template"] = "",
 				["speed_locked"] = true,
-			}, -- end of [1]  
+			}, -- end of [1]
 		[2] =
 		{
 			["alt"] = alt,
@@ -1298,7 +1395,7 @@ function PedroSAR(arg)
 								["id"] = "Script",
 								["params"] =
 								{
-									["command"] = 'Custom_RTB_2_Base("' .. groupName .. '",  "' .. arg_pt_start.name .. '",  "' .. speed .. '",  "' .. alt ..  '")',
+									["command"] = string.format("Custom_RTB_2_Base(%q, %q, %q, %q)", tostring(groupName), tostring(arg_pt_start.name), tostring(speed), tostring(alt)), -- %q : noms proteges
 								},
 							},
 						},
@@ -1355,36 +1452,36 @@ local function checkAddingManhunt()
 	-- local nbOfTargetMan = {}
 	for mgrs_Chute, zone in pairs(ZoneSAR) do
 		-- if not nbOfTargetMan[mgrs_Chute] then nbOfTargetMan[mgrs_Chute] = 0 end
-		env.info( "DCE_SAR_checkAddingManhunt() A MGRS_Chute: "..tostring(mgrs_Chute).." | #zone: "..tostring(#zone))
-		
+		logSar( "DCE_SAR_checkAddingManhunt() A MGRS_Chute: "..tostring(mgrs_Chute).." | #zone: "..tostring(#zone))
+
 		for pilotN, ejPil in ipairs(zone) do
-			env.info( "DCE_SAR_checkAddingManhunt() B MGRS_Chute: "..tostring(mgrs_Chute).." | pilotN: "..tostring(pilotN).." | ejPil.name: "..tostring(ejPil.name).." | ejPil.embarked: "..tostring(ejPil.embarked).." |distanceFromFrontline: "..tostring(ejPil.distanceFromFrontline))
+			logSar( "DCE_SAR_checkAddingManhunt() B MGRS_Chute: "..tostring(mgrs_Chute).." | pilotN: "..tostring(pilotN).." | ejPil.name: "..tostring(ejPil.name).." | ejPil.embarked: "..tostring(ejPil.embarked).." |distanceFromFrontline: "..tostring(ejPil.distanceFromFrontline))
 			-- if ejPil.name and ejPil.embarked ~= true and ( not nbOfTargetMan[mgrs_Chute] or nbOfTargetMan[mgrs_Chute] < 2 )   then
-			
+
 			if ejPil.name and ejPil.embarked ~= true then
 				local unitEjPil = Unit.getByName(ejPil.name)
-				env.info( "DCE_SAR_checkAddingManhunt() C MGRS_Chute: "..tostring(mgrs_Chute).." | pilotN: "..tostring(pilotN).." | unitEjPil: "..tostring(unitEjPil).." nbManhunt: "..tostring(nbManhunt[ejPil.coalitionId]))
+				logSar( "DCE_SAR_checkAddingManhunt() C MGRS_Chute: "..tostring(mgrs_Chute).." | pilotN: "..tostring(pilotN).." | unitEjPil: "..tostring(unitEjPil).." nbManhunt: "..tostring(nbManhunt[ejPil.coalitionId]))
 
 				if unitEjPil and ejPil.coalitionId and nbManhunt[ejPil.coalitionId] and nbManhunt[ejPil.coalitionId] < NB_MAX_MANHUNT then
-					env.info( "DCE_SAR_checkAddingManhunt() D ejectedPilot.sideName | "..tostring(ejPil.sideName).." ejectedPilot.coalitionId "..tostring(ejPil.coalitionId))
+					logSar( "DCE_SAR_checkAddingManhunt() D ejectedPilot.sideName | "..tostring(ejPil.sideName).." ejectedPilot.coalitionId "..tostring(ejPil.coalitionId))
 
 					local rightSideOfBorder
 					if campL.boundary and campL.boundary[ejPil.sideName] and campL.boundary[ejPil.sideName] ~= nil then
 						rightSideOfBorder = CheckPointInPoly_XY_2(ejPil.pos, campL.boundary[ejPil.sideName])
-						env.info( "DCE_SAR_checkAddingManhunt() E boundary rightSideOfBorder?  "..tostring(rightSideOfBorder))
+						logSar( "DCE_SAR_checkAddingManhunt() E boundary rightSideOfBorder?  "..tostring(rightSideOfBorder))
 
                         if rightSideOfBorder == nil or rightSideOfBorder == false then
                             ejPil.inTheEnemyCamp = true
-                            env.info( "DCE_SAR_checkAddingManhunt() E1 boundary rightSideOfBorder?  "..tostring(rightSideOfBorder).." so ejPil.inTheEnemyCamp = true")
+                            logSar( "DCE_SAR_checkAddingManhunt() E1 boundary rightSideOfBorder?  "..tostring(rightSideOfBorder).." so ejPil.inTheEnemyCamp = true")
                         end
-						
+
 					end
 
 					if ejPil.inTheEnemyCamp then
 
 						nbManhunt[ejPil.coalitionId] = nbManhunt[ejPil.coalitionId] or 0
 
-						env.info( "DCE_SAR_checkAddingManhunt() F addManhunt  "..tostring(ejPil.name).." | coalitionId: "..tostring(ejPil.coalitionId).." | nbManhunt: "..tostring(nbManhunt[ejPil.coalitionId]))
+						logSar( "DCE_SAR_checkAddingManhunt() F addManhunt  "..tostring(ejPil.name).." | coalitionId: "..tostring(ejPil.coalitionId).." | nbManhunt: "..tostring(nbManhunt[ejPil.coalitionId]))
 
 						local manhunt_N  = AddSoldierAliasManhunt(unitEjPil)
 						nbManhunt[ejPil.coalitionId] = nbManhunt[ejPil.coalitionId] + manhunt_N
@@ -1398,7 +1495,7 @@ local function checkAddingManhunt()
 		end
 	end
 
-	env.info( "DCE_FIN LOAD checkAddingManhunt   ")
+	logSar( "DCE_FIN LOAD checkAddingManhunt   ")
 	-- trigger.action.outText("FIN LOAD  checkAddingManhunt ", 30)
 
 end
@@ -1413,7 +1510,7 @@ function LoopManagedRadioTransmission_OLD()
 
 				-- env.info( "LoopManagedRadioTransmission D "..tostring(unitEjectPilot).."|"..tostring(ejectedPilot.radio_start).."|"..tostring("<?").."|"..tostring(actualTime).."|")
 
-				
+
 				if unitEjPil and ejPil.radio_start and ejPil.radio_start <= actualTime then
 
 					local ejPilPosVec3 = unitEjPil:getPoint()
@@ -1435,7 +1532,7 @@ function LoopManagedRadioTransmission_OLD()
 					trigger.action.radioTransmission('l10n/DEFAULT/beacon.ogg', pilotVec3, modulation, true, campL.EjectedPilotFrequency[ejPil.sideName].radioBeacon, RadioWatt, 'radioBeacon_'..ejPil.name)
 					ejPil.radio_on = true
 
-					env.info( "DCE_SAR:LoopManagedRadioTransmission E frequency  "..tostring(campL.EjectedPilotFrequency[ejPil.sideName].radioBeacon).." MGRS_Chute: "..tostring(ejPil.MGRS_Chute).." |MGRS_Chute_10KM: "..tostring(ejPil.MGRS_Chute_10KM).." "..tostring('radio_'..ejPil.name))
+					logSar( "DCE_SAR:LoopManagedRadioTransmission E frequency  "..tostring(campL.EjectedPilotFrequency[ejPil.sideName].radioBeacon).." MGRS_Chute: "..tostring(ejPil.MGRS_Chute).." |MGRS_Chute_10KM: "..tostring(ejPil.MGRS_Chute_10KM).." "..tostring('radio_'..ejPil.name))
 
 				end
 			end
@@ -1453,7 +1550,7 @@ function StartRadioTransmission(arg)
 
 	-- _affiche(arg, "DCE_SAR: arg")
 
-	env.info( "DCE_SAR:StartRadioTransmission A gpGid "..tostring(gpGid).." |ejPilData.name: "..tostring(ejPilData.name).." |ejPilotVec3: "..tostring(ejPilotVec3))
+	logSar( "DCE_SAR:StartRadioTransmission A gpGid "..tostring(gpGid).." |ejPilData.name: "..tostring(ejPilData.name).." |ejPilotVec3: "..tostring(ejPilotVec3))
 
 	if ejPilData and not ejPilData.radio_on and ejPilotVec3 then
 
@@ -1464,13 +1561,13 @@ function StartRadioTransmission(arg)
 
 		trigger.action.radioTransmission('l10n/DEFAULT/beacon.ogg', ejPilotVec3, modulation, true,
             campL.EjectedPilotFrequency[ejPilData.sideName].radioBeacon, RadioWatt, 'radioBeacon_' .. ejPilData.name)
-			
+
 		ejPilData.radio_on = true
 
 		local txt = "Sandy, " .. tostring(ejPilData.name) .. " … damn, good to hear you. Beeper’s active."
 		trigger.action.outTextForGroup(gpGid, txt, 10)
-		
-		env.info( "DCE_SAR:StartRadioTransmission frequency  "..tostring(campL.EjectedPilotFrequency[ejPilData.sideName].radioBeacon).." MGRS_Chute: "..tostring(ejPilData.MGRS_Chute).." |MGRS_Chute_10KM: "..tostring(ejPilData.MGRS_Chute_10KM).." "..tostring('radio_'..ejPilData.name))
+
+		logSar( "DCE_SAR:StartRadioTransmission frequency  "..tostring(campL.EjectedPilotFrequency[ejPilData.sideName].radioBeacon).." MGRS_Chute: "..tostring(ejPilData.MGRS_Chute).." |MGRS_Chute_10KM: "..tostring(ejPilData.MGRS_Chute_10KM).." "..tostring('radio_'..ejPilData.name))
 
 	end
 end
@@ -1480,7 +1577,7 @@ function StopRadioTransmission(PilotName)
 
 	trigger.action.stopRadioTransmission('radioBeacon_'..PilotName)
 
-	env.info( "DCE_RADIO StopRadioTransmission  "..tostring('radioBeacon_'..PilotName))
+	logSar( "DCE_RADIO StopRadioTransmission  "..tostring('radioBeacon_'..PilotName))
 
 end
 
@@ -1515,18 +1612,18 @@ local function detectsEjectedPilotEmbarkation(arg_uSAR, arg_ejPil_tab)
 	local uSAR_Player = arg_uSAR:getPlayerName()
 	local uSAR_Name = arg_uSAR:getName()
 
-	env.info( "DCE_SAR:_SAR_Player embarkation AA ")
+	logSar( "DCE_SAR:_SAR_Player embarkation AA ")
 	-- _affiche(arg_uSAR, "DCE_SAR unitSAR")
 	-- _affiche(arg_ejPil_tab, "DCE_SAR ejectedPilot")
 
 	local function walk()
 
 		if not arg_uSAR or not arg_uSAR:isActive() or not arg_uSAR:isExist() then
-			env.info( "DCE_SAR:_SAR_Player embarkation AA2 RETURN : "..tostring(uSAR_Player))
+			logSar( "DCE_SAR:_SAR_Player embarkation AA2 RETURN : "..tostring(uSAR_Player))
 			return
 		end
 
-		env.info( "DCE_SAR:_SAR_Player embarkation BB ")
+		logSar( "DCE_SAR:_SAR_Player embarkation BB ")
 
 		local unitEjPil = Unit.getByName(arg_ejPil_tab.name)
 		local ejPilPosVec3
@@ -1534,7 +1631,7 @@ local function detectsEjectedPilotEmbarkation(arg_uSAR, arg_ejPil_tab)
             ejPilPosVec3 = unitEjPil:getPoint()
         else
             -- Gérer le cas où l'unité n'existe pas
-			env.info("CE_SAR:_SAR_Player unitEjectPilot est nil")
+			env.info("DCE_SAR:_SAR_Player unitEjectPilot est nil")
 			return
         end
 
@@ -1545,15 +1642,15 @@ local function detectsEjectedPilotEmbarkation(arg_uSAR, arg_ejPil_tab)
 
 		trigger.action.outTextForUnit( uSAR_unitId , "PilotEmbarkation Embarkation Distance: "..tostring(distance).." (must be <200m)" , 2 , true)
 
-		env.info( "DCE_SAR:_SAR_Player BB2 _SARinAir : "..tostring(uSAR_inAir))
+		logSar( "DCE_SAR:_SAR_Player BB2 _SARinAir : "..tostring(uSAR_inAir))
 
 		if distance <= 200 and not uSAR_inAir then
-			env.info( "DCE_SAR:_SAR_Player SAR : "..tostring(uSAR_Player).." PilotEmbarkation PASSE CC _SARinAir "..tostring(uSAR_inAir))
+			logSar( "DCE_SAR:_SAR_Player SAR : "..tostring(uSAR_Player).." PilotEmbarkation PASSE CC _SARinAir "..tostring(uSAR_inAir))
 
 			trigger.action.outTextForUnit( uSAR_unitId , "PilotEmbarkation Use airborne troops for on-boarding" , 2 , false)
 
 			if distance <= 20 then
-				env.info( "DCE_SAR:_SAR_Player SAR : "..tostring(uSAR_Player).." PilotEmbarkation & StopRadioTransmission PASSE DD "..tostring(arg_ejPil_tab.name))
+				logSar( "DCE_SAR:_SAR_Player SAR : "..tostring(uSAR_Player).." PilotEmbarkation & StopRadioTransmission PASSE DD "..tostring(arg_ejPil_tab.name))
 				-- trigger.action.outTextForUnit( SAR_unitId , "DCE_SAR:_SAR_Player PilotEmbarkation & StopRadioTransmission PASSE DD "..tostring(ejectedPilot.name) , 15 , false)
 				local embarkation = true
 				DespawnSoldierAliasPilot({arg_ejPil_tab.name, embarkation, uSAR_Player, uSAR_Name  } )
@@ -1566,13 +1663,13 @@ local function detectsEjectedPilotEmbarkation(arg_uSAR, arg_ejPil_tab)
 			end
 
 		elseif distance > 200 or uSAR_inAir then
-			env.info( "DCE_SAR:_SAR_Player SAR : "..tostring(uSAR_Player).."PilotEmbarkation PASSE EE ")
+			logSar( "DCE_SAR:_SAR_Player SAR : "..tostring(uSAR_Player).."PilotEmbarkation PASSE EE ")
 			outFonction = true
 			walkEjectedPilot[uSAR_unitId] = false
 			return
 		end
 
-		env.info( "DCE_SAR:_SAR_Player SAR : "..tostring(uSAR_Player).." PilotEmbarkation PASSE FF ")
+		logSar( "DCE_SAR:_SAR_Player SAR : "..tostring(uSAR_Player).." PilotEmbarkation PASSE FF ")
 		return timer.getTime() + 1
 	end
 
@@ -1585,7 +1682,7 @@ local function detectsEjectedPilotEmbarkation(arg_uSAR, arg_ejPil_tab)
 	if uSAR_Player and PlayerInOutAircraft[uSAR_Player] then
 		timer.scheduleFunction(walk, nil, timer.getTime() + 1)
     else
-		env.info( "DCE_SAR:_SAR_Player no embarkation GG RETURN no player in SAR : "..tostring(uSAR_Player))
+		logSar( "DCE_SAR:_SAR_Player no embarkation GG RETURN no player in SAR : "..tostring(uSAR_Player))
 		return
 	end
 
@@ -1618,7 +1715,7 @@ local function guideTreuilSAR(arg_uSAR, arg_EjPilPosVec3, arg_EjPil_tab)
 		-- local unitSarPos = unitSAR:getPosition()
    		-- local bearing_rad = math.atan2(unitSarPos.x.z, unitSarPos.x.x))
 		-- if bearing_rad < 0 then
-		-- 	bearing_rad = bearing_rad + (2 * math.pi) 
+		-- 	bearing_rad = bearing_rad + (2 * math.pi)
 		-- end
 		-- local bearing = math.ceil(math.deg(bearing_rad))
 
@@ -1627,13 +1724,13 @@ local function guideTreuilSAR(arg_uSAR, arg_EjPilPosVec3, arg_EjPil_tab)
 		-- --    local group_2_pos = Group.getByName('group_2'):getUnits()[1]:getPoint()
 		-- --    local distance = ((group_1_pos.x - group_2_pos.x)^2 + (group_1_pos.z - group_2_pos.z)^2)^0.5
 		-- local bearing_vector = {
-		-- 	x = PosEjectedPilot.x - Pos_SAR.x, 
-		-- 	y = PosEjectedPilot.y - Pos_SAR.y, 
+		-- 	x = PosEjectedPilot.x - Pos_SAR.x,
+		-- 	y = PosEjectedPilot.y - Pos_SAR.y,
 		-- 	z = PosEjectedPilot.z - Pos_SAR.z
 		-- 	}
 		-- local bearing_rad = math.atan2(bearing_vector.z, bearing_vector.x)
 		-- if bearing_rad < 0 then
-		-- 		bearing_rad = bearing_rad + (2 * math.pi) 
+		-- 		bearing_rad = bearing_rad + (2 * math.pi)
 		-- end
 		-- local bearing = math.ceil(math.deg(bearing_rad))
 
@@ -1726,7 +1823,7 @@ function LoopSAR()
 					local gpSAR = Group.getByName(group.name)
 
 					if gpSAR then
-						
+
 
 						local units_SAR = gpSAR:getUnits()
 						local unitSAR
@@ -1761,17 +1858,17 @@ function LoopSAR()
 
 													-- env.info("DCE_LoopSAR J unitEjectPilot "..tostring(unitEjectPilot))
 													if unitEjectPilot then
-														
+
 
 														local ejPilotVec3 = unitEjectPilot:getPoint()
 														local distance = math.sqrt(math.pow(pos_SAR_vec3.x - ejPilotVec3.x, 2) + math.pow(pos_SAR_vec3.z - ejPilotVec3.z, 2))
 
-														if not ejPil.smokeTiming then 
+														if not ejPil.smokeTiming then
 															ejPil.smokeTiming = timer.getTime()
 														end
 
 														-- env.info("DCE_LoopSAR K distance "..tostring(distance))
-														if distance <= 3000 and distance > 1000 and uSAR_inAir and (timer.getTime() > ejPil.smokeTiming + 300) then --and not ejectedPilot.smokeOK 
+														if distance <= 3000 and distance > 1000 and uSAR_inAir and (timer.getTime() > ejPil.smokeTiming + 300) then --and not ejectedPilot.smokeOK
 															--active fumigene
 															local pilotVec3 = {
 																x = ejPilotVec3.x,
@@ -1829,34 +1926,38 @@ function LoopSAR()
 															end
 
 														elseif distance <= 450 and not uSAR_Player and not ejPil.scheduleEmbarkedOK then
-
 															ejPil.scheduleEmbarkedOK = true
+
+															--13/12/2026 PLAN B (desactive) : embarquement IA par minuteur, sans condition sur la position/hauteur/vitesse de l helico.
+															--L embarquement IA est fait uniquement par la tache DespawnSoldierAliasPilot posee par Custom_SAR (apres le Follow).
+															--DespawnSoldierAliasPilot coupe aussi la radio du pilote. Pour revenir a l ancien comportement : decommenter le bloc ci-dessous.
+
 
 															-- env.info( "DCE_SAR:LoopSTARt distance <= 450 "..tostring(ejPil.name))
 
-															timer.scheduleFunction(StopRadioTransmission, ejPil.name, timer.getTime() + 149)
+															-- timer.scheduleFunction(StopRadioTransmission, ejPil.name, timer.getTime() + 149)
 
-															if not ejPil.landingPossible then
+															-- if not ejPil.landingPossible then
 																-- env.info( "DCE_SAR:LoopSTARt timer.scheduleFunction(DespawnSoldierAliasPilot "..tostring(ejPil.name))
-																local embarkation = false	--il n'est pas embaqué au sol, mais helitreuillé
-																timer.scheduleFunction(DespawnSoldierAliasPilot, {ejPil.name, embarkation, nil , uSAR_Name}, timer.getTime() + 150)
+																-- local embarkation = false	--il n'est pas embaqué au sol, mais helitreuillé
+																-- timer.scheduleFunction(DespawnSoldierAliasPilot, {ejPil.name, embarkation, nil , uSAR_Name}, timer.getTime() + 150)
 
-															else
+															-- else
 																-- env.info( "DCE_SAR:Pilot.landingPossible, helico: |"..tostring(uSAR_Player).."| |"..tostring(uSAR_Name).."| DEVRAIT se poser pour recuperer "..tostring(ejPil.name))
 
-																if not unitEjectPilot:isExist()  then
-																	StopRadioTransmission(ejPil.name)
-																end
-															end
+																-- if not unitEjectPilot:isExist()  then
+																	-- StopRadioTransmission(ejPil.name)
+																-- end
+															-- end
 
 														elseif distance <= 450 and uSAR_Player then
 
 															-- local h = math.ceil(pos_SAR_vec3.y - land.getHeight({x = pos_SAR_vec3.x, y = pos_SAR_vec3.z}))
-															
+
 															-- l helicopter tente un helitreuillage
 															-- if h > 3 and distance <= 100 and (guideSAR[SAR_unitId] == nil or guideSAR[SAR_unitId] == false) then
 															if uSAR_inAir then
-																
+
 																walkEjectedPilot[uSAR_unitId] = false
 
 																if distance <= 100 and not guideSAR[uSAR_unitId] then
@@ -1904,30 +2005,104 @@ function LoopSAR()
 
 end
 
+-------------------------------------------------------------------------------------------------------
+-- SUIVI GETOUT (test en jeu)
+-------------------------------------------------------------------------------------------------------
+local LOG_GETOUT = true -- false = coupe les logs de suivi de ce fichier pour cette fonctionnalite
+
+local function logGetOut(txt)
+	if LOG_GETOUT and campL and campL.debug then
+		env.info("DCE_GETOUT_TRACE " .. tostring(txt))
+	end
+end
+
+local function numTxt(v)
+	if type(v) == "number" then
+		return string.format("%.1f", v)
+	end
+	return tostring(v)
+end
+
+-- fumigene a 30 m du pilote, cote vent. Entrees : Vec3 naturel (vec3x = nord, vec3z = est) + altitude du sol
+-- (remplace les 2 copies identiques de GetOutGDFM : branche joueur et branche IA)
+local function launchGetOutSmoke(vec3x, vec3z, altiLand)
+	if type(vec3x) ~= "number" or type(vec3z) ~= "number" or type(altiLand) ~= "number" then
+		logGetOut("SMOKE SKIP coordonnees invalides x=" ..
+		tostring(vec3x) .. " z=" .. tostring(vec3z) .. " altiLand=" .. tostring(altiLand))
+		return
+	end
+
+	-- atmosphere.getWind renvoie 0 si le point est au sol ou sous le sol (doc Hoggit) : on interroge 2 m au-dessus du sol
+	local windVec3 = atmosphere.getWind({ x = vec3x, y = altiLand + 2, z = vec3z })
+	local windX = 0
+	local windZ = 0
+	if windVec3 and type(windVec3.x) == "number" and type(windVec3.z) == "number" then
+		windX = windVec3.x
+		windZ = windVec3.z
+	end
+
+	local windMagnitude = math.sqrt(windX * windX + windZ * windZ)
+	local smokeOffsetDistance = 30
+	local smokeX = vec3x
+	local smokeZ = vec3z + smokeOffsetDistance -- vent nul : 30 m a l'est (z = est)
+
+	if windMagnitude > 0 then
+		-- direction opposee au vent
+		smokeX = vec3x - (windX / windMagnitude) * smokeOffsetDistance
+		smokeZ = vec3z - (windZ / windMagnitude) * smokeOffsetDistance
+	end
+
+	local smokeY = land.getHeight({ x = smokeX, y = smokeZ })
+	trigger.action.smoke({ x = smokeX, y = smokeY, z = smokeZ }, SmokeColor_EjectedPilot)
+
+	logGetOut("SMOKE OK pilot=(" ..
+	numTxt(vec3x) ..
+	"," ..
+	numTxt(vec3z) ..
+	") windMagnitude=" ..
+	numTxt(windMagnitude) ..
+	" smoke=(" ..
+	numTxt(smokeX) .. "," .. numTxt(smokeY) .. "," .. numTxt(smokeZ) .. ") color=" .. tostring(SmokeColor_EjectedPilot))
+end
 
 local function despawn2(arg)
 	local unitToDespawn = arg[1]
 	local from = arg[2]
-	env.info("DCE_despawn2 A tentative despawn2() from "..tostring(from))
+	logSar("DCE_despawn2 A tentative despawn2() from "..tostring(from))
 
 	-- _affiche(unitToDespawn, "DCE_despawn2 B despawn unitToDespawn")
 	if unitToDespawn and unitToDespawn:isExist() then
 		unitToDespawn:destroy()
-		env.info("DCE_despawn2 despawn/destroy ")
+		logSar("DCE_despawn2 despawn/destroy ")
 	end
 end
 
 local function spawnWreck(element)
+	logSar("DCE_spawnWreck name:  " .. tostring(element.name) .. " countryId: " .. tostring(element.countryId))
 
-	env.info( "DCE_spawnWreck name:  "..tostring(element.name).." countryId: "..tostring(element.countryId))
-
-	local wreckName = "Unit_Static_"..tostring(element.name)
+	local wreckName = "Unit_Static_" .. tostring(element.name)
 
 	if createWreck[wreckName] then
-		env.info( "DCE_spawnWreck already exist, then return  ")
+		logSar("DCE_spawnWreck already exist, then return  ")
 		return
 	end
 
+	-- position de l'epave = position reelle de l'appareil : Vec3 naturel (vec3x = nord, vec3z = est)
+	-- coalition.addStaticObject est en 2D : x = nord, y = est
+	local wreckX
+	local wreckY
+	if element.pos and type(element.pos.vec3x) == "number" and type(element.pos.vec3z) == "number" then
+		wreckX = element.pos.vec3x
+		wreckY = element.pos.vec3z
+	else
+		wreckX = tonumber(element.x)
+		wreckY = tonumber(element.y)
+	end
+
+	if not wreckX or not wreckY then
+		logGetOut("WRECK SKIP pas de coordonnees name=" .. tostring(element.name))
+		return
+	end
 
 	local hidden = true
 	-- if camp.debug then
@@ -1956,8 +2131,8 @@ local function spawnWreck(element)
 		["rate"] = rate,
 		["name"] = tostring(wreckName),
 		-- ["category"] = "Helicopters",
-		["y"] = tonumber(element.y),
-		["x"] = tonumber(element.x),
+		["y"] = wreckY,
+		["x"] = wreckX,
 		["dead"] = dead,
 	}
 
@@ -1967,11 +2142,22 @@ local function spawnWreck(element)
 
 	createWreck[wreckName] = true
 
+	logGetOut("WRECK ADD name=" ..
+	tostring(wreckName) ..
+	" type=" ..
+	tostring(staticObj.type) ..
+	" category=" ..
+	tostring(staticObj.category) ..
+	" categoryId=" ..
+	tostring(element.categoryId) ..
+	" x=" .. numTxt(wreckX) .. " y=" .. numTxt(wreckY) .. " countryId=" .. tostring(element.countryId))
+
 	if campL.debug then
 		local TimeNow = timer.getTime() + 5
 		local logStr = "AddstaticObjWreck = " .. TableSerialization(staticObj, 0)
 		local ElementNameClean = element.name:gsub('[%p%c%s]', '_')
-		local logFile = io.open(PathDCE.."Debug\\".."spawnWreck"..ElementNameClean.."_"..TimeNow.."_".. ".lua", "w")
+		local logFile = io.open(PathDCE .. "Debug\\" .. "spawnWreck" .. ElementNameClean .. "_" .. TimeNow ..
+		"_" .. ".lua", "w")
 		if logFile then
 			logFile:write(logStr)
 			logFile:close()
@@ -1979,239 +2165,67 @@ local function spawnWreck(element)
 			env.info("DCE_spawnWreck: Failed to open log file for writing.")
 		end
 
-		env.info( "DCE_spawnWreck write debug file "..tostring(ElementNameClean))
+		logSar("DCE_spawnWreck write debug file " .. tostring(ElementNameClean))
 	end
-
 end
 
-function GetOutGDFM(arg)
-	-- env.info( "DCE_getOut A scheduleFunction GetOutGDFM ")
-
-	local arg_playerName
-	local arg_playerObj
-	local arg_playerId
-
-	if arg and arg[1] then
-		arg_playerName = arg[1]
-		arg_playerObj = arg[2]
-		arg_playerId = arg[3]
+-- boucle IA (appareils IA endommages au sol). Appelee uniquement via pcall (voir getOutDamagedSafe)
+local function getOutDamagedLoop()
+	if not GroundDamagedFlyingMachine then
+		return
 	end
 
-	if arg_playerName then
+	local nbEntries = 0
 
-		if arg_playerObj.getName and arg_playerObj.getPoint and arg_playerObj.getCountry and arg_playerObj.getCoalition and arg_playerObj.getTypeName and arg_playerObj.getID then
+	for id_, key in pairs(GroundDamagedFlyingMachine) do
+		for occurenceN = #key, 1, -1 do
+			local damaged = key[occurenceN]
+			nbEntries = nbEntries + 1
 
-			local name = arg_playerObj:getName()
-			local playerPointVec3 = arg_playerObj:getPoint()				--get target point
-			local countryId = arg_playerObj:getCountry()
-			local coalitionId = arg_playerObj:getCoalition()
-			local sideName = CoalitionIdToName[tonumber(coalitionId)]
+			if damaged and not damaged.isPlayer then
+				-- CAS 5 : l'ancienne condition "damaged and damaged.unit or not damaged.unit:inAir()" plantait
+				-- si damaged.unit etait nil. Meme comportement dans les cas valides, mais sans plantage.
+				if damaged.unit then
+					if not createWreckCrew[damaged.name] then
+						local crash = damaged.crashPointVec3
 
+						if not crash or type(crash.x) ~= "number" or type(crash.y) ~= "number" or type(crash.z) ~= "number" then
+							logGetOut("AI1 SKIP crashPointVec3 invalide, entree supprimee name=" ..
+							tostring(damaged.name))
+							table.remove(key, occurenceN)
+						else
+							-- CAS 1 : crashPointVec3 est un Vec3 naturel (x = nord, y = altitude, z = est)
+							local altiLand           = land.getHeight({ x = crash.x, y = crash.z })
 
-			local infoPlayer = {
-				pilotName = arg_playerName,
-				unit = arg_playerObj,
-				name = name,
-				aircraftType = arg_playerObj:getTypeName(),
-				coalitionId = coalitionId,
-				initiatorMissionID = arg_playerObj:getID(),
-				countryId = countryId,
-				countryName = string.lower(country.name[countryId]),
-				sideName = sideName,
-				pos = {
-					Vec3x = playerPointVec3.x,
-					Vec3y = playerPointVec3.z,
-					Vec3z = playerPointVec3.y,
-					x= playerPointVec3.x,
-					y= playerPointVec3.z,
-					z= playerPointVec3.y,
-					altiLand = land.getHeight({ x = playerPointVec3.x, y = playerPointVec3.z }),
-				},
-				unitId = arg_playerId,
-			}
-		
-			local modulation = 0	--AM
-
-			env.info( "DCE_getOut infoPlayer EventT :radioTransmission frequency A  "..tostring(campL.EjectedPilotFrequency[infoPlayer.sideName].GuardEjection).." | "..tostring('GuardEjection'..name))
-			trigger.action.radioTransmission('l10n/DEFAULT/ejectionRadioBeacon.ogg', arg_playerObj, modulation, true, campL.EjectedPilotFrequency[infoPlayer.sideName].GuardEjection, RadioWatt, 'GuardEjection'..name)
-			env.info( "DCE_getOut infoPlayer EventT :radioTransmission frequency B  "..tostring(campL.EjectedPilotFrequency[infoPlayer.sideName].GuardEjection).." | "..tostring('GuardEjection'..name))
-
-			-- --position precise pour le fumigene
-			-- local pilotVec3 = {
-			-- 	x = playerPointVec3.x,
-			-- 	y = land.getHeight({x = playerPointVec3.x, y = playerPointVec3.z}),
-			-- 	z = playerPointVec3.z,
-			-- }
-
-			--position futur de l ejectedPilot
-			infoPlayer.pos.x = infoPlayer.pos.x + 150
-			infoPlayer.pos.y = infoPlayer.pos.y + 150
-
-			local life = arg_playerObj:getLife()
-			local init_life = arg_playerObj:getLife0()
-			local lifePourcent = 100
-			-- local isPlayer = true
-			if init_life then
-				lifePourcent = life/init_life*100
-				infoPlayer.rate = lifePourcent
-			end
-
-			local current_time = timer.getTime()
-			if campL.debug then
-				local logStr = "GetOutPlayer = " .. TableSerialization(GroundDamagedFlyingMachine, 0)
-				local grpnameClean = arg_playerName:gsub('[%p%c%s]', '_')
-				local logFile = io.open(PathDCE.."Debug\\"..infoPlayer.unitId.."_"..grpnameClean.."_".. "DamagedFM_"..current_time..".lua", "w")
-				if logFile then
-					logFile:write(logStr)
-					logFile:close()
-				else
-					env.info("DCE_GetOutPlayer: Failed to open log file for writing.")
-				end
-			end
-
-			-- env.info("DCE_GetOutPlayer: playerPointVec3.x."..tostring(playerPointVec3.x))
-			-- env.info("DCE_GetOutPlayer: playerPointVec3.z."..tostring(playerPointVec3.z))
-
-			-- env.info("DCE_GetOutPlayer: infoPlayer.pos.z."..tostring(infoPlayer.pos.z))
-			-- env.info("DCE_GetOutPlayer: infoPlayer.pos.altiLand."..tostring(infoPlayer.pos.altiLand))
-
-			-- _affiche(infoPlayer, "DCE_getOut infoPlayer ")
-
-			--si l'helico ne vole pas
-			local altiAicraft = infoPlayer.pos.altiLand - infoPlayer.pos.z
-			if altiAicraft <= 100 then
-
-				SumSoldierAliasPilot = SumSoldierAliasPilot + 1
-				infoPlayer.getOutHelicopter  = true
-
-				if infoPlayer.pilotName then
-					infoPlayer.name = "Mis" ..
-					campL.mission ..
-					"_Pilot_" .. infoPlayer.pilotName .. "_Nb" .. tostring(SumSoldierAliasPilot) .. "_Damaged"
-				end
-
-				-- infoPlayer.name = infoPlayer.name:gsub('[%p%c%s]', '_')
-				infoPlayer.name = CleanName(infoPlayer.name)
-
-				local typeLand = land.getSurfaceType({x =infoPlayer.x, y = infoPlayer.y})
-
-				env.info("DCE_getOut infoPlayer E test typeLand "..tostring(typeLand))
-
-				-- if typeLand ~= 3 and typeLand ~= 5  then
-
-					AddSoldierAliasPilot(infoPlayer)
-					infoPlayer.createdSoldier = true
-
-					--ajoute l'ejectedPilot dans la liste SAR, pour etre recupéré par le module SAR
-					infoPlayer = Add_MGRS_Chute(infoPlayer)
-					if infoPlayer.MGRS_Chute then
-						if ZoneSAR[infoPlayer.MGRS_Chute] == nil then
-							ZoneSAR[infoPlayer.MGRS_Chute] = {}
-						end
-						table.insert(ZoneSAR[infoPlayer.MGRS_Chute], infoPlayer)
-					end
-
-					-- Obtenir le vecteur du vent à la position du pilote
-					local windVec3 = atmosphere.getWind({x=infoPlayer.pos.Vec3x,y=infoPlayer.pos.Vec3y,z=infoPlayer.pos.Vec3z})
-
-					-- Calculer la norme du vent dans le plan horizontal
-					local windMagnitude = math.sqrt(windVec3.x^2 + windVec3.z^2)
-
-					-- Position de décalage pour le fumigène
-					local smokeOffsetDistance = 30
-					local smokePosVec3
-
-					if windMagnitude > 0 then
-						-- Normaliser la direction opposée au vent
-						local windDirectionOpposite = {
-							x = -windVec3.x / windMagnitude,
-							z = -windVec3.z / windMagnitude,
-						}
-
-						-- Calculer la position du fumigène
-						smokePosVec3 = {
-							x = infoPlayer.pos.Vec3x + windDirectionOpposite.x * smokeOffsetDistance,
-							y = infoPlayer.pos.Vec3y,
-							z = infoPlayer.pos.Vec3z + windDirectionOpposite.z * smokeOffsetDistance,
-						}
-					else
-						-- Si le vent est nul, placer le fumigène 10 mètres au nord du pilote
-						smokePosVec3 = {
-							x = infoPlayer.pos.Vec3x,
-							y = infoPlayer.pos.Vec3y,
-							z = infoPlayer.pos.Vec3z + smokeOffsetDistance,
-						}
-					end
-
-						-- Placer le fumigène
-					trigger.action.smoke(smokePosVec3, SmokeColor_EjectedPilot)
-					-- ejectedPilot.smokeTiming = timer.getTime()	-- mettre à jour le temps du fumigène
-
-				-- else
-				-- 	env.info( "DCE_GetOutGDFM M emergency evacuation impossible, no-go area (water(3)  or runway(5)) "..tostring(typeLand))
-				-- 	trigger.action.outTextForUnit(arg_playerId, "emergency evacuation impossible, no-go area (water(3)  or runway(5)) "..tostring(typeLand), 15)
-
-				-- end
-
-
-				local log_entry = {
-					type = "eject",
-					initiator = name,
-					pilotName = arg_playerName,
-					t = timer.getTime(),
-				}
-
-				table.insert(CustomLog, log_entry)
-
-				CheckImmediatSAR(infoPlayer)
-
-				env.info("DCE_getOut F test despawn ")
-				timer.scheduleFunction(despawn2, {infoPlayer.unit, "GetOutGDFM if pName" }, timer.getTime() + 30)
-				timer.scheduleFunction(spawnWreck, infoPlayer, timer.getTime() + 35)
-				createWreckCrew[infoPlayer.name] = true
-			else
-				env.info( "DCE_GetOutGDFM M emergency evacuation impossible, altitude above 100m "..tostring(altiAicraft))
-				trigger.action.outTextForUnit(arg_playerId, "emergency evacuation impossible, altitude above 100m "..tostring(altiAicraft), 15)
-			end
-		end
-	else
-
-		for id_, key in pairs(GroundDamagedFlyingMachine) do
-			for occurenceN = #key, 1, -1 do
-				local damaged = key[occurenceN]
-
-				if not arg_playerName and not damaged.isPlayer then
-					if damaged and damaged.unit or not damaged.unit:inAir() then
-						if not createWreckCrew[damaged.name] then
-							damaged.pos = {
-								Vec3x = damaged.crashPointVec3.x,
-								Vec3y = damaged.crashPointVec3.y,
-								Vec3z = damaged.crashPointVec3.z,
-								x = damaged.crashPointVec3.x,
-								y = damaged.crashPointVec3.z,
-								z = damaged.crashPointVec3.y,
+							damaged.pos              = {
+								vec3x = crash.x,
+								vec3y = crash.y,
+								vec3z = crash.z,
+								x = crash.x + 50, -- position future du soldat (decalage 50 m)
+								y = crash.z + 50,
+								z = crash.y,
+								altiLand = altiLand,
 							}
 
-							damaged.pos.x = damaged.pos.x + 50
-							damaged.pos.y = damaged.pos.y + 50
-							SumSoldierAliasPilot = SumSoldierAliasPilot + 1
-							damaged.getOutHelicopter  = true
+							SumSoldierAliasPilot     = SumSoldierAliasPilot + 1
+							damaged.getOutHelicopter = true
 
 							if damaged.pilotName then
 								damaged.name = "Mis" ..
-								campL.mission ..
-								"_Pilot_" ..
-								damaged.pilotName .. "_Nb" .. tostring(SumSoldierAliasPilot) .. "_Damaged"
+									campL.mission ..
+									"_Pilot_" ..
+									damaged.pilotName .. "_Nb" .. tostring(SumSoldierAliasPilot) .. "_Damaged"
 							else
 								damaged.name = "Mis" ..
-								campL.mission ..
-								"_Pilot_" .. damaged.name .. "_Nb" .. tostring(SumSoldierAliasPilot) .. "_Damaged"
+									campL.mission ..
+									"_Pilot_" .. damaged.name .. "_Nb" .. tostring(SumSoldierAliasPilot) .. "_Damaged"
 							end
 
-							-- damaged.name = damaged.name:gsub('[%p%c%s]', '_')
 							damaged.name = CleanName(damaged.name)
 
-							local typeLand = land.getSurfaceType({x =damaged.x, y = damaged.y})
+							-- CAS 4 : land.getSurfaceType attend un Vec2 {x, y} (x = nord, y = est)
+							local typeLand = land.getSurfaceType({ x = damaged.pos.x, y = damaged.pos.y })
+
 							local distanceBase, baseName = ProxyBase(damaged)
 							if distanceBase then
 								distanceBase = math.floor(distanceBase)
@@ -2219,55 +2233,50 @@ function GetOutGDFM(arg)
 								distanceBase = 0
 							end
 
-							env.info("DCE_getOut G baseName "..tostring(baseName).." distanceBase "..tostring(distanceBase))
+							local okAir, inAir = pcall(damaged.unit.inAir, damaged.unit)
+
+							logGetOut("AI2 name=" ..
+							tostring(damaged.name) ..
+							" crash=(" ..
+							numTxt(crash.x) ..
+							"," ..
+							numTxt(crash.y) ..
+							"," ..
+							numTxt(crash.z) ..
+							") altiLand=" ..
+							numTxt(altiLand) ..
+							" aglCrash=" ..
+							numTxt(crash.y - altiLand) ..
+							" typeLand=" ..
+							tostring(typeLand) ..
+							" baseName=" ..
+							tostring(baseName) ..
+							" distanceBase=" .. tostring(distanceBase) .. " unitInAir=" .. tostring(okAir and inAir))
+
+							logSar("DCE_getOut G baseName " ..
+							tostring(baseName) .. " distanceBase " .. tostring(distanceBase))
 
 							if distanceBase > 15000 and typeLand ~= land.SurfaceType.RUNWAY then --and typeLand ~= land.SurfaceType.WATER
-
 								AddSoldierAliasPilot(damaged)
 								damaged.createdSoldier = true
-								-- Obtenir le vecteur du vent à la position du pilote
-								local windVec3 = atmosphere.getWind({x=damaged.pos.Vec3x,y=damaged.pos.Vec3y,z=damaged.pos.Vec3z})
 
-								-- Calculer la norme du vent dans le plan horizontal
-								local windMagnitude = math.sqrt(windVec3.x^2 + windVec3.z^2)
+								launchGetOutSmoke(damaged.pos.vec3x, damaged.pos.vec3z, damaged.pos.altiLand)
 
-								-- Position de décalage pour le fumigène
-								local smokeOffsetDistance = 30
-								local smokePosVec3
-
-								if windMagnitude > 0 then
-									-- Normaliser la direction opposée au vent
-									local windDirectionOpposite = {
-										x = -windVec3.x / windMagnitude,
-										z = -windVec3.z / windMagnitude,
-									}
-
-									-- Calculer la position du fumigène
-									smokePosVec3 = {
-										x = damaged.pos.Vec3x + windDirectionOpposite.x * smokeOffsetDistance,
-										y = damaged.pos.Vec3y,
-										z = damaged.pos.Vec3z + windDirectionOpposite.z * smokeOffsetDistance,
-									}
-								else
-									-- Si le vent est nul, placer le fumigène 10 mètres au nord du pilote
-									smokePosVec3 = {
-										x = damaged.pos.Vec3x,
-										y = damaged.pos.Vec3y,
-										z = damaged.pos.Vec3z + smokeOffsetDistance,
-									}
-								end
-
-									-- Placer le fumigène
-								trigger.action.smoke(smokePosVec3, SmokeColor_EjectedPilot)
-
+								logGetOut("AI3 soldat cree name=" .. tostring(damaged.name))
+							else
+								logGetOut(
+								"AI3 pas de soldat (base trop proche, piste, ou ProxyBase sans resultat) name=" ..
+								tostring(damaged.name))
 							end
 
 							CheckImmediatSAR(damaged)
 
-							timer.scheduleFunction(despawn2, {damaged.unit, "GetOutGDFM, else IA" }, timer.getTime() + 30)
+							timer.scheduleFunction(despawn2, { damaged.unit, "GetOutGDFM, else IA" },
+								timer.getTime() + 30)
 							timer.scheduleFunction(spawnWreck, damaged, timer.getTime() + 35)
 							createWreckCrew[damaged.name] = true
 
+							-- bloc inchange (nettoyage par id initiateur)
 							if damaged.initiator and damaged.initiator.id_ then
 								for n, damageds in pairs(GroundDamagedFlyingMachine) do
 									local toRemove = {} -- Table pour stocker les clés à supprimer
@@ -2285,18 +2294,229 @@ function GetOutGDFM(arg)
 								end
 							end
 						end
-					else
-						key[occurenceN] = nil
 					end
+				else
+					-- plus d'unite associee : on retire l'entree (table.remove garde la liste sans trou)
+					table.remove(key, occurenceN)
 				end
 			end
 		end
+	end
 
-		if not arg_playerName then
-			return timer.getTime() + 5
-		end
+	if nbEntries > 0 then logGetOut("AI0 boucle IA terminee, entrees vues=" .. tostring(nbEntries)) end	--13/12/2026 : rien a dire si aucune entree (637 lignes "vues=0" par mission)
+end
+
+-- CAS 5 : une erreur dans la boucle IA ne doit plus tuer GetOutGDFM (DCS arrete de replanifier une
+-- fonction qui leve une erreur). Le pcall garde la boucle vivante, l'erreur est loguee.
+local function getOutDamagedSafe()
+	local ok, err = pcall(getOutDamagedLoop)
+	if not ok then
+		logGetOut("ERROR boucle IA (la boucle continue) : " .. tostring(err))
 	end
 end
+
+function GetOutGDFM(arg)
+	-- env.info( "DCE_getOut A scheduleFunction GetOutGDFM ")
+
+	local arg_playerName
+	local arg_playerObj
+	local arg_playerId
+
+	if arg and arg[1] then
+		arg_playerName = arg[1]
+		arg_playerObj = arg[2]
+		arg_playerId = arg[3]
+	end
+
+	-- pas de nom de joueur : c'est la boucle periodique des appareils IA
+	if not arg_playerName then
+		getOutDamagedSafe()
+		return timer.getTime() + 5
+	end
+
+	-- ============================== branche joueur ==============================
+
+	if not (arg_playerObj and arg_playerObj.getName and arg_playerObj.getPoint and arg_playerObj.getCountry and arg_playerObj.getCoalition and arg_playerObj.getTypeName and arg_playerObj.getID) then
+		logGetOut("P0 RETURN arg_playerObj invalide pour " .. tostring(arg_playerName))
+		return
+	end
+
+	local name = arg_playerObj:getName()
+	local playerPointVec3 = arg_playerObj:getPoint() --get target point
+
+	if not playerPointVec3 or type(playerPointVec3.x) ~= "number" or type(playerPointVec3.y) ~= "number" or type(playerPointVec3.z) ~= "number" then
+		logGetOut("P0 RETURN getPoint invalide pour " .. tostring(arg_playerName))
+		return
+	end
+
+	local countryId = arg_playerObj:getCountry()
+	local coalitionId = arg_playerObj:getCoalition()
+	local sideName = CoalitionIdToName[tonumber(coalitionId)]
+	local freqTab = sideName and campL.EjectedPilotFrequency and campL.EjectedPilotFrequency[sideName]
+	local altiLand = land.getHeight({ x = playerPointVec3.x, y = playerPointVec3.z })
+
+	-- CAS 1 : playerPointVec3 est un Vec3 naturel (x = nord, y = altitude, z = est)
+	-- pos suit la meme convention que DCE_EventsTracker.lua :
+	--   vec3x/vec3y/vec3z = Vec3 naturel ; x = nord, y = est, z = altitude MSL
+	local infoPlayer = {
+		pilotName = arg_playerName,
+		unit = arg_playerObj,
+		name = name,
+		aircraftType = arg_playerObj:getTypeName(),
+		coalitionId = coalitionId,
+		initiatorMissionID = arg_playerObj:getID(),
+		countryId = countryId,
+		countryName = string.lower(tostring(country.name[countryId] or "")),
+		sideName = sideName,
+		pos = {
+			vec3x = playerPointVec3.x,
+			vec3y = playerPointVec3.y,
+			vec3z = playerPointVec3.z,
+			x = playerPointVec3.x,
+			y = playerPointVec3.z,
+			z = playerPointVec3.y,
+			altiLand = altiLand,
+		},
+		unitId = arg_playerId,
+	}
+
+	logGetOut("P1 START player=" ..
+	tostring(arg_playerName) ..
+	" unit=" ..
+	tostring(name) ..
+	" side=" ..
+	tostring(sideName) ..
+	" raw getPoint=(" ..
+	numTxt(playerPointVec3.x) ..
+	"," .. numTxt(playerPointVec3.y) .. "," .. numTxt(playerPointVec3.z) .. ") altiLand=" .. numTxt(altiLand))
+
+	local modulation = 0 --AM
+
+	-- CAS 4 : trigger.action.radioTransmission attend un Vec3 (et non l'objet Unit)
+	if freqTab and freqTab.GuardEjection then
+		logSar("DCE_getOut infoPlayer EventT :radioTransmission frequency A  " ..
+		tostring(freqTab.GuardEjection) .. " | " .. tostring('GuardEjection' .. name))
+		trigger.action.radioTransmission('l10n/DEFAULT/ejectionRadioBeacon.ogg',
+			{ x = playerPointVec3.x, y = playerPointVec3.y, z = playerPointVec3.z }, modulation, true,
+			freqTab.GuardEjection, RadioWatt, 'GuardEjection' .. name)
+		logSar("DCE_getOut infoPlayer EventT :radioTransmission frequency B  " ..
+		tostring(freqTab.GuardEjection) .. " | " .. tostring('GuardEjection' .. name))
+		logGetOut("P3 radio OK freq=" .. tostring(freqTab.GuardEjection) .. " name=GuardEjection" .. tostring(name))
+	else
+		logGetOut("P3 radio SKIP pas de frequence GuardEjection pour side=" .. tostring(sideName))
+	end
+
+	--position futur de l ejectedPilot
+	infoPlayer.pos.x = infoPlayer.pos.x + 150
+	infoPlayer.pos.y = infoPlayer.pos.y + 150
+
+	local life = arg_playerObj:getLife()
+	local init_life = arg_playerObj:getLife0()
+	local lifePourcent = 100
+	-- local isPlayer = true
+	if init_life and init_life > 0 and life then
+		lifePourcent = life / init_life * 100
+		infoPlayer.rate = lifePourcent
+	end
+
+	local current_time = timer.getTime()
+	if campL.debug then
+		local logStr = "GetOutPlayer = " .. TableSerialization(GroundDamagedFlyingMachine, 0)
+		local grpnameClean = arg_playerName:gsub('[%p%c%s]', '_')
+		local logFile = io.open(
+		PathDCE .. "Debug\\" .. tostring(infoPlayer.unitId) ..
+		"_" .. grpnameClean .. "_" .. "DamagedFM_" .. current_time .. ".lua", "w")
+		if logFile then
+			logFile:write(logStr)
+			logFile:close()
+		else
+			env.info("DCE_GetOutPlayer: Failed to open log file for writing.")
+		end
+	end
+
+	--si l'helico ne vole pas (hauteur au-dessus du sol <= 100 m)
+	-- CAS 2 : l'ancien calcul "altiLand - pos.z" etait inverse (negatif en vol, donc toujours <= 100)
+	local altiAircraft = infoPlayer.pos.z - infoPlayer.pos.altiLand
+
+	-- CAS 4 : land.getSurfaceType attend un Vec2 {x, y} (x = nord, y = est) : ici le point du futur soldat
+	local typeLand = land.getSurfaceType({ x = infoPlayer.pos.x, y = infoPlayer.pos.y })
+
+	logGetOut("P2 altitude MSL=" ..
+	numTxt(infoPlayer.pos.z) ..
+	" altiLand=" ..
+	numTxt(infoPlayer.pos.altiLand) ..
+	" AGL=" ..
+	numTxt(altiAircraft) ..
+	" (evacuation si <= 100) typeLand=" ..
+	tostring(typeLand) .. " soldierPos=(" .. numTxt(infoPlayer.pos.x) .. "," .. numTxt(infoPlayer.pos.y) .. ")")
+
+	if altiAircraft <= 100 then
+		SumSoldierAliasPilot        = SumSoldierAliasPilot + 1
+		infoPlayer.getOutHelicopter = true
+
+		if infoPlayer.pilotName then
+			infoPlayer.name = "Mis" ..
+				campL.mission ..
+				"_Pilot_" .. infoPlayer.pilotName .. "_Nb" .. tostring(SumSoldierAliasPilot) .. "_Damaged"
+		end
+
+		infoPlayer.name = CleanName(infoPlayer.name)
+
+		logSar("DCE_getOut infoPlayer E test typeLand " .. tostring(typeLand))
+
+		-- if typeLand ~= 3 and typeLand ~= 5  then
+
+		AddSoldierAliasPilot(infoPlayer)
+		infoPlayer.createdSoldier = true
+
+		--ajoute l'ejectedPilot dans la liste SAR, pour etre recupéré par le module SAR
+		infoPlayer = Add_MGRS_Chute(infoPlayer)
+		if infoPlayer.MGRS_Chute then
+			if ZoneSAR[infoPlayer.MGRS_Chute] == nil then
+				ZoneSAR[infoPlayer.MGRS_Chute] = {}
+			end
+			table.insert(ZoneSAR[infoPlayer.MGRS_Chute], infoPlayer)
+		end
+
+		logGetOut("P4 soldat cree name=" ..
+		tostring(infoPlayer.name) ..
+		" MGRS_Chute=" .. tostring(infoPlayer.MGRS_Chute) .. " MGRS_Chute_10KM=" .. tostring(infoPlayer.MGRS_Chute_10KM))
+
+		-- fumigene
+		launchGetOutSmoke(infoPlayer.pos.vec3x, infoPlayer.pos.vec3z, infoPlayer.pos.altiLand)
+
+		-- else
+		-- 	env.info( "DCE_GetOutGDFM M emergency evacuation impossible, no-go area (water(3)  or runway(5)) "..tostring(typeLand))
+		-- 	trigger.action.outTextForUnit(arg_playerId, "emergency evacuation impossible, no-go area (water(3)  or runway(5)) "..tostring(typeLand), 15)
+		-- end
+
+		local log_entry = {
+			type = "eject",
+			initiator = name,
+			pilotName = arg_playerName,
+			t = timer.getTime(),
+		}
+
+		table.insert(CustomLog, log_entry)
+
+		CheckImmediatSAR(infoPlayer)
+
+		logSar("DCE_getOut F test despawn ")
+		timer.scheduleFunction(despawn2, { infoPlayer.unit, "GetOutGDFM if pName" }, timer.getTime() + 30)
+		timer.scheduleFunction(spawnWreck, infoPlayer, timer.getTime() + 35)
+		createWreckCrew[infoPlayer.name] = true
+
+		logGetOut("P5 FIN branche joueur name=" .. tostring(infoPlayer.name) .. " despawn+30s wreck+35s")
+	else
+		logSar("DCE_GetOutGDFM M emergency evacuation impossible, altitude above 100m " .. tostring(altiAircraft))
+		trigger.action.outTextForUnit(arg_playerId,
+			"emergency evacuation impossible, altitude above 100m " .. tostring(altiAircraft), 15)
+		logGetOut("P5 REFUS altitude AGL=" .. numTxt(altiAircraft) .. " > 100")
+	end
+end
+
+
+
 
 
 if campL.SAR and campL.SAR.helicopter then
@@ -2311,4 +2531,4 @@ timer.scheduleFunction(StopRadioTransmissionSeat, nil, timer.getTime() + 30)
 
 timer.scheduleFunction(GetOutGDFM, nil, timer.getTime() + 6)
 
-env.info("DCE_SAR END OF LOADING SAR.lua ")
+logSar("DCE_SAR END OF LOADING SAR.lua ")

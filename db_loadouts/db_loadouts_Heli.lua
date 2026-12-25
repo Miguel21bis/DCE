@@ -3,15 +3,16 @@
 -------------------------------------------------------------------------------------------------------
 
 if not versionDCE then versionDCE = {} end
-versionDCE["db_loadouts/db_loadouts_Heli.lua"] = "1.1.7"
+versionDCE["db_loadouts/db_loadouts_Heli.lua"] = "1.1.9"
 
+-- 1.1.8/9 - Minor fixes
 -- 1.1.7 - AH-64 Modern Strike (Radar Hellfire)
 -- 1.1.6 - OH58D and UH-1H strike range to 150000
 -- 1.1.5 - No Mods
 -- 1.1.4 - UH-1H Loadout strike NAM Rockets HE 
 -- 1.1.3 - SH-3D missions adjustement
 -- 1.1.2 - OH58D NAM version
--- 1.1.1 - Beginning of the versions of this loadouts file dedicated to the F4.
+-- 1.1.1 - Beginning of the versions of this loadouts file 
 
 
 db_loadouts = {
@@ -345,7 +346,7 @@ db_loadouts = {
 					gun = 100,
 				},
 			},
-			Strike = {
+			["Strike - AGM-114K*8 - Rockets"] = {
 				minscore = 0.3,
 				support = {
 					Escort = false,
@@ -539,7 +540,7 @@ db_loadouts = {
 				night = true,
 				adverseWeather = true,
 				range = 80000,
-				firepower = 4,
+				firepower = 1,
 				vCruise = 60,
 				vAttack = 80,
 				hCruise = 70,
@@ -1253,7 +1254,7 @@ db_loadouts = {
 				stores = {
 					pylons = {
 					},
-					fuel = "1100",
+					fuel = 1100,
 					flare = 30,
 					chaff = 30,
 					gun = 100,
@@ -2108,12 +2109,13 @@ db_loadouts = {
 					SEAD = false,
 				},
 				attributes =  { },
-				code_loadout =  { "all" },
+				code_loadout =  { "All" },
 				night = true,
 				adverseWeather = true,
 				range = 500000,
 				firepower = 1,
 				vCruise = 75,
+				hHover = 2200,	--OGE m MSL  a tester sans les pylons
 				vAttack = 85,
 				hCruise = 500,
 				hAttack = 500,
@@ -2199,6 +2201,7 @@ db_loadouts = {
 				vAttack = 85,
 				hCruise = 500,
 				hAttack = 500,
+				hHover = 2200,	--OGE m MSL  a tester sans les pylons
 				sortie_rate = 6,
 				stores = {
 					pylons = {
@@ -2301,6 +2304,34 @@ db_loadouts = {
 						[8] = {
 							CLSID = "KORD_12_7_MI24_R",
 						},
+					},
+					fuel = 1701,
+					flare = 192,
+					chaff = 0,
+					gun = 100,
+				},
+			},
+		},
+		Transport = {
+			["Airlift_Test"] = {
+				-- minscore = 0.3,
+				support = {
+					Escort = true,
+					SEAD = false,
+				},
+				attributes =  { },
+				code_loadout = {"All"},
+				night = true,
+				adverseWeather = true,
+				range = 500000,
+				firepower = 1,
+				vCruise = 75,
+				vAttack = 85,
+				hCruise = 500,
+				hAttack = 500,
+				sortie_rate = 6,
+				stores = {
+					pylons = {
 					},
 					fuel = 1701,
 					flare = 192,
@@ -3232,14 +3263,15 @@ db_loadouts = {
 			},
 		},
 		Transport = {
-			["Cyprus Default"] = {
+			["Airlift_Test"] = {
 				support = {
-					Escort = true,
+					Escort = false,
 					SEAD = false,
 				},
 				attributes =  { },
-				code_loadout =  { "All" },
+				code_loadout =  {"All"},
 				adverseWeather = true,
+				night = true,
 				range = 300000,
 				firepower = 1,
 				vCruise = 55,
@@ -3878,406 +3910,6 @@ db_loadouts = {
 					},
 					fuel = 333.69,
 					flare = 30,
-					chaff = 0,
-					gun = 100,
-				},
-			},
-		},
-	},
-	["uh2a"] = {
-		CSAR = {
-			["CSAR uh2a"] = {
-				minscore = 0.3,
-				support = {
-					Escort = true,
-					SEAD = false,
-				},
-				attributes =  { },
-				code_loadout =  { "All" },
-				night = true,
-				adverseWeather = true,
-				range = 500000,
-				firepower = 1,
-				vCruise = 40,
-				vAttack = 40,
-				hCruise = 500,
-				hAttack = 500,
-				sortie_rate = 6,
-				stores = {
-					pylons = {
-					[1] = 
-					{
-					["CLSID"] = "{UH2A_FUEL_TANK_120R}",
-					}, -- end of [1]
-					[2] = 
-					{
-					["CLSID"] = "{UH2A_FUEL_TANK_120L}",
-					}, -- end of [2]
-					},
-					fuel = 631,
-					flare = 0,
-					chaff = 0,
-					gun = 100,
-				},
-			},
-		},
-		SAR = {
-			["SAR uh2a"] = {
-				minscore = 0.3,
-				support = {
-				},
-				attributes =  { },
-				code_loadout =  { "All" },
-				night = true,
-				adverseWeather = true,
-				range = 500000,
-				firepower = 1,
-				vCruise = 40,
-				vAttack = 40,
-				hCruise = 500,
-				hAttack = 500,
-				sortie_rate = 6,
-				stores = {
-					pylons = {
-					[1] = 
-					{
-					["CLSID"] = "{UH2A_FUEL_TANK_120R}",
-					}, -- end of [1]
-					[2] = 
-					{
-					["CLSID"] = "{UH2A_FUEL_TANK_120L}",
-					}, -- end of [2]
-					},
-					fuel = 631,
-					flare = 0,
-					chaff = 0,
-					gun = 100,
-				},
-			},
-		},
-		Transport = {
-			["Transport uh2a"] = {
-				support = {
-					Escort = true,
-					SEAD = false,
-				},
-				attributes =  { },
-				code_loadout =  { "All" },
-				adverseWeather = true,
-				range = 500000,
-				firepower = 1,
-				vCruise = 40,
-				vAttack = 40,
-				hCruise = 500,
-				hAttack = 500,
-				sortie_rate = 6,
-				stores = {
-					pylons = {
-					[1] = 
-					{
-					["CLSID"] = "{UH2A_FUEL_TANK_120R}",
-					}, -- end of [1]
-					[2] = 
-					{
-					["CLSID"] = "{UH2A_FUEL_TANK_120L}",
-					}, -- end of [2]
-					},
-					fuel = 631,
-					flare = 0,
-					chaff = 0,
-					gun = 100,
-				},
-			},
-		},
-	},
-	["uh2b"] = {
-		CSAR = {
-			["CSAR uh2b"] = {
-				minscore = 0.3,
-				support = {
-					Escort = true,
-					SEAD = false,
-				},
-				attributes =  { },
-				code_loadout =  { "All" },
-				night = true,
-				adverseWeather = true,
-				range = 500000,
-				firepower = 1,
-				vCruise = 40,
-				vAttack = 40,
-				hCruise = 500,
-				hAttack = 500,
-				sortie_rate = 6,
-				stores = {
-					pylons = {
-					[1] = 
-					{
-					["CLSID"] = "{UH2B_FUEL_TANK_120R}",
-					}, -- end of [1]
-					[2] = 
-					{
-					["CLSID"] = "{UH2B_FUEL_TANK_120L}",
-					}, -- end of [2]
-					},
-					fuel = 631,
-					flare = 0,
-					chaff = 0,
-					gun = 100,
-				},
-			},
-		},
-		SAR = {
-			["SAR uh2b"] = {
-				minscore = 0.3,
-				support = {
-				},
-				attributes =  { },
-				code_loadout =  { "All" },
-				night = true,
-				adverseWeather = true,
-				range = 500000,
-				firepower = 1,
-				vCruise = 40,
-				vAttack = 40,
-				hCruise = 500,
-				hAttack = 500,
-				sortie_rate = 6,
-				stores = {
-					pylons = {
-					[1] = 
-					{
-					["CLSID"] = "{UH2B_FUEL_TANK_120R}",
-					}, -- end of [1]
-					[2] = 
-					{
-					["CLSID"] = "{UH2B_FUEL_TANK_120L}",
-					}, -- end of [2]
-					},
-					fuel = 631,
-					flare = 0,
-					chaff = 0,
-					gun = 100,
-				},
-			},
-		},
-		Transport = {
-			["Transport uh2b"] = {
-				support = {
-					Escort = true,
-					SEAD = false,
-				},
-				attributes =  { },
-				code_loadout =  { "All" },
-				adverseWeather = true,
-				range = 500000,
-				firepower = 1,
-				vCruise = 40,
-				vAttack = 40,
-				hCruise = 500,
-				hAttack = 500,
-				sortie_rate = 6,
-				stores = {
-					pylons = {
-					[1] = 
-					{
-					["CLSID"] = "{UH2B_FUEL_TANK_120R}",
-					}, -- end of [1]
-					[2] = 
-					{
-					["CLSID"] = "{UH2B_FUEL_TANK_120L}",
-					}, -- end of [2]
-					},
-					fuel = 631,
-					flare = 0,
-					chaff = 0,
-					gun = 100,
-				},
-			},
-		},
-	},
-	["uh2c"] = {
-		CSAR = {
-			["CSAR uh2c"] = {
-				minscore = 0.3,
-				support = {
-					Escort = true,
-					SEAD = false,
-				},
-				attributes =  { },
-				code_loadout =  { "All" },
-				night = true,
-				adverseWeather = true,
-				range = 500000,
-				firepower = 1,
-				vCruise = 40,
-				vAttack = 40,
-				hCruise = 500,
-				hAttack = 500,
-				sortie_rate = 6,
-				stores = {
-					pylons = {
-					[1] = 
-					{
-					["CLSID"] = "{UH2C_FUEL_TANK_120R}",
-					}, -- end of [1]
-					[2] = 
-					{
-					["CLSID"] = "{UH2C_FUEL_TANK_120L}",
-					}, -- end of [2]
-					},
-					fuel = 631,
-					flare = 0,
-					chaff = 0,
-					gun = 100,
-				},
-			},
-		},
-		SAR = {
-			["SAR uh2c"] = {
-				minscore = 0.3,
-				support = {
-				},
-				attributes =  { },
-				code_loadout =  { "All" },
-				night = true,
-				adverseWeather = true,
-				range = 500000,
-				firepower = 1,
-				vCruise = 40,
-				vAttack = 40,
-				hCruise = 500,
-				hAttack = 500,
-				sortie_rate = 6,
-				stores = {
-					pylons = {
-					[1] = 
-					{
-					["CLSID"] = "{UH2C_FUEL_TANK_120R}",
-					}, -- end of [1]
-					[2] = 
-					{
-					["CLSID"] = "{UH2C_FUEL_TANK_120L}",
-					}, -- end of [2]
-					},
-					fuel = 631,
-					flare = 0,
-					chaff = 0,
-					gun = 100,
-				},
-			},
-		},
-		Transport = {
-			["Transport uh2c"] = {
-				support = {
-					Escort = true,
-					SEAD = false,
-				},
-				attributes =  { },
-				code_loadout =  { "All" },
-				adverseWeather = true,
-				range = 500000,
-				firepower = 1,
-				vCruise = 40,
-				vAttack = 40,
-				hCruise = 500,
-				hAttack = 500,
-				sortie_rate = 6,
-				stores = {
-					pylons = {
-					[1] = 
-					{
-					["CLSID"] = "{UH2C_FUEL_TANK_120R}",
-					}, -- end of [1]
-					[2] = 
-					{
-					["CLSID"] = "{UH2C_FUEL_TANK_120L}",
-					}, -- end of [2]
-					},
-					fuel = 631,
-					flare = 0,
-					chaff = 0,
-					gun = 100,
-				},
-			},
-		},
-	},
-	["uh2f"] = {
-		CSAR = {
-			["CSAR SH-2"] = {
-				minscore = 0.3,
-				support = {
-					Escort = true,
-					SEAD = false,
-				},
-				attributes =  { },
-				code_loadout =  { "All" },
-				night = true,
-				adverseWeather = true,
-				range = 500000,
-				firepower = 1,
-				vCruise = 40,
-				vAttack = 40,
-				hCruise = 500,
-				hAttack = 500,
-				sortie_rate = 6,
-				stores = {
-					pylons = {
-					},
-					fuel = 1100,
-					flare = 0,
-					chaff = 0,
-					gun = 100,
-				},
-			},
-		},
-		SAR = {
-			["SAR SH-2"] = {
-				minscore = 0.3,
-				support = {
-				},
-				attributes =  { },
-				code_loadout =  { "All" },
-				night = true,
-				adverseWeather = true,
-				range = 500000,
-				firepower = 1,
-				vCruise = 40,
-				vAttack = 40,
-				hCruise = 500,
-				hAttack = 500,
-				sortie_rate = 6,
-				stores = {
-					pylons = {
-					},
-					fuel = 1100,
-					flare = 0,
-					chaff = 0,
-					gun = 100,
-				},
-			},
-		},
-		Transport = {
-			["transport SH-2"] = {
-				support = {
-					Escort = true,
-					SEAD = false,
-				},
-				attributes =  { },
-				code_loadout =  { "All" },
-				adverseWeather = true,
-				range = 500000,
-				firepower = 1,
-				vCruise = 40,
-				vAttack = 40,
-				hCruise = 500,
-				hAttack = 500,
-				sortie_rate = 6,
-				stores = {
-					pylons = {
-					},
-					fuel = 1100,
-					flare = 0,
 					chaff = 0,
 					gun = 100,
 				},

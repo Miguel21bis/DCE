@@ -2,7 +2,8 @@
 --Initiated by Main_NextMission.lua
 ------------------------------------------------------------------------------------------------------- 
 if not versionDCE then versionDCE = {} end
-versionDCE["ATO_ThreatEvaluation.lua"] = "1.7.58"
+--1.7.59 : ZU-23 reconnu (recherche texte simple) ; CAP de la targetlist inactives ignorées
+versionDCE["ATO_ThreatEvaluation.lua"] = "1.7.59"
 ------------------------------------------------------------------------------------------------------- 
 
 if Debug.debug then
@@ -93,7 +94,7 @@ local function addThreat(unit, side, hide)											--unput is side and unit-ta
 		}
 									-- modification M28.b : helicoptere see all SAM (insertion se fera plus bas avec hide)
 
-	elseif unit.type == "ZSU-23-4 Shilka" or string.find(unit.type, "ZU-23")  then
+	elseif unit.type == "ZSU-23-4 Shilka" or string.find(unit.type, "ZU-23", 1, true)  then
 		threatentry = {
 			type = unit.type,
 			class = "AAA",
@@ -1544,7 +1545,7 @@ for side, targets in pairs(targetlist) do																--iterate through all s
 
 			table.insert(EWR_DB[side], entry)
 
-		elseif  target.task == "CAP" and target.inactive ~= false then											--if loadout is CAP
+		elseif  target.task == "CAP" and target.inactive ~= true then											--if loadout is CAP
 			if cap_threatsSort[side] and cap_threatsSort[side][1] then
 				local entry = {													--define Fighterthreats table entry
 					name = tostring(target.titleName),										--unit name
@@ -1706,16 +1707,35 @@ if Debug.debug then
 	campFile:write(camp_str)															--save new data
 	campFile:close()
 
-	if #Fighterthreats["blue"] == 0 then
-		-- print("AtoTE pas de menace air BLue? ^^")
-		AddLog("AtoTE pas de menace air BLue? ^^")
-		-- os.execute 'pause'
-	end
-	if #Fighterthreats["red"] == 0 then
-		-- print("AtoTE pas de menace air red? ^^")
-		AddLog("AtoTE pas de menace air red? ^^")
-		-- os.execute 'pause'
-	end
+	-- local function diagMenaceAir(sideName)
+	-- 	if #Fighterthreats[sideName] > 0 then return end
+	-- 	local c = {squads = 0, inactive = 0, base = 0, ready0 = 0, noTask = 0, noLoadout = 0}
+	-- 	local airTasks = {["Escort"] = true, ["Fighter Sweep"] = true, ["CAP"] = true, ["Intercept"] = true}
+	-- 	for _, sq in ipairs(oob_air[sideName] or {}) do
+	-- 		c.squads = c.squads + 1
+	-- 		local b = db_airbases[sq.base]
+	-- 		if sq.inactive then
+	-- 			c.inactive = c.inactive + 1
+	-- 		elseif not (b and b.inactive ~= true and b.x and b.y) then
+	-- 			c.base = c.base + 1
+	-- 		elseif not (sq.roster and sq.roster.ready and sq.roster.ready > 0) then
+	-- 			c.ready0 = c.ready0 + 1
+	-- 		else
+	-- 			local hasTask, hasLoadout = false, false
+	-- 			for task, on in pairs(sq.tasks or {}) do
+	-- 				if on and airTasks[task] then
+	-- 					hasTask = true
+	-- 					if LoadoutsList[sq.type] and LoadoutsList[sq.type][task] then hasLoadout = true end
+	-- 				end
+	-- 			end
+	-- 			if not hasTask then c.noTask = c.noTask + 1
+	-- 			elseif not hasLoadout then c.noLoadout = c.noLoadout + 1 end
+	-- 		end
+	-- 	end
+	-- 	AddLog("AtoTE pas de menace air "..sideName.." : "..c.squads.." squad(s) -> inactif "..c.inactive..", base invalide/inactive "..c.base..", 0 avion pret "..c.ready0..", sans tache air-air "..c.noTask..", sans loadout air-air "..c.noLoadout.." (details : Debug/threat_Fighterthreats_AtoTE.lua)")
+	-- end
+	-- diagMenaceAir("blue")
+	-- diagMenaceAir("red")
 
 end
 

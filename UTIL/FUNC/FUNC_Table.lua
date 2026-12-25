@@ -55,22 +55,48 @@ function PairsByKeys(t, f)
     return iter
 end
 
+-- ============================================================================
+-- ECHAPPEMENT DES TEXTES ECRITS DANS UN FICHIER LUA (apostrophe, guillemets, antislash, retour ligne)
+-- Regle : un texte n'est JAMAIS colle tel quel entre "..." ou '...' ; il passe par une de ces 2 fonctions.
+--   EscapeLuaDouble(s) : pour un texte ecrit entre "..."   (l'apostrophe n'a pas besoin d'etre echappee)
+--   EscapeLuaSingle(s) : pour un texte ecrit entre '...'   (les guillemets n'ont pas besoin d'etre echappes)
+-- Dans les deux cas : antislash -> \\   retour chariot -> \r   retour ligne -> \n (ou antislash + retour ligne pour EscapeLuaDouble, comme avant)
+-- Le test find() d'abord : la plupart des textes n'ont rien a echapper (gain de temps sur les gros fichiers).
+-- ============================================================================
+function EscapeLuaDouble(s)
+	if not string.find(s, '[\\"\r\n]') then return s end
+	s = string.gsub(s, "\\", "\\\\")
+	s = string.gsub(s, '"', '\\"')
+	s = string.gsub(s, "\r", "\\r")
+	s = string.gsub(s, "\n", "\\\n")
+	return s
+end
+
+function EscapeLuaSingle(s)
+	if not string.find(s, "[\\'\r\n]") then return s end
+	s = string.gsub(s, "\\", "\\\\")
+	s = string.gsub(s, "'", "\\'")
+	s = string.gsub(s, "\r", "\\r")
+	s = string.gsub(s, "\n", "\\n")
+	return s
+end
+
 --function to turn a table into a string
 function TableSerializationAG(t, i)
 
 	local text = "{\n"
 	local tab = ""
-	for n = 1, i + 1 do																	--controls the indent for the current text line
+	for n = 1, i + 1 do															--controls the indent for the current text line
 		tab = tab .. "\t"
 	end
 	for k,v in pairs(t) do
 		if type(k) == "string" then
-			text = text .. tab .. "['" .. k .. "'] = "
+			text = text .. tab .. "['" .. EscapeLuaSingle(k) .. "'] = "
 		else
 			text = text .. tab .. "[" .. k .. "] = "
 		end
 		if type(v) == "string" then
-			text = text .. "'" .. v .. "',\n"
+			text = text .. "'" .. EscapeLuaSingle(v) .. "',\n"
 		elseif type(v) == "number" then
 			text = text .. v .. ",\n"
 		elseif type(v) == "table" then
@@ -88,13 +114,13 @@ function TableSerializationAG(t, i)
 		end
 	end
 	tab = ""
-	for n = 1, i do																		--indent for closing bracket is one less then previous text line
+	for n = 1, i do																--indent for closing bracket is one less then previous text line
 		tab = tab .. "\t"
 	end
 	if i == 0 then
-		text = text .. tab .. "}\n"														--the last bracket should not be followed by an comma
+		text = text .. tab .. "}\n"												--the last bracket should not be followed by an comma
 	else
-		text = text .. tab .. "},\n"													--all brackets with indent higher than 0 are followed by a comma
+		text = text .. tab .. "},\n"											--all brackets with indent higher than 0 are followed by a comma
 	end
 	return text
 end
@@ -159,13 +185,7 @@ function TableSerialization(t, i, options)
 				bufferindex = bufferindex + 1
 
 			elseif type(v) == "string" then
-				if v:find("\n", 1, true) then
-					v = v:gsub("\n", "\\\n")
-				end
-				if v:find('"', 1, true) then
-					v = v:gsub('"', '\\"')
-				end
-				buffer[bufferindex] = tab .. '"' .. v .. '",\n'
+				buffer[bufferindex] = tab .. '"' .. EscapeLuaDouble(v) .. '",\n'
 				bufferindex = bufferindex + 1
 
 			elseif type(v) == "number" or type(v) == "boolean" then
@@ -183,13 +203,7 @@ function TableSerialization(t, i, options)
 		-- Pourquoi : utilisation de pairs() (suppression du tri PairsByKeys → gain massif)
 		for k, v in pairs(t) do
 			if type(k) == "string" then
-				if k:find("\n", 1, true) then
-					k = k:gsub("\n", "\\\n")
-				end
-				if k:find('"', 1, true) then
-					k = k:gsub('"', '\\"')
-				end
-				buffer[bufferindex] = tab .. '["' .. k .. '"] = '
+				buffer[bufferindex] = tab .. '["' .. EscapeLuaDouble(k) .. '"] = '
 			else
 				buffer[bufferindex] = tab .. "[" .. tostring(k) .. "] = "
 			end
@@ -200,13 +214,7 @@ function TableSerialization(t, i, options)
 				bufferindex = bufferindex + 1
 
 			elseif type(v) == "string" then
-				if v:find("\n", 1, true) then
-					v = v:gsub("\n", "\\\n")
-				end
-				if v:find('"', 1, true) then
-					v = v:gsub('"', '\\"')
-				end
-				buffer[bufferindex] = '"' .. v .. '",\n'
+				buffer[bufferindex] = '"' .. EscapeLuaDouble(v) .. '",\n'
 				bufferindex = bufferindex + 1
 
 			elseif type(v) == "number" or type(v) == "boolean" then
@@ -231,14 +239,14 @@ function TableSerialization_TEMP1(t, i, params)
 
 	local crlf = ""
 	local tab1 = ""
-	for n = 1, i do																	--controls the indent for the current text line
+	for n = 1, i do															--controls the indent for the current text line
 		tab1 = tab1 .. "\t"
 	end
 
 	local text = "\n"..crlf..tab1.."{\n"..crlf
 
 	local tab = ""
-	for n = 1, i + 1 do																	--controls the indent for the current text line
+	for n = 1, i + 1 do															--controls the indent for the current text line
 		tab = tab .. "\t"
 	end
 
@@ -248,18 +256,12 @@ function TableSerialization_TEMP1(t, i, params)
 	local stop = false
 	for k,v in PairsByKeys(t) do
 		if type(k) == "string" then
-			k = string.gsub(k, "\n", "\\\n" )
-			k = string.gsub(k, "\"", "\\\"" )
-			k = string.gsub(k, "'", "\\\'" )
-			text = text .. tab .. '["' .. k .. '"] = '
+			text = text .. tab .. '["' .. EscapeLuaDouble(k) .. '"] = '
 		else
 			text = text .. tab .. "[" .. k .. "] = "
 		end
 		if type(v) == "string" then
-			v = string.gsub(v, "\n", "\\\n" )
-			v = string.gsub(v, "\"", "\\\"" )
-			v = string.gsub(v, "'", "\\\'" )
-			text = text .. '"' .. v .. '",\n'..crlf
+			text = text .. '"' .. EscapeLuaDouble(v) .. '",\n'..crlf
 		elseif type(v) == "number" then
 			text = text .. v .. ",\n"..crlf
 		elseif type(v) == "table" then
@@ -277,18 +279,19 @@ function TableSerialization_TEMP1(t, i, params)
 		end
 	end
 	tab = ""
-	for n = 1, i do																		--indent for closing bracket is one less then previous text line
+	for n = 1, i do																--indent for closing bracket is one less then previous text line
 		tab = tab .. "\t"
 	end
 	if i == 0 then
-		text = text .. tab .. "}\n"		..crlf												--the last bracket should not be followed by an comma
+		text = text .. tab .. "}\n"		..crlf									--the last bracket should not be followed by an comma
 	else
-		text = text .. tab .. "},\n"	..crlf												--all brackets with indent higher than 0 are followed by a comma
+		text = text .. tab .. "},\n"	..crlf									--all brackets with indent higher than 0 are followed by a comma
 	end
 	return text
 end
 
--- Fonction pour sérialiser une table en chaîne
+-- Fonction pour sérialiser une table en chaîne (camp_triggers -> Active/camp_triggers.lua)
+-- Les textes (conditions, actions, messages : l'escorte, "guillemets", antislash, retour ligne) passent par EscapeLuaSingle
 function TableSerializationAG_triggers(t, i)
     local text = "{\n"
     local tab = string.rep("\t", i + 1)
@@ -297,7 +300,7 @@ function TableSerializationAG_triggers(t, i)
         -- Si la table est strictement numérique, on n'affiche pas les indices
         for _, v in ipairs(t) do
             if type(v) == "string" then
-              text = text .. tab .. "'" .. v .. "',\n"
+              text = text .. tab .. "'" .. EscapeLuaSingle(v) .. "',\n"
             elseif type(v) == "number" then
               text = text .. tab .. v .. ",\n"
             elseif type(v) == "table" then
@@ -314,13 +317,13 @@ function TableSerializationAG_triggers(t, i)
         -- Sinon, on affiche les clés triées
         for k, v in PairsByKeys(t) do
             if type(k) == "string" then
-              text = text .. tab .. "['" .. k .. "'] = "
+              text = text .. tab .. "['" .. EscapeLuaSingle(k) .. "'] = "
             else
               text = text .. tab .. "[" .. k .. "] = "
             end
 
             if type(v) == "string" then
-              text = text .. "'" .. v .. "',\n"
+              text = text .. "'" .. EscapeLuaSingle(v) .. "',\n"
             elseif type(v) == "number" then
               text = text .. v .. ",\n"
             elseif type(v) == "table" then

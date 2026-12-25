@@ -265,8 +265,12 @@ for side,unit in pairs(oob_air) do
 		end
 
 		--creer une clef init qui fera reference
-		if not unit[n].InitNumber then
+		--attention : en Lua 0 est VRAI, un InitNumber / InitReserve a 0 doit etre traite comme absent
+		if not unit[n].InitNumber or (unit[n].InitNumber == 0 and (unit[n].number or 0) > 0) then
 			unit[n].InitNumber = unit[n].number
+		end
+		if unit[n].reserve and (not unit[n].InitReserve or Firstmission_flag or (unit[n].InitReserve == 0 and unit[n].reserve > 0)) then
+			unit[n].InitReserve = unit[n].reserve
 		end
 
 		if mission_ini.slider_CampaignDuration and type(mission_ini.slider_CampaignDuration == "number") then
