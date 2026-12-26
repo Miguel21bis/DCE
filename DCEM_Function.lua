@@ -1481,9 +1481,19 @@ campFile = io.open(pathCampaign.."/".."Debug/DCEM_RadioRanges.lua", "w")	 or err
 campFile:write(camp_str)																--save new data
 campFile:close()
 
+-- EntryPathByType[type] = fichier où l'avion a été trouvé (lu ET trouvé, même sans Tasks), avec des "/"
+local entryPathByType = {}
+for planeType, info in pairs(entryTasks) do
+	if info.fileRead and info.found and type(info.entryPath) == "string" then
+		entryPathByType[planeType] = (info.entryPath:gsub("\\", "/"))
+	end
+end
+
 -- Debug/DCEM_Tasks.lua : tâches par type, source (entry / data / none) et avertissements. Un échec d'écriture ne doit jamais bloquer DCE_Manager.
 pcall(function()
 	local text = "taskByPlane = " .. TableSerialization(taskByPlane, 0) .. "\nTasksInfo = " .. TableSerialization(tasksInfo, 0)
+		-- SerializeRadio : protège les apostrophes dans les chemins et trie les clés
+		.. "\nEntryPathByType = " .. SerializeRadio(entryPathByType, 0) .. "\n"
 	local f = io.open(pathCampaign.."/".."Debug/DCEM_Tasks.lua", "w")
 	if f then
 		f:write(text)
@@ -1524,4 +1534,5 @@ return {
     LoadoutTasks = loadoutTasks,
     LoadoutInfo = loadoutInfo,
     CallsignFamily = callsignFamily,
+    EntryPathByType = entryPathByType,
 }
