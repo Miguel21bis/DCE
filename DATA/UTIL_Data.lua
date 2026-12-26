@@ -4660,6 +4660,7 @@ function DataCompilation_DataDiscoveryA2(opts)
 				found    = matched,
 				err      = infoT.err,
 				tasks    = foundTasks,
+				entryPath = fullPath,		-- fichier réellement chargé pour ce type
 			}
 		end
 

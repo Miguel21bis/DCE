@@ -1,8 +1,8 @@
 if not versionDCE then versionDCE = {} end
 
-versionDCE["UTIL_Changelog.lua"] = "22.121.663"
+versionDCE["UTIL_Changelog.lua"] = "22.121.664"
 if not VersionDCE then VersionDCE = {} end
-VersionDCE["UTIL_Changelog.txt"] = "22.121.663"
+VersionDCE["UTIL_Changelog.txt"] = "22.121.664"
 
 
 
@@ -23,6 +23,9 @@ It is intended for **players and campaign makers**, not only developers.
 - [heli]     SA342 may still crash into mountainsides
 
 NOTE: everything about the Wargame is not finished yet. The Wargame itself cannot be used for now.
+
+-- ##  Version 22.121.664
+    ###  Fixed Some mods in DCE_Manager are not recognised correctly
 
 -- ##  Version 22.121.663
     ###  Fixed
