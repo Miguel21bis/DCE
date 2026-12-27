@@ -621,6 +621,8 @@ end
 -- ============================================================================
 Include("ATO_Generator/ATO_Gen_20_Eligibility.lua")	--checkWeatherEligibility, checkAttributeEligibility, computeTOTWindow, prepareUnitContext
 
+Include("ATO_Generator/ATO_Gen_25_RoutePackage.lua")	--Route Packages (Init/camp_zones.lua)
+
 -- ============================================================================
 -- ETAT DE DEPART (variables de suivi, jouabilite, AcftAvail) -- code deplace dans le dossier ATO_Generator\
 -- ============================================================================
@@ -3244,61 +3246,183 @@ if Debug.debug then
 	if reportFile then reportFile:close() end
 end
 
-local allFlightName_AtoG = {}
-
 -- assigne un nom unique aux groupes
-for _, packages in pairs(ATO) do
-	for packN, pack in pairs(packages) do
-		for _, flights in pairs(pack) do
-			--CORRECTION (ordre des vols) : avant, pairs(flights) donnait un ordre indefini, d'ou "Strike 1" = x2 et "Strike 2" = x4.
-			--On trie d'abord les vols du role du plus gros au plus petit (tri stable : a taille egale on garde l'ordre de creation),
-			--puis on numerote avec ipairs : 6 avions -> 1:x4 2:x2 ; 10 avions -> 1:x4 2:x4 3:x2 (le dernier vol comble les trous), en solo comme en MP.
-			if type(flights) == "table" and #flights > 1 then
-				local orderRef = {}
-				for i, f in ipairs(flights) do orderRef[f] = i end
-				table.sort(flights, function(a, b)
-					local na = (type(a) == "table" and tonumber(a.number)) or 0
-					local nb = (type(b) == "table" and tonumber(b.number)) or 0
-					if na ~= nb then return na > nb end
-					return (orderRef[a] or 0) < (orderRef[b] or 0)
-				end)
+--Le nom est COSMETIQUE : aucun script ne doit en tirer une information (n° de pack, tache, ...).
+--Seul le nom du squad doit y rester tel quel (le debrief le cherche encore dedans).
+--Sans table NameCodes (Init/various_table.lua) : ancien nom "Pack N - squad - task i".
+--Si la cible du package est dans un Route Package, le code est suivi de la zone : 7AF-RP6A-STR-14
+---@type table|nil
+NameCodes = NameCodes	--definie dans Init/various_table.lua
+
+function AssignFlightNames()
+
+	--various_table n'est pas charge par tous les points d'entree
+	if not NameCodes then
+		local f = io.open("Init/various_table.lua", "r")
+		if f then
+			f:close()
+			local ok, err = pcall(dofile, "Init/various_table.lua")
+			if not ok and AddLog then AddLog("AssignFlightNames: erreur dans Init/various_table.lua : "..tostring(err)) end
+		end
+	end
+
+	--code de mission d'un vol isole (le code de commandement vient de NameCodes)
+	local defaultTaskCodes = {
+		["SAR"] = "SAR", ["CSAR"] = "CSAR", ["Transport"] = "AL", ["Reconnaissance"] = "REC",
+		["Refueling"] = "TK", ["AWACS"] = "AEW", ["AFAC"] = "FAC", ["CAP"] = "CAP",
+		["Fighter Sweep"] = "SW", ["Intercept"] = "GCI", ["Strike"] = "STR",
+		["Runway Attack"] = "STR", ["Anti-ship Strike"] = "ASH",
+	}
+
+	--code de commandement d'un vol. Priorite : squad > porte-avions > type d'avion > defaut
+	local function commandCode(codes, flight)
+		if codes.bySquad and codes.bySquad[flight.name] then return codes.bySquad[flight.name] end
+		local base = db_airbases[flight.base]
+		if codes.carrier and base and base.unitname then return codes.carrier end
+		if codes.byType and codes.byType[flight.type] then return codes.byType[flight.type] end
+		return codes.default
+	end
+
+	--"-RP6A" si la mission du package vise une cible dans un Route Package, sinon ""
+	--(escorte et SEAD portent la RP de leur package)
+	local offensiveTasks = { ["Strike"] = true, ["Runway Attack"] = true, ["Anti-ship Strike"] = true }
+
+	local function routePackageTag(sideName, pack)
+		local leader = pack.main and pack.main[1]
+		if not RoutePackageOf or not leader or not offensiveTasks[leader.task] then return "" end
+		local target = leader.target
+		if not target or not target.x or not target.y then return "" end
+		local name = RoutePackageOf(sideName, target.x, target.y)
+		if not name then return "" end
+		return "-"..(string.gsub(name, "_", ""))
+	end
+
+	--debut du nom (tout sauf la tache et le n° de doublon)
+	local function namePrefix(sideName, packN, flight, leader, packageSeq, rpTag)
+		local codes = NameCodes and NameCodes[sideName]
+		local code = codes and commandCode(codes, flight)
+
+		if not code then
+			return "Pack "..tostring(packN).." - "..tostring(flight.name), tostring(flight.task)
+		end
+
+		local label = (codes.labels and codes.labels[flight.task]) or tostring(flight.task)
+		local base = db_airbases[flight.base]
+		if flight.task == "CAP" and codes.carrierCapLabel and base and base.unitname then
+			label = codes.carrierCapLabel
+		end
+
+		--package (camp Ouest uniquement) : prefixe commun, celui du leader, puis rang du vol
+		if packageSeq then
+			local leaderCode = commandCode(codes, leader) or code
+			return string.format("%s%s-PKG%02d-%02d - %s", leaderCode, rpTag, packN, packageSeq, tostring(flight.name)), label
+		end
+
+		code = code..rpTag
+
+		local taskCode = (codes.taskCodes and codes.taskCodes[flight.task]) or defaultTaskCodes[flight.task]
+		if taskCode and taskCode ~= "" then code = code.."-"..taskCode end
+
+		return string.format("%s-%02d - %s", code, packN, tostring(flight.name)), label
+	end
+
+	--squad ecrit dans NameCodes mais absent de l'OOB : faute de frappe probable
+	if NameCodes and AddLog then
+		for sideName, codes in pairs(NameCodes) do
+			local known = {}
+			for _, squad in pairs(oob_air[sideName] or {}) do known[squad.name] = true end
+			for squadName in pairs(codes.bySquad or {}) do
+				if not known[squadName] then
+					AddLog("AssignFlightNames: NameCodes."..tostring(sideName)..".bySquad : squad inconnu dans oob_air : "..tostring(squadName))
+				end
 			end
-			for flightN, flight in ipairs(flights) do
+		end
+	end
 
-				if type(flight) == "table" and flight.name then
-
-					-- Nom commun  lisible
-					local communBase =
-						"Pack "
-						.. tostring(packN)
-						.. " - "
-						.. tostring(flight.name)
-						.. " - "
-						.. tostring(flight.task)
-
-					local duplicateIndex = 1
-					local finalName = communBase .. " " .. duplicateIndex
-
-					-- Tant qu'un doublon existe
-					while allFlightName_AtoG[finalName] do
-						duplicateIndex = duplicateIndex + 1
-						finalName = communBase .. " " .. duplicateIndex
+	--noms deja pris dans la mission (base_mission, oob_ground, templates) : un nom de groupe est une clef pour DCS
+	local usedNames = {}
+	for _, side in pairs(mission.coalition) do
+		for _, country in pairs(side.country or {}) do
+			for _, category in pairs(country) do
+				if type(category) == "table" and type(category.group) == "table" then
+					for _, group in pairs(category.group) do
+						if group.name then usedNames[group.name] = true end
+						for _, unit in pairs(group.units or {}) do
+							--les unites d'un vol s'appellent "<groupe>-n" : une unite "X-1" reserve aussi "X"
+							local stem = unit.name and string.match(unit.name, "^(.*)%-%d+$")
+							if stem then usedNames[stem] = true end
+						end
 					end
+				end
+			end
+		end
+	end
 
-					-- Validation définitive
-					allFlightName_AtoG[finalName] = true
+	for sideName, packages in pairs(ATO) do
+		for packN, pack in pairs(packages) do
 
-					flight.groupName = finalName
+			--roles dans un ordre fixe : main d'abord, puis alphabetique
+			local roles = {}
+			local hasSupport = false
+			for role, flights in pairs(pack) do
+				if type(flights) == "table" then
+					roles[#roles + 1] = role
+					if role ~= "main" and #flights > 0 then hasSupport = true end
+				end
+			end
+			table.sort(roles, function(a, b)
+				if (a == "main") ~= (b == "main") then return a == "main" end
+				return tostring(a) < tostring(b)
+			end)
 
-					-- debug éventuel
-					-- print("AtoG assign flight G: groupName: " .. tostring(flight.groupName))
+			local codes = NameCodes and NameCodes[sideName]
+			local isPackage = hasSupport and codes and codes.package and pack.main and pack.main[1]
+			local packageSeq = 0
+			local rpTag = routePackageTag(sideName, pack)
 
+			for _, role in ipairs(roles) do
+				local flights = pack[role]
+
+				--On trie d'abord les vols du role du plus gros au plus petit (tri stable : a taille egale on garde l'ordre de creation),
+				--puis on numerote : 6 avions -> 1:x4 2:x2 ; 10 avions -> 1:x4 2:x4 3:x2, en solo comme en MP.
+				if #flights > 1 then
+					local orderRef = {}
+					for i, f in ipairs(flights) do orderRef[f] = i end
+					table.sort(flights, function(a, b)
+						local na = (type(a) == "table" and tonumber(a.number)) or 0
+						local nb = (type(b) == "table" and tonumber(b.number)) or 0
+						if na ~= nb then return na > nb end
+						return (orderRef[a] or 0) < (orderRef[b] or 0)
+					end)
 				end
 
+				for _, flight in ipairs(flights) do
+					if type(flight) == "table" and flight.name then
+
+						if isPackage then packageSeq = packageSeq + 1 end
+						local prefix, label = namePrefix(sideName, packN, flight, isPackage and pack.main[1], isPackage and packageSeq, rpTag)
+						local commonName = prefix.." - "..label
+
+						local duplicateIndex = 1
+						local finalName = commonName.." "..duplicateIndex
+						while usedNames[finalName] do
+							duplicateIndex = duplicateIndex + 1
+							finalName = commonName.." "..duplicateIndex
+						end
+
+						usedNames[finalName] = true
+						flight.groupName = finalName
+					end
+				end
 			end
 		end
 	end
 end
+
+AssignFlightNames()
+
+
+
 
 -- --remet la valeur de priority correct, si elle avait été changée par un choix multijoueur
 -- -- for kGroupN, multiGroup in pairs(Multi.Group) do
