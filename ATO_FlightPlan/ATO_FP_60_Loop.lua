@@ -4121,194 +4121,203 @@ end
 
 
 --= = = = = = = =  = = = = = = = = = =  = = = = = = = = = =  ==  = = =
--- Phase H3 : Pedro (SAR du porte-avions). Rend start_time (modifié ici dans certains cas).
--- Code d'origine inchangé (décalé de 4 tabulations vers la gauche). Les paramètres sont les variables de la boucle / du vol utilisées.
+-- Phase H3 : Plane Guard (hélico SAR du porte-avions). Rend start_time (modifié ici dans certains cas).
+-- Le groupe et les unités gardent le nom du vol (unique, avec le squad). Pour le reconnaître : group.DCE_planeGuard = nom du porte-avions.
 local function FlightPedroSar(flight, f, group, waypoints, start_time, pedroOK, playerTask)
-if flight[f].task == "SAR" and (pedroOK[flight[f].base] == nil and db_airbases[flight[f].base].unitname) then
+	if flight[f].task == "SAR" and (pedroOK[flight[f].base] == nil and db_airbases[flight[f].base].unitname) then
 
-	--recherche le nombre de wpt du CV pour que le pedro le suive
-	local pedroLinkCV = {}
-	local breakFlag = false
-	for _, coal in pairs(mission.coalition) do
-		for _, country in pairs(coal.country) do
-			if country.ship then
-				for _, mGroup in pairs(country.ship.group) do
-					for w = 1, #mGroup.units do
-						if mGroup.units[w].name and mGroup.units[w].name == db_airbases[flight[f].base].unitname then
+		--recherche le nombre de wpt du CV pour que le Plane Guard le suive
+		local pedroLinkCV = {}
+		local breakFlag = false
+		for _, coal in pairs(mission.coalition) do
+			for _, country in pairs(coal.country) do
+				if country.ship then
+					for _, mGroup in pairs(country.ship.group) do
+						for w = 1, #mGroup.units do
+							if mGroup.units[w].name and mGroup.units[w].name == db_airbases[flight[f].base].unitname then
 
-							pedroLinkCV = {
-								Gname = mGroup.name,
-								Uname = mGroup.units[w].name ,
-								id_group = mGroup.groupId,
-								id_unit = mGroup.units[w].unitId,
-								x = mGroup.units[w].x,
-								y = mGroup.units[w].y,
-								startTime = mGroup.start_time,
-								nbWPT = #mGroup.route.points,
-								frequency = mGroup.units[w].frequency/1000000,
-							}
-							breakFlag = true
-							break
+								pedroLinkCV = {
+									Gname = mGroup.name,
+									Uname = mGroup.units[w].name ,
+									id_group = mGroup.groupId,
+									id_unit = mGroup.units[w].unitId,
+									x = mGroup.units[w].x,
+									y = mGroup.units[w].y,
+									startTime = mGroup.start_time,
+									nbWPT = #mGroup.route.points,
+									frequency = mGroup.units[w].frequency/1000000,
+								}
+								breakFlag = true
+								break
+							end
 						end
+						if breakFlag then break end
 					end
-					if breakFlag then break end
 				end
+				if breakFlag then break end
 			end
 			if breakFlag then break end
 		end
-		if breakFlag then break end
-	end
 
-	local action
-	local type
-	local alt
-	local pos = {
-		x=0,
-		y=0,
-	}
-	local onCV = false
-	if Data_configuration.SC_SpawnOn["Pedro"] == "deck" and playerTask ~= "Intercept" then
-		-- action = "From Parking Area"
-		-- type = "TakeOffParking"
-		action =  "From Parking Area Hot"
-		type = "TakeOffParkingHot"
-		alt = 0
-		pos.x = pedroLinkCV.x
-		pos.y = pedroLinkCV.y
-		onCV = true
-	elseif  Data_configuration.SC_SpawnOn["Pedro"] == "catapult" and playerTask ~= "Intercept" then
-		action =  "From Runway"
-		type = "Turning TakeOff"
-		alt = 0
-		pos.x = pedroLinkCV.x
-		pos.y = pedroLinkCV.y
-		onCV = true
-	else
-		action =  "Turning Point"
-		type = "Turning Point"
-		alt = 60
-		pos.x = pedroLinkCV.x + 100
-		pos.y = pedroLinkCV.y + 100
-		dbg("AtoFP_PEDRO or not = { Turning Point ")	
-	end
+		local action
+		local type
+		local alt
+		local pos = {
+			x=0,
+			y=0,
+		}
+		local onCV = false
+		if Data_configuration.SC_SpawnOn["Pedro"] == "deck" and playerTask ~= "Intercept" then
+			-- action = "From Parking Area"
+			-- type = "TakeOffParking"
+			action =  "From Parking Area Hot"
+			type = "TakeOffParkingHot"
+			alt = 0
+			pos.x = pedroLinkCV.x
+			pos.y = pedroLinkCV.y
+			onCV = true
+		elseif  Data_configuration.SC_SpawnOn["Pedro"] == "catapult" and playerTask ~= "Intercept" then
+			action =  "From Runway"
+			type = "Turning TakeOff"
+			alt = 0
+			pos.x = pedroLinkCV.x
+			pos.y = pedroLinkCV.y
+			onCV = true
+		else
+			action =  "Turning Point"
+			type = "Turning Point"
+			alt = 60
+			pos.x = pedroLinkCV.x + 100
+			pos.y = pedroLinkCV.y + 100
+			dbg("AtoFP_PlaneGuard or not = { Turning Point ")
+		end
 
-	group.units[1].alt = alt
-	group.units[1].speed = 41.7
-	group.units[1].x = pos.x
-	group.units[1].y = pos.y
-	group.units[1].name = "Unit_Pedro_"..pedroLinkCV.Uname.."_1"
+		group.units[1].alt = alt
+		group.units[1].speed = 41.7
+		group.units[1].x = pos.x
+		group.units[1].y = pos.y
 
-	group.x = pos.x
-	group.y = pos.y
-	group.name = "Group_Pedro_"..pedroLinkCV.Uname.."_1"
-	group.frequency = pedroLinkCV.frequency
-	group.start_time = 0
+		group.x = pos.x
+		group.y = pos.y
+		group.DCE_planeGuard = pedroLinkCV.Uname
+		group.frequency = pedroLinkCV.frequency
+		group.start_time = 0
 
-	start_time = 0
+		--le Plane Guard reste avec son porte-avions : il sort de la liste des helicos SAR (remplie en phase F)
+		local sarList = camp.SAR and camp.SAR.helicopter
+		if sarList then
+			for i = #sarList, 1, -1 do
+				if sarList[i] == group.name then table.remove(sarList, i) end
+			end
+		end
 
-	waypoints[1] =
-	{
-		["alt"] = alt,
-		["action"] = action,
-		["type"] = type,
-		["alt_type"] = "BARO",
+		start_time = 0
 
-		["speed"] = 41.666666666667,
-		["task"] =
+		waypoints[1] =
 		{
-			["id"] = "ComboTask",
-			["params"] =
+			["alt"] = alt,
+			["action"] = action,
+			["type"] = type,
+			["alt_type"] = "BARO",
+
+			["speed"] = 41.666666666667,
+			["task"] =
 			{
-				["tasks"] =
+				["id"] = "ComboTask",
+				["params"] =
 				{
-					[1] =
+					["tasks"] =
 					{
-						["enabled"] = true,
-						["auto"] = false,
-						["id"] = "Follow",
-						["name"] = "Follow : (id == SAR) wpt1",
-						["number"] = 1,
-						["params"] =
+						[1] =
 						{
-							["lastWptIndexFlagChangedManually"] = true,
-							["groupId"] =   pedroLinkCV.id_group,
-							["lastWptIndex"] = pedroLinkCV.nbWPT,
-							["lastWptIndexFlag"] = true,
-							["pos"] =
+							["enabled"] = true,
+							["auto"] = false,
+							["id"] = "Follow",
+							["name"] = "Follow : (id == SAR) wpt1",
+							["number"] = 1,
+							["params"] =
 							{
-								["y"] = 0,
-								["x"] = -50,
-								["z"] = -100,
-							}, -- end of ["pos"]
-						}, -- end of ["params"]
-					}, -- end of [1]
-				}, -- end of ["tasks"]
-			}, -- end of ["params"]
-		}, -- end of ["task"]
-		["ETA"] = pedroLinkCV.startTime,
-		["ETA_locked"] = true,
-		["y"] =  pos.y,
-		["x"] =  pos.x,
-		["formation_template"] = "",
-		["speed_locked"] = true,
-	}
+								["lastWptIndexFlagChangedManually"] = true,
+								["groupId"] =   pedroLinkCV.id_group,
+								["lastWptIndex"] = pedroLinkCV.nbWPT,
+								["lastWptIndexFlag"] = true,
+								["pos"] =
+								{
+									["y"] = 0,
+									["x"] = -50,
+									["z"] = -100,
+								}, -- end of ["pos"]
+							}, -- end of ["params"]
+						}, -- end of [1]
+					}, -- end of ["tasks"]
+				}, -- end of ["params"]
+			}, -- end of ["task"]
+			["ETA"] = pedroLinkCV.startTime,
+			["ETA_locked"] = true,
+			["y"] =  pos.y,
+			["x"] =  pos.x,
+			["formation_template"] = "",
+			["speed_locked"] = true,
+		}
 
-	if onCV then
-		waypoints[1].linkUnit = pedroLinkCV.id_unit
-		waypoints[1].helipadId = pedroLinkCV.id_unit
-	end
+		if onCV then
+			waypoints[1].linkUnit = pedroLinkCV.id_unit
+			waypoints[1].helipadId = pedroLinkCV.id_unit
+		end
 
 
-	waypoints[2] =
-	{
-		["alt"] = 30,
-		["action"] = "Turning Point",
-		["alt_type"] = "BARO",
-		["speed"] = 13.888888888889,
-		["task"] =
+		waypoints[2] =
 		{
-			["id"] = "ComboTask",
-			["params"] =
+			["alt"] = 30,
+			["action"] = "Turning Point",
+			["alt_type"] = "BARO",
+			["speed"] = 13.888888888889,
+			["task"] =
 			{
-				["tasks"] =
+				["id"] = "ComboTask",
+				["params"] =
 				{
-					[1] =
+					["tasks"] =
 					{
-						["enabled"] = true,
-						["auto"] = false,
-						["id"] = "Follow",
-						["name"] = "Follow : (id == SAR) wpt2",
-						["number"] = 1,
-						["params"] =
+						[1] =
 						{
-							["lastWptIndexFlagChangedManually"] = true,
-							["groupId"] = pedroLinkCV.id_group,
-							["lastWptIndex"] = pedroLinkCV.nbWPT,
-							["lastWptIndexFlag"] = true,
-							["pos"] =
+							["enabled"] = true,
+							["auto"] = false,
+							["id"] = "Follow",
+							["name"] = "Follow : (id == SAR) wpt2",
+							["number"] = 1,
+							["params"] =
 							{
-								["y"] = 0,
-								["x"] = -50,
-								["z"] = -100,
-							}, -- end of ["pos"]
-						}, -- end of ["params"]
-					}, -- end of [1]
-				}, -- end of ["tasks"]
-			}, -- end of ["params"]
-		}, -- end of ["task"]
-		["type"] = "Turning Point",
-		["ETA"] = pedroLinkCV.startTime + 60,
-		["ETA_locked"] = false,
-		["y"] = pos.y + 300,
-		["x"] = pos.x + 300,
-		["formation_template"] = "",
-		["speed_locked"] = true,
-	}
+								["lastWptIndexFlagChangedManually"] = true,
+								["groupId"] = pedroLinkCV.id_group,
+								["lastWptIndex"] = pedroLinkCV.nbWPT,
+								["lastWptIndexFlag"] = true,
+								["pos"] =
+								{
+									["y"] = 0,
+									["x"] = -50,
+									["z"] = -100,
+								}, -- end of ["pos"]
+							}, -- end of ["params"]
+						}, -- end of [1]
+					}, -- end of ["tasks"]
+				}, -- end of ["params"]
+			}, -- end of ["task"]
+			["type"] = "Turning Point",
+			["ETA"] = pedroLinkCV.startTime + 60,
+			["ETA_locked"] = false,
+			["y"] = pos.y + 300,
+			["x"] = pos.x + 300,
+			["formation_template"] = "",
+			["speed_locked"] = true,
+		}
 
-	pedroOK[flight[f].base] = true
+		pedroOK[flight[f].base] = true
+	end
+	return start_time
 end
-return start_time
-end
+
+
 
 
 --= = = = = = = =  = = = = = = = = = =  = = = = = = = = = =  ==  = = =
