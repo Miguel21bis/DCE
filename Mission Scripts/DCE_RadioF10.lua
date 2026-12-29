@@ -1190,9 +1190,9 @@ function FctRtbGroup(rtbGroup)
 	trigger.action.outText("RTB " .. tostring(rtbGroup.name), 5) --FOR DEBUG
 
 	local gp = Group.getByName(rtbGroup.name)
+	if not gp or not gp:isExist() then return end -- vol detruit ou pas encore apparu
 
 	local rtbCtr = Group.getController(gp)
-
 
 	local switchtask = {
 		id = "SwitchWaypoint",
@@ -1206,48 +1206,42 @@ function FctRtbGroup(rtbGroup)
 	rtbCtr:setCommand(switchtask)
 end
 
-function RtbPack(playerGroup)
-	for _coalition, coalition in pairs(env.mission.coalition) do
-		if _coalition == campL.playerSide then
-			for Ncountry, _country in pairs(coalition.country) do
-				if _country.plane then
-					for Ngroup, _group in pairs(_country.plane.group) do
-						if string.find(_group.name, "Pack " .. campL.playerPackN) then
-							local rtbGroup = {
-								name = "",
-								from = 0,
-								to = 0
-							}
+-- les ailiers abandonnent leur tache individuelle pour rejoindre le leader
+local function resetWingmen(groupName)
+	local gp = Group.getByName(groupName)
+	if not gp or not gp:isExist() then return end
 
+	local units = gp:getUnits()
+	for n = 2, #units do
+		units[n]:getController():resetTask()
+	end
+end
 
-							rtbGroup.name = _group.name
+-- RTB des vols du package du joueur ; tasks = nil : toutes les taches
+local function rtbPlayerPack(tasks)
+	local packN = tonumber(campL.playerPackN)
 
-							if string.find(_group.name, "Escort") then
-								local function Execute()
-									local wingman = _group:getUnits() --get list of units from attacking flights
-									for n = 1, #wingman do --iterate through wingmen in flight
-										local cntrl
+	for sideName, coal in pairs(env.mission.coalition) do
+		if sideName == campL.playerSide then -- les numeros de pack sont propres a chaque camp
+			for _, countryTab in pairs(coal.country) do
+				if countryTab.plane then
+					for _, group in pairs(countryTab.plane.group) do
+						local info = GetGroupInfo(group.name)
 
-										if n == 1 then
-											cntrl = _group:getController()
-										else
-											cntrl = wingman[n]:getController()
-										end
+						if info and tonumber(info.pack) == packN and (not tasks or tasks[info.task]) then
+							local rtbGroup = { name = group.name, from = 0, to = 0 }
 
-										cntrl:resetTask() --reset task (wingman will rejoin with leader)
-									end
-								end
-								timer.scheduleFunction(Execute, nil, timer.getTime() + 1)
-							end
-
-							for key, value in ipairs(_group.route.points) do
+							for key, value in ipairs(group.route.points) do
 								if value.type == 'Land' then
 									rtbGroup.to = key
 									rtbGroup.from = key - 1
 								end
 							end
 
-							if rtbGroup.name and rtbGroup.to ~= 0 then
+							if rtbGroup.to ~= 0 then
+								if info.task == "Escort" or info.task == "Escort Jammer" then
+									resetWingmen(group.name)
+								end
 								FctRtbGroup(rtbGroup)
 							end
 						end
@@ -1258,76 +1252,16 @@ function RtbPack(playerGroup)
 	end
 end
 
+function RtbPack(playerGroup)
+	rtbPlayerPack()
+end
+
 function RtbStrikePack(playerGroup)
-	for _coalition, coalition in pairs(env.mission.coalition) do
-		if _coalition == campL.playerSide then
-			for Ncountry, _country in pairs(coalition.country) do
-				if _country.plane then
-					for Ngroup, _group in pairs(_country.plane.group) do
-						if string.find(_group.name, "Pack " .. campL.playerPackN) then
-							local rtbGroup = {
-								name = "",
-								from = 0,
-								to = 0
-							}
-
-
-							rtbGroup.name = _group.name
-
-							if string.find(_group.name, "Strike") then
-								for key, value in ipairs(_group.route.points) do
-									if value.type == 'Land' then
-										rtbGroup.to = key
-										rtbGroup.from = key - 1
-									end
-								end
-
-								if rtbGroup.name and rtbGroup.to ~= 0 then
-									FctRtbGroup(rtbGroup)
-								end
-							end
-						end
-					end
-				end
-			end
-		end
-	end
+	rtbPlayerPack(StrikeTasks)
 end
 
 function RtbSEADPack(playerGroup)
-	for _coalition, coalition in pairs(env.mission.coalition) do
-		if _coalition == campL.playerSide then
-			for Ncountry, _country in pairs(coalition.country) do
-				if _country.plane then
-					for Ngroup, _group in pairs(_country.plane.group) do
-						if string.find(_group.name, "Pack " .. campL.playerPackN) then
-							local rtbGroup = {
-								name = "",
-								from = 0,
-								to = 0
-							}
-
-
-							rtbGroup.name = _group.name
-
-							if string.find(_group.name, "SEAD") then
-								for key, value in ipairs(_group.route.points) do
-									if value.type == 'Land' then
-										rtbGroup.to = key
-										rtbGroup.from = key - 1
-									end
-								end
-
-								if rtbGroup.name and rtbGroup.to ~= 0 then
-									FctRtbGroup(rtbGroup)
-								end
-							end
-						end
-					end
-				end
-			end
-		end
-	end
+	rtbPlayerPack({ ["SEAD"] = true })
 end
 
 function EWR_ON(data)
@@ -1433,7 +1367,7 @@ function ReFueling(playerGroup)
 
 	for i, gp in pairs(groups) do
 		local gpName = Group.getName(gp)
-		if string.find(gpName, "Refueling") then
+		if GetGroupTask(gpName) == "Refueling" then
 			local units = gp:getUnits()
 			local _unit = units[1]
 			local callsign = _unit:getCallsign()
@@ -1654,7 +1588,7 @@ function RequestCAP(playerGroup)
 	for i, gp in pairs(groups) do
 		local gpName = Group.getName(gp)
 
-		if string.find(gpName, "CAP") then
+		if GetGroupTask(gpName) == "CAP" then
 			local units = gp:getUnits()
 			local _unit = units[1]
 			local fuel = _unit:getFuel()
@@ -2174,7 +2108,7 @@ local function loopAFAC_CAS()
 
 		for _, gp in pairs(groups) do
 			local gpName = Group.getName(gp)
-			if string.find(gpName, "Strike") then
+			if StrikeTasks[GetGroupTask(gpName)] then
 				local strikers = gp:getUnits()
 				for wingmanN, unitStriker in ipairs(strikers) do
 					for afacFlightName, afacData in pairs(AFAC_available) do

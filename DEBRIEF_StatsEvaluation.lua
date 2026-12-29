@@ -470,6 +470,11 @@ for sideName, side in pairs(oob_air) do
 	end
 end
 
+--les noms les plus longs d'abord : "US Army 2-6" est contenu dans "US Army 2-6-1",
+--sans ce tri une perte du 2-6-1 peut etre comptee au 2-6
+table.sort(AirSquadronIndex, function(a, b) return #a.unit.name > #b.unit.name end)
+
+
 
 --------------------------------------------------------
 -- résout un initiator DCS vers une unité air (avec cache)

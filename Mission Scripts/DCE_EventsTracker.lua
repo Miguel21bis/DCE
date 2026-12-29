@@ -994,72 +994,6 @@ checkRefuelProgress = function()
 end
 
 
--------------------------------------------------
--- RELANCE DU PEDRO (G2)
--------------------------------------------------
--- Un Pedro IA qui se pose sur son porte-avions est relance (NeedPedro) avec le meme modele
--- (type, emport, livree...) lu une fois dans env.mission puis mis en cache dans TypePedroByCV.
--- Le nom du porte-avions contient souvent des caracteres speciaux des motifs Lua ("CV-59", "CVN-71") :
--- toutes les recherches de texte sont donc faites en mode texte brut (plain = true).
-local function findPedroModel(cvName)
-	if type(env.mission) ~= "table" or type(env.mission.coalition) ~= "table" then return nil end
-
-	for _, coalTab in pairs(env.mission.coalition) do
-		if type(coalTab) == "table" and type(coalTab.country) == "table" then
-			for _, countryTab in pairs(coalTab.country) do
-				local heli = type(countryTab) == "table" and countryTab.helicopter
-				if type(heli) == "table" and type(heli.group) == "table" then
-					for _, grp in pairs(heli.group) do
-						local gName = type(grp) == "table" and grp.name
-						local u1 = type(grp) == "table" and type(grp.units) == "table" and grp.units[1]
-						if type(gName) == "string" and type(u1) == "table"
-							and string.find(gName, cvName, 1, true)
-							and string.find(gName, "Pedro", 1, true) then
-							return {
-								type = u1.type,
-								payload = u1.payload,
-								livery_id = u1.livery_id,
-								AddPropAircraft = u1.AddPropAircraft,
-								callsign = u1.callsign,
-							}
-						end
-					end
-				end
-			end
-		end
-	end
-	return nil
-end
-
-local function relaunchPedro(initiatorName)
-	if type(initiatorName) ~= "string" or not string.find(initiatorName, "Pedro", 1, true) then return end
-
-	-- ex. "Unit_Pedro_CVN-71 Theodore Roosevelt_1" -> "CVN-71 Theodore Roosevelt"
-	local rest = string.gsub(initiatorName, "Unit_Pedro_", "", 1)
-	local cvName = string.match(rest, "^(.+)_[^_]*$")		-- tout jusqu'au dernier underscore
-	if not cvName or cvName == "" then
-		logErrOnce("pedroName" .. initiatorName, "relance Pedro", "nom d'unite inattendu : " .. initiatorName)
-		return
-	end
-
-	if type(TypePedroByCV) ~= "table" then TypePedroByCV = {} end
-	if not TypePedroByCV[cvName] then
-		TypePedroByCV[cvName] = findPedroModel(cvName)
-	end
-
-	local model = TypePedroByCV[cvName]
-	if not model then
-		logErrOnce("pedro" .. cvName, "relance Pedro", "aucun groupe Pedro trouve dans la mission pour '" .. cvName .. "' (unite " .. initiatorName .. ")")
-		return
-	end
-	if type(NeedPedro) ~= "function" then
-		logErrOnce("needPedro", "relance Pedro", "fonction NeedPedro absente (fichier Pedro non charge ?)")
-		return
-	end
-
-	NeedPedro(cvName, model)
-end
-
 
 local eventsSurvey = {
 
@@ -1723,329 +1657,308 @@ function eventHandlerDCE:onEvent(event)
 		end
 	end
 
-		if log_entry.type == "eject"  then
-			if event.initiator then
-				local pilotEjection = {}
-				local sideName
-				if initiatorVec3 and initiatorVec3.x then
-					local altiLand = land.getHeight({ x = initiatorVec3.x, y = initiatorVec3.z })
-					pilotEjection = {
-						unit = event.initiator,
-						unitObj = event.initiator,
-						pos = {
-							vec3x = initiatorVec3.x,
-							vec3y = initiatorVec3.y,
-							vec3z = initiatorVec3.z,
-							x = initiatorVec3.x,
-							y = initiatorVec3.z,
-							z = initiatorVec3.y,
-							altiLand = altiLand,
-						},
-					}
-
-					local playerName = event.initiator:getPlayerName()
-					if playerName then
-						local elementId = event.initiator:getID()
-						local catEntry = elementId and Cache_UnitCategoryByGetID[elementId]
-						local isHelo = (catEntry and catEntry.category == Unit.Category.HELICOPTER)
-						if isHelo then
-							local aircraftName = event.initiator:getName()
-							timer.scheduleFunction(MonitorPlayerAircraftActivity, { "out", playerName, aircraftName, Unit.Category.HELICOPTER }, timer.getTime() + 1)
-						end
-					end
-
-					if initiatorName then
-						pilotEjection.initiator, log_entry.initiator = initiatorName, initiatorName
-					end
-
-					if initiatorObjCategory == Object.Category.UNIT then
-						if event.initiator.getPlayerName then
-							pilotEjection.pilotName = event.initiator:getPlayerName()
-							if pilotEjection.pilotName then
-								pilotEjection.pilotName = CleanName(pilotEjection.pilotName)
-								log_entry.pilotName = pilotEjection.pilotName
-							end
-						end
-						pilotEjection.coalitionId = event.initiator:getCoalition()
-					end
-
-					if initiatorObjCategory ~= Object.Category.SCENERY and event.initiator.getID then				--initator is not a scenery object debug_ET01.h
-						pilotEjection.initiatorMissionID = initiatorId                 --store ID
-						pilotEjection.coalitionId = event.initiator:getCoalition()
-						pilotEjection.sideName = CoalitionIdToName[tonumber(pilotEjection.coalitionId)]
-						sideName = pilotEjection.sideName
-
-						local countryId = event.initiator:getCountry()
-						pilotEjection.countryId = countryId
-						pilotEjection.countryName = string.lower(country.name[countryId])
-					end
-
-					-- land.SurfaceType
-					-- LAND             1
-					-- SHALLOW_WATER    2
-					-- WATER            3
-					-- ROAD             4
-					-- RUNWAY           5
-
-					pilotEjection.SurfaceType = land.getSurfaceType({ x = pilotEjection.pos.vec3x, y = pilotEjection.pos.vec3z })
-					pilotEjection.grid = coord.LLtoMGRS(coord.LOtoLL({x=pilotEjection.pos.vec3x, y=pilotEjection.pos.vec3y, z=pilotEjection.pos.vec3z} ))
-
-					local closeRoad = {}
-					-- Roadtype can be 'railroads' or 'roads'
-					local x, y = land.getClosestPointOnRoads('roads', pilotEjection.pos.vec3x, pilotEjection.pos.vec3z)
-					closeRoad.x = x
-					closeRoad.y = y
-					pilotEjection.closeRoad = closeRoad
-
-					table.insert(tabEjection, pilotEjection)
-
-					if event.initiator and event.initiator.getPlayerName then
-						-- M5 : frequence de garde absente (camp inconnu, campagne sans EjectedPilotFrequency...) = pas de balise, pas de plantage
-						-- (G3, plus tard : le 2e argument devrait etre un Vec3 ; non modifie pour l'instant)
-						local freqTab = campL.EjectedPilotFrequency
-						local guardFreq = nil
-						if sideName and type(freqTab) == "table" and type(freqTab[sideName]) == "table" then
-							guardFreq = tonumber(freqTab[sideName].GuardEjection)
-						end
-						if guardFreq and pilotEjection.initiator then
-							trigger.action.radioTransmission('l10n/DEFAULT/ejectionRadioBeacon.ogg', pilotEjection, 0, true, guardFreq, RadioWatt, 'GuardEjection'..pilotEjection.initiator)
-						else
-							logErrOnce("guardFreq" .. tostring(sideName), "balise d'ejection",
-								"campL.EjectedPilotFrequency[" .. tostring(sideName) .. "].GuardEjection absente : pas de balise radio (unite " .. tostring(initiatorName) .. ")")
-						end
-					end
-
-					local ejectionSeatTemp = {
-						radio_on = true,
-						time_on = log_entry.t,
-						name = pilotEjection.initiator,
-					}
-
-					table.insert(EjectionSeatFrequency, ejectionSeatTemp)
-
-
-					--****************************************************************************
-					--permet le spawn du soldat meme si le joueur ... s'ejecte d'un helico au sol
-					if pilotEjection.pos.z - pilotEjection.pos.altiLand <= 5 then
-						if event.initiator.getPlayerName and event.initiator.getGroup then
-							local groupObj = event.initiator:getGroup()
-
-							if playerName and groupObj then
-
-								SumSoldierAliasPilot = SumSoldierAliasPilot + 1
-
-								if pilotEjection.pilotName then
-									pilotEjection.name = "Mis" ..
-									campL.mission ..
-									"_Pilot_" .. pilotEjection.pilotName .. "_Nb" .. tostring(SumSoldierAliasPilot)
-								else
-									pilotEjection.name = "Mis"..campL.mission.."_Pilot_"..pilotEjection.initiator.."_Nb"..tostring(SumSoldierAliasPilot)
-								end
-
-								pilotEjection.name = CleanName(pilotEjection.name)
-
-								local distanceBase, baseName = ProxyBase(pilotEjection)
-								if distanceBase then
-									distanceBase = math.floor(distanceBase)
-								else
-									distanceBase = 0
-								end
-
-								if pilotEjection.SurfaceType ~= land.SurfaceType.WATER and pilotEjection.SurfaceType ~= land.SurfaceType.RUNWAY  then
-									AddSoldierAliasPilot(pilotEjection)
-									pilotEjection.createdSoldier = true
-
-									--ajoute l'ejectedPilot dans la liste SAR, pour etre recupéré par le module SAR
-									pilotEjection = Add_MGRS_Chute(pilotEjection)
-									if pilotEjection.MGRS_Chute then
-										if ZoneSAR[pilotEjection.MGRS_Chute] == nil then
-											ZoneSAR[pilotEjection.MGRS_Chute] = {}
-										end
-										table.insert(ZoneSAR[pilotEjection.MGRS_Chute], pilotEjection)
-									end
-								end
-
-								CheckImmediatSAR(pilotEjection)
-
-
-								getOut({ groupObj, playerName })
-							end
-						end
-					end
-
-
-
-				end
-				if initiatorSideName then
-					log_entry.initiatorSideName = initiatorSideName
-				end
-				if targetSideName then
-					log_entry.targetSideName = targetSideName
-				end
-			end
-
-			local u = event.initiator
-			if not u then
-				return
-			end
-
-			if event.initiator then
-				startTrack(event.initiator)
-			end
-
-		elseif log_entry.type == "pilot seat separation"  then
-			if event.initiator then
-				if initiatorVec3 and initiatorVec3.x then
-
-					log_entry.initiatorMissionID = initiatorId
-					log_entry.x = initiatorVec3.x
-					log_entry.y = initiatorVec3.z
-					log_entry.z = initiatorVec3.y
-
-					--TODO revoir ça, normalement l'id du parachut devrait etre celui de plane, quid d'un biplace?
-					--attention l'id disparait si le parachute tombe dans l'eau
-
-					local selected_distance = 9999999
-					local selectedEjection = {}
-
-					for n=1, #tabEjection do
-						if tabEjection[n] and tabEjection[n] ~= nil then
-							local distance = GetDistance({ x = initiatorVec3.x, y = initiatorVec3.z }, { x = tabEjection[n].pos.vec3x, y = tabEjection[n].pos.vec3z })
-							if distance < selected_distance and (not tabEjection[n].SumEjectedPilotDay) then
-								selected_distance = distance
-								selectedEjection = tabEjection[n]
-							end
-						end
-					end
-
-					if selected_distance <= 4000 then
-						log_entry.pilotName = selectedEjection.pilotName
-						log_entry.initiator = selectedEjection.initiator
-
-						selectedEjection["pos"] = {
-
-							vec3x = initiatorVec3.x,
-							vec3y = initiatorVec3.y,
-							vec3z = initiatorVec3.z,
-							x = initiatorVec3.x,
-							y = initiatorVec3.z,
-							z = initiatorVec3.y,
-							altiLand = land.getHeight({ x = initiatorVec3.x, y = initiatorVec3.z }),
-						}
-
-						if selectedEjection.unitObj.isExist and selectedEjection.unitObj:isExist() then
-							selectedEjection.grid = coord.LLtoMGRS(coord.LOtoLL(selectedEjection.unit:getPosition().p))
-						end
-
-					end
-				end
-				if initiatorSideName then
-					log_entry.initiatorSideName = initiatorSideName
-				end
-				if targetSideName then
-					log_entry.targetSideName = targetSideName
-				end
-			end
-
-		elseif log_entry.type == "pilot land"  then
-			if event.initiator then
-				if initiatorVec3 and initiatorVec3.x then
-					--inscrit position et name dans le log
-					log_entry.initiatorMissionID = initiatorId
-					log_entry.x = initiatorVec3.x
-					log_entry.y = initiatorVec3.z
-					log_entry.z = initiatorVec3.y
-
-					local selected_distance = 9999999
-					local selPilotEject = {}
-					local ejectN = 0
-					for n = 1, #tabEjection do
-						if tabEjection[n] and tabEjection[n]["pos"] and tabEjection[n]["pos"].x and tabEjection[n]["pos"].vec3z then
-							local distance = GetDistance({ x = initiatorVec3.x, y = initiatorVec3.z }, { x = tabEjection[n].pos.vec3x, y = tabEjection[n].pos.vec3z })
-							if distance < selected_distance and (not tabEjection[n].createdSoldier) then
-								selected_distance = distance
-								ejectN = n
-							end
-						else
-							logErrOnce("tabEjectionPos" .. n, "atterrissage pilote",
-								"tabEjection[" .. n .. "] sans position (initiator " .. tostring(tabEjection[n] and tabEjection[n].initiator) .. ", total " .. #tabEjection .. ")")
-						end
-					end
-
-					if selected_distance <= 8000 and ejectN ~= 0 then
-
-						selPilotEject = tabEjection[ejectN]
-						log_entry.pilotName = selPilotEject.pilotName
-						log_entry.initiator = selPilotEject.initiator
-
-						--on change la position, car le vent peut pousser le parachute de la mere vers la terre
-
-						selPilotEject["pos"] = {
-							vec3x = initiatorVec3.x,
-							vec3y = initiatorVec3.y,
-							vec3z = initiatorVec3.z,
-							x = initiatorVec3.x,
-							y = initiatorVec3.z,
-							z = initiatorVec3.y,
-							altiLand = land.getHeight({ x = initiatorVec3.x, y = initiatorVec3.z }),
-							surfaceType = land.getSurfaceType({x = selPilotEject.x, y = selPilotEject.z})
-
-						}
-
-						SumSoldierAliasPilot = SumSoldierAliasPilot + 1
-
-						if selPilotEject.pilotName then
-							selPilotEject.name = "Mis" ..
-							campL.mission ..
-								"_Pilot_" .. selPilotEject.pilotName .. "_Nb" .. tostring(SumSoldierAliasPilot)
-						else
-							selPilotEject.name = "Mis"..campL.mission.."_Pilot_"..selPilotEject.initiator.."_Nb"..tostring(SumSoldierAliasPilot)
-						end
-
-						selPilotEject.name = CleanName(selPilotEject.name)
-
-						local distanceBase, baseName = ProxyBase(selPilotEject)
-						if distanceBase then
-							distanceBase = math.floor(distanceBase)
-						else
-							distanceBase = 0
-						end
-
-						AddSoldierAliasPilot(selPilotEject)
-						selPilotEject.createdSoldier = true
-
-						--ajoute l'ejectedPilot dans la liste SAR, pour etre recupéré par le module SAR
-						selPilotEject = Add_MGRS_Chute(selPilotEject)
-						if selPilotEject.MGRS_Chute then
-							if ZoneSAR[selPilotEject.MGRS_Chute] == nil then
-								ZoneSAR[selPilotEject.MGRS_Chute] = {}
-							end
-							table.insert(ZoneSAR[selPilotEject.MGRS_Chute], selPilotEject)
-						end
-
-						CheckImmediatSAR(selPilotEject)
-
-					end
-				end
-
-				if initiatorSideName then
-					log_entry.initiatorSideName = initiatorSideName
-				end
-				if targetSideName then
-					log_entry.targetSideName = targetSideName
-				end
-			end
-
-		elseif log_entry.type == "pilot dead"  then
-
-			if event.initiator then
-				if initiatorVec3 and initiatorVec3.x then
-					--TODO les reste n'est pas utilisé, pourquoi?
-					local PilotVec3 = {
+	if log_entry.type == "eject"  then
+		if event.initiator then
+			local pilotEjection = {}
+			local sideName
+			if initiatorVec3 and initiatorVec3.x then
+				local altiLand = land.getHeight({ x = initiatorVec3.x, y = initiatorVec3.z })
+				pilotEjection = {
+					unit = event.initiator,
+					unitObj = event.initiator,
+					pos = {
+						vec3x = initiatorVec3.x,
+						vec3y = initiatorVec3.y,
+						vec3z = initiatorVec3.z,
 						x = initiatorVec3.x,
-						y = land.getHeight({ x = initiatorVec3.x, y = initiatorVec3.z }),
-						z = initiatorVec3.z,
+						y = initiatorVec3.z,
+						z = initiatorVec3.y,
+						altiLand = altiLand,
+					},
+				}
+
+				local playerName = event.initiator:getPlayerName()
+				if playerName then
+					local elementId = event.initiator:getID()
+					local catEntry = elementId and Cache_UnitCategoryByGetID[elementId]
+					local isHelo = (catEntry and catEntry.category == Unit.Category.HELICOPTER)
+					if isHelo then
+						local aircraftName = event.initiator:getName()
+						timer.scheduleFunction(MonitorPlayerAircraftActivity, { "out", playerName, aircraftName, Unit.Category.HELICOPTER }, timer.getTime() + 1)
+					end
+				end
+
+				if initiatorName then
+					pilotEjection.initiator, log_entry.initiator = initiatorName, initiatorName
+				end
+
+				if initiatorObjCategory == Object.Category.UNIT then
+					if event.initiator.getPlayerName then
+						pilotEjection.pilotName = event.initiator:getPlayerName()
+						if pilotEjection.pilotName then
+							pilotEjection.pilotName = CleanName(pilotEjection.pilotName)
+							log_entry.pilotName = pilotEjection.pilotName
+						end
+					end
+					pilotEjection.coalitionId = event.initiator:getCoalition()
+				end
+
+				if initiatorObjCategory ~= Object.Category.SCENERY and event.initiator.getID then				--initator is not a scenery object debug_ET01.h
+					pilotEjection.initiatorMissionID = initiatorId                 --store ID
+					pilotEjection.coalitionId = event.initiator:getCoalition()
+					pilotEjection.sideName = CoalitionIdToName[tonumber(pilotEjection.coalitionId)]
+					sideName = pilotEjection.sideName
+
+					local countryId = event.initiator:getCountry()
+					pilotEjection.countryId = countryId
+					pilotEjection.countryName = string.lower(country.name[countryId])
+				end
+
+				-- land.SurfaceType
+				-- LAND             1
+				-- SHALLOW_WATER    2
+				-- WATER            3
+				-- ROAD             4
+				-- RUNWAY           5
+
+				pilotEjection.SurfaceType = land.getSurfaceType({ x = pilotEjection.pos.vec3x, y = pilotEjection.pos.vec3z })
+				pilotEjection.grid = coord.LLtoMGRS(coord.LOtoLL({x=pilotEjection.pos.vec3x, y=pilotEjection.pos.vec3y, z=pilotEjection.pos.vec3z} ))
+
+				local closeRoad = {}
+				-- Roadtype can be 'railroads' or 'roads'
+				local x, y = land.getClosestPointOnRoads('roads', pilotEjection.pos.vec3x, pilotEjection.pos.vec3z)
+				closeRoad.x = x
+				closeRoad.y = y
+				pilotEjection.closeRoad = closeRoad
+
+				table.insert(tabEjection, pilotEjection)
+
+				if event.initiator and event.initiator.getPlayerName then
+					-- M5 : frequence de garde absente (camp inconnu, campagne sans EjectedPilotFrequency...) = pas de balise, pas de plantage
+					-- (G3, plus tard : le 2e argument devrait etre un Vec3 ; non modifie pour l'instant)
+					local freqTab = campL.EjectedPilotFrequency
+					local guardFreq = nil
+					if sideName and type(freqTab) == "table" and type(freqTab[sideName]) == "table" then
+						guardFreq = tonumber(freqTab[sideName].GuardEjection)
+					end
+					if guardFreq and pilotEjection.initiator then
+						trigger.action.radioTransmission('l10n/DEFAULT/ejectionRadioBeacon.ogg', pilotEjection, 0, true, guardFreq, RadioWatt, 'GuardEjection'..pilotEjection.initiator)
+					else
+						logErrOnce("guardFreq" .. tostring(sideName), "balise d'ejection",
+							"campL.EjectedPilotFrequency[" .. tostring(sideName) .. "].GuardEjection absente : pas de balise radio (unite " .. tostring(initiatorName) .. ")")
+					end
+				end
+
+				local ejectionSeatTemp = {
+					radio_on = true,
+					time_on = log_entry.t,
+					name = pilotEjection.initiator,
+				}
+
+				table.insert(EjectionSeatFrequency, ejectionSeatTemp)
+
+
+				--****************************************************************************
+				--permet le spawn du soldat meme si le joueur ... s'ejecte d'un helico au sol
+				if pilotEjection.pos.z - pilotEjection.pos.altiLand <= 5 then
+					if event.initiator.getPlayerName and event.initiator.getGroup then
+						local groupObj = event.initiator:getGroup()
+
+						if playerName and groupObj then
+
+							SumSoldierAliasPilot = SumSoldierAliasPilot + 1
+
+							if pilotEjection.pilotName then
+								pilotEjection.name = "Mis" ..
+								campL.mission ..
+								"_Pilot_" .. pilotEjection.pilotName .. "_Nb" .. tostring(SumSoldierAliasPilot)
+							else
+								pilotEjection.name = "Mis"..campL.mission.."_Pilot_"..pilotEjection.initiator.."_Nb"..tostring(SumSoldierAliasPilot)
+							end
+
+							pilotEjection.name = CleanName(pilotEjection.name)
+
+							local distanceBase, baseName = ProxyBase(pilotEjection)
+							if distanceBase then
+								distanceBase = math.floor(distanceBase)
+							else
+								distanceBase = 0
+							end
+
+							if pilotEjection.SurfaceType ~= land.SurfaceType.WATER and pilotEjection.SurfaceType ~= land.SurfaceType.RUNWAY  then
+								AddSoldierAliasPilot(pilotEjection)
+								pilotEjection.createdSoldier = true
+
+								--ajoute l'ejectedPilot dans la liste SAR, pour etre recupéré par le module SAR
+								pilotEjection = Add_MGRS_Chute(pilotEjection)
+								if pilotEjection.MGRS_Chute then
+									if ZoneSAR[pilotEjection.MGRS_Chute] == nil then
+										ZoneSAR[pilotEjection.MGRS_Chute] = {}
+									end
+									table.insert(ZoneSAR[pilotEjection.MGRS_Chute], pilotEjection)
+								end
+							end
+
+							CheckImmediatSAR(pilotEjection)
+
+
+							getOut({ groupObj, playerName })
+						end
+					end
+				end
+
+
+
+			end
+			if initiatorSideName then
+				log_entry.initiatorSideName = initiatorSideName
+			end
+			if targetSideName then
+				log_entry.targetSideName = targetSideName
+			end
+		end
+
+		local u = event.initiator
+		if not u then
+			return
+		end
+
+		if event.initiator then
+			startTrack(event.initiator)
+		end
+
+	elseif log_entry.type == "pilot seat separation"  then
+		if event.initiator then
+			if initiatorVec3 and initiatorVec3.x then
+
+				log_entry.initiatorMissionID = initiatorId
+				log_entry.x = initiatorVec3.x
+				log_entry.y = initiatorVec3.z
+				log_entry.z = initiatorVec3.y
+
+				--TODO revoir ça, normalement l'id du parachut devrait etre celui de plane, quid d'un biplace?
+				--attention l'id disparait si le parachute tombe dans l'eau
+
+				local selected_distance = 9999999
+				local selectedEjection = {}
+
+				for n=1, #tabEjection do
+					if tabEjection[n] and tabEjection[n] ~= nil then
+						local distance = GetDistance({ x = initiatorVec3.x, y = initiatorVec3.z }, { x = tabEjection[n].pos.vec3x, y = tabEjection[n].pos.vec3z })
+						if distance < selected_distance and (not tabEjection[n].SumEjectedPilotDay) then
+							selected_distance = distance
+							selectedEjection = tabEjection[n]
+						end
+					end
+				end
+
+				if selected_distance <= 4000 then
+					log_entry.pilotName = selectedEjection.pilotName
+					log_entry.initiator = selectedEjection.initiator
+
+					selectedEjection["pos"] = {
+
+						vec3x = initiatorVec3.x,
+						vec3y = initiatorVec3.y,
+						vec3z = initiatorVec3.z,
+						x = initiatorVec3.x,
+						y = initiatorVec3.z,
+						z = initiatorVec3.y,
+						altiLand = land.getHeight({ x = initiatorVec3.x, y = initiatorVec3.z }),
 					}
+
+					if selectedEjection.unitObj.isExist and selectedEjection.unitObj:isExist() then
+						selectedEjection.grid = coord.LLtoMGRS(coord.LOtoLL(selectedEjection.unit:getPosition().p))
+					end
+
+				end
+			end
+			if initiatorSideName then
+				log_entry.initiatorSideName = initiatorSideName
+			end
+			if targetSideName then
+				log_entry.targetSideName = targetSideName
+			end
+		end
+
+	elseif log_entry.type == "pilot land"  then
+		if event.initiator then
+			if initiatorVec3 and initiatorVec3.x then
+				--inscrit position et name dans le log
+				log_entry.initiatorMissionID = initiatorId
+				log_entry.x = initiatorVec3.x
+				log_entry.y = initiatorVec3.z
+				log_entry.z = initiatorVec3.y
+
+				local selected_distance = 9999999
+				local selPilotEject = {}
+				local ejectN = 0
+				for n = 1, #tabEjection do
+					if tabEjection[n] and tabEjection[n]["pos"] and tabEjection[n]["pos"].x and tabEjection[n]["pos"].vec3z then
+						local distance = GetDistance({ x = initiatorVec3.x, y = initiatorVec3.z }, { x = tabEjection[n].pos.vec3x, y = tabEjection[n].pos.vec3z })
+						if distance < selected_distance and (not tabEjection[n].createdSoldier) then
+							selected_distance = distance
+							ejectN = n
+						end
+					else
+						logErrOnce("tabEjectionPos" .. n, "atterrissage pilote",
+							"tabEjection[" .. n .. "] sans position (initiator " .. tostring(tabEjection[n] and tabEjection[n].initiator) .. ", total " .. #tabEjection .. ")")
+					end
+				end
+
+				if selected_distance <= 8000 and ejectN ~= 0 then
+
+					selPilotEject = tabEjection[ejectN]
+					log_entry.pilotName = selPilotEject.pilotName
+					log_entry.initiator = selPilotEject.initiator
+
+					--on change la position, car le vent peut pousser le parachute de la mere vers la terre
+
+					selPilotEject["pos"] = {
+						vec3x = initiatorVec3.x,
+						vec3y = initiatorVec3.y,
+						vec3z = initiatorVec3.z,
+						x = initiatorVec3.x,
+						y = initiatorVec3.z,
+						z = initiatorVec3.y,
+						altiLand = land.getHeight({ x = initiatorVec3.x, y = initiatorVec3.z }),
+						surfaceType = land.getSurfaceType({x = selPilotEject.x, y = selPilotEject.z})
+
+					}
+
+					SumSoldierAliasPilot = SumSoldierAliasPilot + 1
+
+					if selPilotEject.pilotName then
+						selPilotEject.name = "Mis" ..
+						campL.mission ..
+							"_Pilot_" .. selPilotEject.pilotName .. "_Nb" .. tostring(SumSoldierAliasPilot)
+					else
+						selPilotEject.name = "Mis"..campL.mission.."_Pilot_"..selPilotEject.initiator.."_Nb"..tostring(SumSoldierAliasPilot)
+					end
+
+					selPilotEject.name = CleanName(selPilotEject.name)
+
+					local distanceBase, baseName = ProxyBase(selPilotEject)
+					if distanceBase then
+						distanceBase = math.floor(distanceBase)
+					else
+						distanceBase = 0
+					end
+
+					AddSoldierAliasPilot(selPilotEject)
+					selPilotEject.createdSoldier = true
+
+					--ajoute l'ejectedPilot dans la liste SAR, pour etre recupéré par le module SAR
+					selPilotEject = Add_MGRS_Chute(selPilotEject)
+					if selPilotEject.MGRS_Chute then
+						if ZoneSAR[selPilotEject.MGRS_Chute] == nil then
+							ZoneSAR[selPilotEject.MGRS_Chute] = {}
+						end
+						table.insert(ZoneSAR[selPilotEject.MGRS_Chute], selPilotEject)
+					end
+
+					CheckImmediatSAR(selPilotEject)
+
 				end
 			end
 
@@ -2055,251 +1968,266 @@ function eventHandlerDCE:onEvent(event)
 			if targetSideName then
 				log_entry.targetSideName = targetSideName
 			end
+		end
 
-		-- miguel modification M18.d destroy Plane Landing CV
-		elseif log_entry.type == "land" then
+	elseif log_entry.type == "pilot dead"  then
 
-			if event.initiator then
+		if event.initiator then
+			if initiatorVec3 and initiatorVec3.x then
+				--TODO les reste n'est pas utilisé, pourquoi?
+				local PilotVec3 = {
+					x = initiatorVec3.x,
+					y = land.getHeight({ x = initiatorVec3.x, y = initiatorVec3.z }),
+					z = initiatorVec3.z,
+				}
+			end
+		end
 
-				local playerName = event.initiator:getPlayerName()
+		if initiatorSideName then
+			log_entry.initiatorSideName = initiatorSideName
+		end
+		if targetSideName then
+			log_entry.targetSideName = targetSideName
+		end
 
-				if event.place then
+        -- miguel modification M18.d destroy Plane Landing CV
 
-					log_entry.place = event.place and event.place:getName() or "unknown"
-					log_entry.placeTypeName = tostring(event.place:getTypeName())
-					log_entry.objCategory = initiatorObjCategory
+	elseif log_entry.type == "land" then
 
-					local elementId = event.initiator:getID()
-					local catEntry = elementId and Cache_UnitCategoryByGetID[elementId]
-					local isHelo = (catEntry and catEntry.category == Unit.Category.HELICOPTER)
+		if event.initiator then
 
-					local placeDesc = event.place:getDesc()
+			local playerName = event.initiator:getPlayerName()
 
-					-- Airbase.Category = {
-					-- 	AIRDROME = 0,
-					-- 	HELIPAD = 1,
-					-- 	SHIP = 2,
-					-- }
+		if event.place then
+			log_entry.place = event.place and event.place:getName() or "unknown"
+			log_entry.placeTypeName = tostring(event.place:getTypeName())
+			log_entry.objCategory = initiatorObjCategory
 
-					if not playerName then
-						if env.mission.theatre ~= "Kola" then
+			local elementId = event.initiator:getID()
+			local catEntry = elementId and Cache_UnitCategoryByGetID[elementId]
+			local isHelo = (catEntry and catEntry.category == Unit.Category.HELICOPTER)
 
-							if placeDesc.category == Airbase.Category.SHIP then -- category ship
+			local placeDesc = event.place:getDesc()
 
-								--relance un Pedro si c'est un Pedro qui se pose (G2 : protege, ne bloque jamais la suite)
-								local okP, errP = pcall(relaunchPedro, initiatorName)
-								if not okP then logErr("relance Pedro (" .. tostring(initiatorName) .. ")", errP) end
+			-- Airbase.Category = {
+			-- 	AIRDROME = 0,
+			-- 	HELIPAD = 1,
+			-- 	SHIP = 2,
+			-- }
 
-								table.insert(despawn, event.initiator)
+			if not playerName then
+				-- relance du plane guard, sur tous les theatres
+				if placeDesc.category == Airbase.Category.SHIP then
+					local okP, errP = pcall(RelaunchPlaneGuard, event.initiator)
+					if not okP then logErr("relance plane guard (" .. tostring(initiatorName) .. ")", errP) end
+				end
 
-							elseif placeDesc.category == Airbase.Category.HELIPAD then
-								table.insert(despawn, event.initiator)
-							end
-						else
-							table.insert(despawn, event.initiator)
-						end
-
-					end
-
-					if initiatorName then
-						log_entry.initiator = initiatorName --store initiator name
-
-						log_entry.placeTypeName = CleanName(log_entry.placeTypeName)
-						log_entry.placeCoalitionId = Airbase.getCoalition(event.place)
-						log_entry.place = CleanName(log_entry.place)
-					end
-
-					if event.initiator.getTypeName then
-						event.initiator:getTypeName()
-					end
-
-					if initiatorObjCategory == Object.Category.UNIT and playerName then			--initiator is a unit debug_ET01.h
-						log_entry.pilotName = playerName
-						log_entry.pilotName = log_entry.pilotName:gsub("['\"]", '')
-					end
-
-					log_entry.initiatorMissionID = initiatorId --store ID
-
-					if initiatorVec3 and initiatorVec3.x then
-						log_entry.x = initiatorVec3.x
-						log_entry.y = initiatorVec3.z
-						log_entry.z = initiatorVec3.y
-					end
-
-					local life = event.initiator:getLife()							--get current life of unit
-					local init_life = event.initiator:getLife0()							--get initial life of unit
-					log_entry.health = math.ceil(100 / init_life * life)							--store unit health to log entry
-
-					local healthTemp = {
-						PilotName = playerName,
-						typeEvent = log_entry.type,
-						life = life,
-						objSujet = event.initiator,
-						health0 = init_life,
-						health = log_entry.health,
-					}
-
-					timer.scheduleFunction(health1s, {healthTemp, event}, timer.getTime() + 1)
-
+				-- despawn de l'IA posee : porte-avions et FARP ; sur Kola, tout aerodrome
+				if env.mission.theatre == "Kola" or placeDesc.category == Airbase.Category.SHIP or placeDesc.category == Airbase.Category.HELIPAD then
+					table.insert(despawn, event.initiator)
 				end
 			end
 
-		elseif log_entry.type and ((log_entry.type == "hit" and event.initiator) or log_entry.type ~= "hit" ) then								--hit event with initiator or any other event (excludes hit events without initiator, like collisions)
+			if initiatorName then
+				log_entry.initiator = initiatorName --store initiator name
 
-			if event.initiator and initiatorObjCategory ~= 0 then												--event has an initiator
+				log_entry.placeTypeName = CleanName(log_entry.placeTypeName)
+				log_entry.placeCoalitionId = Airbase.getCoalition(event.place)
+				log_entry.place = CleanName(log_entry.place)
+			end
 
-				local catEntry = initiatorId and Cache_UnitCategoryByGetID[initiatorId]
-				local isHelo = (catEntry and catEntry.category == Unit.Category.HELICOPTER)
-				if event.initiator.getName then
-					log_entry.initiator = initiatorName
+			if event.initiator.getTypeName then
+				event.initiator:getTypeName()
+			end
+
+			if initiatorObjCategory == Object.Category.UNIT and playerName then --initiator is a unit debug_ET01.h
+				log_entry.pilotName = playerName
+				log_entry.pilotName = log_entry.pilotName:gsub("['\"]", '')
+			end
+
+			log_entry.initiatorMissionID = initiatorId --store ID
+
+			if initiatorVec3 and initiatorVec3.x then
+				log_entry.x = initiatorVec3.x
+				log_entry.y = initiatorVec3.z
+				log_entry.z = initiatorVec3.y
+			end
+
+			local life = event.initiator:getLife()   --get current life of unit
+			local init_life = event.initiator:getLife0() --get initial life of unit
+			log_entry.health = math.ceil(100 / init_life * life) --store unit health to log entry
+
+			local healthTemp = {
+				PilotName = playerName,
+				typeEvent = log_entry.type,
+				life = life,
+				objSujet = event.initiator,
+				health0 = init_life,
+				health = log_entry.health,
+			}
+
+			timer.scheduleFunction(health1s, { healthTemp, event }, timer.getTime() + 1)
+
+			end
+			
+		end
+
+	elseif log_entry.type and ((log_entry.type == "hit" and event.initiator) or log_entry.type ~= "hit" ) then								--hit event with initiator or any other event (excludes hit events without initiator, like collisions)
+
+		if event.initiator and initiatorObjCategory ~= 0 then												--event has an initiator
+
+			local catEntry = initiatorId and Cache_UnitCategoryByGetID[initiatorId]
+			local isHelo = (catEntry and catEntry.category == Unit.Category.HELICOPTER)
+			if event.initiator.getName then
+				log_entry.initiator = initiatorName
+			end
+
+			if initiatorObjCategory == Object.Category.UNIT then										--initiator is a unit debug_ET01.h
+
+				log_entry.pilotName = SafeGet(event.initiator, "getPlayerName")
+
+				if log_entry.pilotName then
+					log_entry.pilotName = CleanName(log_entry.pilotName)
 				end
 
-				if initiatorObjCategory == Object.Category.UNIT then										--initiator is a unit debug_ET01.h
+				if log_entry.type == "unit lost" and campL.SAR and campL.SAR.pilotEjected then
+					if isHelo then
+						if log_entry.initiator and EjectedPilotOnBoard[log_entry.initiator] then
+							-- Itérer en boucle inversée pour supprimer des éléments dans une table indexée numériquement
+							for i = #EjectedPilotOnBoard[log_entry.initiator], 1, -1 do
+								local ejectedPilot_OB_name = EjectedPilotOnBoard[log_entry.initiator][i]
 
-					log_entry.pilotName = SafeGet(event.initiator, "getPlayerName")
-
-					if log_entry.pilotName then
-						log_entry.pilotName = CleanName(log_entry.pilotName)
-					end
-
-					if log_entry.type == "unit lost" and campL.SAR and campL.SAR.pilotEjected then
-						if isHelo then
-							if log_entry.initiator and EjectedPilotOnBoard[log_entry.initiator] then
-								-- Itérer en boucle inversée pour supprimer des éléments dans une table indexée numériquement
-								for i = #EjectedPilotOnBoard[log_entry.initiator], 1, -1 do
-									local ejectedPilot_OB_name = EjectedPilotOnBoard[log_entry.initiator][i]
-
-									-- Parcourir les pilotes éjectés dans la campagne
-									for pilotN, ejectedPilot_camp in pairs(campL.SAR.pilotEjected) do
-										if ejectedPilot_camp.name == ejectedPilot_OB_name then
-											-- Marquer le pilote dans la campagne comme "mort"
-											ejectedPilot_camp.status = "dead"
-											-- Supprimer l'entrée de la table
-											table.remove(EjectedPilotOnBoard[log_entry.initiator], i)
-											break -- Sortir de la boucle interne car le pilote est déjà traité
-										end
+								-- Parcourir les pilotes éjectés dans la campagne
+								for pilotN, ejectedPilot_camp in pairs(campL.SAR.pilotEjected) do
+									if ejectedPilot_camp.name == ejectedPilot_OB_name then
+										-- Marquer le pilote dans la campagne comme "mort"
+										ejectedPilot_camp.status = "dead"
+										-- Supprimer l'entrée de la table
+										table.remove(EjectedPilotOnBoard[log_entry.initiator], i)
+										break -- Sortir de la boucle interne car le pilote est déjà traité
 									end
 								end
 							end
 						end
 					end
 				end
-
-				--util uniquement pour les AFAC?
-				if log_entry.type == "unit lost" and initiatorObjCategory and (initiatorObjCategory == Object.Category.STATIC or initiatorObjCategory == Object.Category.UNIT) then
-					if initiatorId and AFAC_targetStatus[initiatorId] then
-						trigger.action.setUserFlag("targetDestroyed_Flag_" .. initiatorId, 1)
-						AFAC_targetStatus[initiatorId] = nil
-					end
-				end
-
-				if event.initiator.getID then
-					log_entry.initiatorMissionID = initiatorId --store IDs
-				end
-
-				if initiatorSideName then
-					log_entry.initiatorSideName = initiatorSideName
-				end
-				if targetSideName then
-					log_entry.targetSideName = targetSideName
-				end
-
 			end
 
+			--util uniquement pour les AFAC?
+			if log_entry.type == "unit lost" and initiatorObjCategory and (initiatorObjCategory == Object.Category.STATIC or initiatorObjCategory == Object.Category.UNIT) then
+				if initiatorId and AFAC_targetStatus[initiatorId] then
+					trigger.action.setUserFlag("targetDestroyed_Flag_" .. initiatorId, 1)
+					AFAC_targetStatus[initiatorId] = nil
+				end
+			end
 
-			if event.target then																			--event has a target
+			if event.initiator.getID then
+				log_entry.initiatorMissionID = initiatorId --store IDs
+			end
 
-				-- Object.Category
-				-- UNIT    1
-				-- WEAPON  2
-				-- STATIC  3
-				-- BASE    4
-				-- SCENERY 5
-				-- Cargo   6
+			if initiatorSideName then
+				log_entry.initiatorSideName = initiatorSideName
+			end
+			if targetSideName then
+				log_entry.targetSideName = targetSideName
+			end
 
-				if event.target.getName  then
-					--Function also works with UNIT, STATIC, BASE
-					log_entry.target = SafeGet(event.target, "getName") or ""
+		end
 
-					if targetObjCategory == Object.Category.UNIT and event.target.getID and event.target.isExist and SafeGet(event.target, "isExist") then
-						log_entry.targetMissionID = SafeGet(event.target, "getID")
-					end
 
-				else
-					log_entry.target = ""
+		if event.target then																			--event has a target
+
+			-- Object.Category
+			-- UNIT    1
+			-- WEAPON  2
+			-- STATIC  3
+			-- BASE    4
+			-- SCENERY 5
+			-- Cargo   6
+
+			if event.target.getName  then
+				--Function also works with UNIT, STATIC, BASE
+				log_entry.target = SafeGet(event.target, "getName") or ""
+
+				if targetObjCategory == Object.Category.UNIT and event.target.getID and event.target.isExist and SafeGet(event.target, "isExist") then
+					log_entry.targetMissionID = SafeGet(event.target, "getID")
 				end
 
-				-- Group.Category = {
-				-- 	AIRPLANE      = 0
-				-- 	HELICOPTER    = 1
-				-- 	GROUND        = 2
-				-- 	SHIP          = 3
-				-- 	TRAIN         = 4
-				--   }
+			else
+				log_entry.target = ""
+			end
 
-				if targetObjCategory and targetObjCategory == Object.Category.UNIT then												--target is a unit
-					log_entry.targetPilotName = SafeGet(event.target, "getPlayerName")									--store player name
-					local elementId = SafeGet(event.target, "getID")
-					local catEntry = elementId and Cache_UnitCategoryByGetID[elementId]
-					local isHelo = (catEntry and catEntry.category == Unit.Category.HELICOPTER)
+			-- Group.Category = {
+			-- 	AIRPLANE      = 0
+			-- 	HELICOPTER    = 1
+			-- 	GROUND        = 2
+			-- 	SHIP          = 3
+			-- 	TRAIN         = 4
+			--   }
 
-					if log_entry.type == "hit" then														--log entry is a hit event
-						if isHelo then
-							local life = event.target:getLife()														--get current life of unit
-							local init_life = event.target:getLife0()														--get initial life of unit
-							log_entry.health = math.ceil(100 / init_life * life)												--store unit health to log entry
+			if targetObjCategory and targetObjCategory == Object.Category.UNIT then												--target is a unit
+				log_entry.targetPilotName = SafeGet(event.target, "getPlayerName")									--store player name
+				local elementId = SafeGet(event.target, "getID")
+				local catEntry = elementId and Cache_UnitCategoryByGetID[elementId]
+				local isHelo = (catEntry and catEntry.category == Unit.Category.HELICOPTER)
 
-							local healthTemp = {
-								PilotName = log_entry.targetPilotName,
-								typeEvent = log_entry.type,
-								objSujet = event.target,
-								life = life,
-								health0 = init_life,
-								health = log_entry.health,
-							}
+				if log_entry.type == "hit" then														--log entry is a hit event
+					if isHelo then
+						local life = event.target:getLife()														--get current life of unit
+						local init_life = event.target:getLife0()														--get initial life of unit
+						log_entry.health = math.ceil(100 / init_life * life)												--store unit health to log entry
 
-							--ATTENTION  structurellement, c’est le même pattern que l’ancien tracking bombes (en beaucoup moins grave).
-							--prevoir la même solution que pour les bombes (queue + scheduler unique) sera applicable.
-							timer.scheduleFunction(health1s, {healthTemp, event}, timer.getTime() + 1)
+						local healthTemp = {
+							PilotName = log_entry.targetPilotName,
+							typeEvent = log_entry.type,
+							objSujet = event.target,
+							life = life,
+							health0 = init_life,
+							health = log_entry.health,
+						}
 
-							local posVec3 = event.target:getPoint()
-							if posVec3 and posVec3.x then
-								log_entry.x = posVec3.x
-								log_entry.y = posVec3.z
-								log_entry.z = posVec3.y
+						--ATTENTION  structurellement, c’est le même pattern que l’ancien tracking bombes (en beaucoup moins grave).
+						--prevoir la même solution que pour les bombes (queue + scheduler unique) sera applicable.
+						timer.scheduleFunction(health1s, {healthTemp, event}, timer.getTime() + 1)
 
-								local agl = posVec3.y - land.getHeight({x=posVec3.x, y = posVec3.z})
-								log_entry.agl = agl
-							end
+						local posVec3 = event.target:getPoint()
+						if posVec3 and posVec3.x then
+							log_entry.x = posVec3.x
+							log_entry.y = posVec3.z
+							log_entry.z = posVec3.y
+
+							local agl = posVec3.y - land.getHeight({x=posVec3.x, y = posVec3.z})
+							log_entry.agl = agl
 						end
 					end
 				end
 			end
 		end
+	end
 
-		--position des avions / helicos perdus : crash (point d'impact), kill / dead / unit lost (point de destruction)
-		--lecture protegee, ne doit jamais empecher l'insertion de l'entree dans CustomLog
-		if log_entry.type == "crash" or log_entry.type == "dead" or log_entry.type == "unit lost" or log_entry.type == "kill" then
-			local victimObjCat = initiatorObjCategory
-			if event.id == world.event.S_EVENT_KILL then victimObjCat = targetObjCategory end
-			local okAir, errAir = pcall(AddAirLossPosition, log_entry, event, victimObjCat)
-			if not okAir then logErrOnce("AddAirLossPosition", "AddAirLossPosition", errAir) end
-		end
+	--position des avions / helicos perdus : crash (point d'impact), kill / dead / unit lost (point de destruction)
+	--lecture protegee, ne doit jamais empecher l'insertion de l'entree dans CustomLog
+	if log_entry.type == "crash" or log_entry.type == "dead" or log_entry.type == "unit lost" or log_entry.type == "kill" then
+		local victimObjCat = initiatorObjCategory
+		if event.id == world.event.S_EVENT_KILL then victimObjCat = targetObjCategory end
+		local okAir, errAir = pcall(AddAirLossPosition, log_entry, event, victimObjCat)
+		if not okAir then logErrOnce("AddAirLossPosition", "AddAirLossPosition", errAir) end
+	end
 
-		--decor detruit, alternative G5 (debug seulement, ne touche pas a scenLog)
-		if campL.debug and LOG_SCEN_ALT and (log_entry.type == "dead" or log_entry.type == "unit lost" or log_entry.type == "kill") then
-			local okAlt, errAlt = pcall(noteSceneryDeathAlt, event, initiatorObjCategory, targetObjCategory, initiatorName)
-			if not okAlt then logErrOnce("scenAlt", "decor detruit (alternative)", errAlt) end
-		end
+	--decor detruit, alternative G5 (debug seulement, ne touche pas a scenLog)
+	if campL.debug and LOG_SCEN_ALT and (log_entry.type == "dead" or log_entry.type == "unit lost" or log_entry.type == "kill") then
+		local okAlt, errAlt = pcall(noteSceneryDeathAlt, event, initiatorObjCategory, targetObjCategory, initiatorName)
+		if not okAlt then logErrOnce("scenAlt", "decor detruit (alternative)", errAlt) end
+	end
 
-		--*********************insert CustomLog ********************
-		--G6 : un event sans type (BDA, REFUELING_STOP) n'a rien a faire dans MissionEventsLog
-		if log_entry.type then
-			table.insert(CustomLog, log_entry)
-		end
-		--*********************insert CustomLog ********************
+	--*********************insert CustomLog ********************
+	--G6 : un event sans type (BDA, REFUELING_STOP) n'a rien a faire dans MissionEventsLog
+	if log_entry.type then
+		table.insert(CustomLog, log_entry)
+	end
+	--*********************insert CustomLog ********************
 
-		--mission end
+	--mission end
 	if event.id == world.event.S_EVENT_MISSION_END then
 		-- Chaque etape est protegee : une erreur est notee dans dcs.log et les etapes suivantes
 		-- s'executent quand meme (fichiers de campagne toujours ecrits, debriefing toujours lance).

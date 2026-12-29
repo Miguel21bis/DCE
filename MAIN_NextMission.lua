@@ -1710,6 +1710,42 @@ local campL = {
 	-- camp.missionHistory[camp.mission] = camp.date
 }
 
+--infos des vols pour DCE_InGame : campL.groupInfo[nom du groupe] = { task, pack, planeGuard }
+--le nom du groupe est cosmetique : en jeu, c'est cette table qui donne la tache et le n° de pack (propre a chaque camp)
+do
+	local flightByName = {}
+	for _, packs in pairs(ATO or {}) do
+		for packN, pack in pairs(packs) do
+			for _, flights in pairs(pack) do
+				if type(flights) == "table" then
+					for _, flight in pairs(flights) do
+						if type(flight) == "table" and flight.groupName then
+							flightByName[flight.groupName] = { task = flight.task, pack = packN }
+						end
+					end
+				end
+			end
+		end
+	end
+
+	campL.groupInfo = {}
+	for _, side in pairs(mission.coalition) do
+		for _, country in pairs(side.country) do
+			for _, category in ipairs({ "plane", "helicopter" }) do
+				for _, group in pairs(country[category] and country[category].group or {}) do
+					--un groupe de recuperation MP porte le nom de son vol precede de "Recovery "
+					local flightName = string.gsub(group.name, "^Recovery ", "")
+					local info = flightByName[flightName]
+					if info then
+						campL.groupInfo[group.name] = { task = info.task, pack = info.pack, planeGuard = group.DCE_planeGuard }
+					end
+				end
+			end
+		end
+	end
+end
+
+
 
 local c_lua2miz = os.clock()
 

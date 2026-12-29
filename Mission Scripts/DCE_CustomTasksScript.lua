@@ -4898,7 +4898,7 @@ function Custom_AddWptSAR(grpname, baseName, mgrsChute, speed, alt)
 				--  * la fin de route gardee est memorisee (CSAR_RouteRetour) : si "Attack" n'est plus trouvable, on la reprend.
 				--  Le 1er point du retour = position actuelle avec Custom_Altitude tag 1 : le trajet est recalcule par les vallees.
 				local copyRoute = nil
-				if string.find(grpname, "CSAR") then
+				if GetGroupTask(grpname) == "CSAR" then
 					local src
 					local attackPoint = 0
 
@@ -5162,7 +5162,7 @@ function Custom_SAR(grpname, baseName, baseNameX, baseNameY, mgrsChute, speed, a
 					local authorisesRescue = true
 					local wrongSide = false
 					local eny_Side = DCS_ENI_Side[uPilot.sideName]
-					if not string.find(grpname, "CSAR") and campL.boundary and campL.boundary[eny_Side] and campL.boundary[eny_Side] ~= nil then
+					if GetGroupTask(grpname) ~= "CSAR" and campL.boundary and campL.boundary[eny_Side] and campL.boundary[eny_Side] ~= nil then
 						wrongSide =  CheckPointInPoly_XY_2({x=uPilot.pos.x,y=uPilot.pos.y} , campL.boundary[eny_Side])
 						if wrongSide  then
 							authorisesRescue = false

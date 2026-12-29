@@ -1149,36 +1149,17 @@ function PedroSAR(arg)
 	local arg_pt_start = arg[1]
 	local arg_pt_dest = arg[2]
 
-	local nb
-	if not ListPedro[arg_pt_start.name] then
-		nb = 1
-	else
-		nb = #ListPedro[arg_pt_start.name]
-	end
+	local current_time = timer.getTime() + 1
+	local speed = 75 -- v = m/s 46
 
-	_affiche(ListPedro, "DCE_PedroSAR A0 ListPedro")
+	local groupName, uGuard = GetPlaneGuardUnit(arg_pt_start.name)
 
-	-- ["name"] = "Unit_Pedro_CV-59 Forrestal_1",
-	-- Pedro_CV-59 Forrestal_1
-	-- Unit_Pedro_CV-59 Forrestal_1
-
-	local name = tostring(arg_pt_start.name).."_"..tostring(nb)
-	local unitName = "Unit_Pedro_"..name
-	local groupName = "Group_Pedro_"..name
-
-	logSar("DCE_PedroSAR A name: "..tostring(name).." unitName: "..tostring(unitName).." groupName: "..tostring(groupName))
-
-	local current_time = timer.getTime() +1
-	local speed = 75		-- v = m/s 46
-
-	local uPedro = Unit.getByName(unitName)
-
-	if not uPedro then
-		logSar("DCE_PedroSAR B return name: "..tostring(name))
+	if not uGuard then
+		logSar("DCE_PedroSAR B pas de plane guard pour : " .. tostring(arg_pt_start.name))
 		return
 	end
 
-	local tempPointVec3 = uPedro:getPoint()
+	local tempPointVec3 = uGuard:getPoint()
 	arg_pt_start.x = tempPointVec3.x
 	arg_pt_start.y = tempPointVec3.z
 	arg_pt_start.z = tempPointVec3.y

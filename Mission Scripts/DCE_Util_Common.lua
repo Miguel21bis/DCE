@@ -460,3 +460,27 @@ AnnonceOneOunce = {}
 
 -- Table globale
 CarrierIndex = {}
+
+StrikeTasks = { ["Strike"] = true, ["Runway Attack"] = true, ["Anti-ship Strike"] = true }
+-------------------------------------------------------------------------------------------------------
+-- tache et pack d'un vol : campL.groupInfo (le nom du groupe est cosmetique)
+-------------------------------------------------------------------------------------------------------
+
+local groupInfoMissing = false
+
+function GetGroupInfo(groupName)
+	local all = campL and campL.groupInfo
+	if not all then
+		if not groupInfoMissing then
+			groupInfoMissing = true
+			env.info("DCE_GroupInfo ERROR campL.groupInfo absent")
+		end
+		return nil
+	end
+	return all[groupName]
+end
+
+function GetGroupTask(groupName)
+	local info = GetGroupInfo(groupName)
+	return info and info.task
+end
