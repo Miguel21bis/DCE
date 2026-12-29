@@ -3,7 +3,7 @@
 ------------------------------------------------------------------------------------------------------- 
 if not versionDCE then versionDCE = {} end
 --1.7.59 : ZU-23 reconnu (recherche texte simple) ; CAP de la targetlist inactives ignorées
-versionDCE["ATO_ThreatEvaluation.lua"] = "1.7.59"
+versionDCE["ATO_ThreatEvaluation.lua"] = "1.8.0"
 ------------------------------------------------------------------------------------------------------- 
 
 if Debug.debug then
@@ -1567,70 +1567,8 @@ end
 
 
 -- _affiche(Fighterthreats, "ATO_TE Fighterthreats")
---add avoidance zones to threattable
-for zone_n,zone in pairs(mission.triggers.zones) do												--iterate through all trigger zones
-	if string.find(zone.name, "AvoidanceZone") then												--zone is named as avoidance zone
-
-		local threatentry = {																	--define threattable entry
-			type = "TriggerZone",
-			class = "AvoidanceZone",
-			level = 1000,
-			SEAD_offset = 0,
-			x = zone.x,
-			y = zone.y,
-			range = zone.radius,
-			night = true,
-			elevation = 20000,
-		}
-
-		if string.find(zone.name, "Blue") then													--Blue avoidance zone is a threat to blue
-			if string.find(zone.name, "Low") then												--Low level
-				threatentry.min_alt = 0
-				threatentry.max_alt = 3000
-				table.insert(groundthreats.red, threatentry)
-			elseif string.find(zone.name, "High") then											--High level
-				threatentry.min_alt = 3000
-				threatentry.max_alt = 30000
-				table.insert(groundthreats.red, threatentry)
-			else																				--Low and high level
-				threatentry.min_alt = 0
-				threatentry.max_alt = 30000
-				table.insert(groundthreats.red, threatentry)
-			end
-		elseif string.find(zone.name, "Red") then												--Red avoidance zone is a threat to red
-			if string.find(zone.name, "Low") then												--Low level
-				threatentry.min_alt = 0
-				threatentry.max_alt = 3000
-				table.insert(groundthreats.blue, threatentry)
-			elseif string.find(zone.name, "High") then											--High level
-				threatentry.min_alt = 3000
-				threatentry.max_alt = 30000
-				table.insert(groundthreats.blue, threatentry)
-			else																				--Low and high level
-				threatentry.min_alt = 0
-				threatentry.max_alt = 30000
-				table.insert(groundthreats.blue, threatentry)
-			end
-		else																					--Undefined avoidance zone is a threat to red and blue
-			if string.find(zone.name, "Low") then												--Low level
-				threatentry.min_alt = 0
-				threatentry.max_alt = 3000
-				table.insert(groundthreats.red, threatentry)
-				table.insert(groundthreats.blue, threatentry)
-			elseif string.find(zone.name, "High") then											--High level
-				threatentry.min_alt = 3000
-				threatentry.max_alt = 30000
-				table.insert(groundthreats.red, threatentry)
-				table.insert(groundthreats.blue, threatentry)
-			else																				--Low and high level
-				threatentry.min_alt = 0
-				threatentry.max_alt = 30000
-				table.insert(groundthreats.red, threatentry)
-				table.insert(groundthreats.blue, threatentry)
-			end
-		end
-	end
-end
+--add avoidance zones to threattable (camp_zones.lua puis base_mission, voir DC_Refpoints.lua)
+AddExclusionZones()
 
 GroundthreatsAll = DeepCopy(groundthreats)
 

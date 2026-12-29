@@ -511,6 +511,10 @@ Return = {}
 								x = group.x,
 								y = group.y
 							}
+							local campZone = CampZoneFromNames(PolyZonesTable)		--forme de camp_zones
+							if campZone then
+								return IsInCampZone(campZone, point.x, point.y)
+							end
 							if #PolyZonesTable == 1 then										--if polygon has just one point
 								if point.x == Refpoint[PolyZonesTable[1]].x and point.y == Refpoint[PolyZonesTable[1]].y then		--group is exactly on point
 									return true

@@ -3,7 +3,7 @@
 --Chargé par ATO_RouteGenerator.lua (ne pas charger seul, l'ordre des fichiers compte)
 -------------------------------------------------------------------------------------------------------
 if not versionDCE then versionDCE = {} end
-versionDCE["ATO_RG_10_Threats.lua"] = "1.0.1"
+versionDCE["ATO_RG_10_Threats.lua"] = "1.1.0"
 -------------------------------------------------------------------------------------------------------
 
 -- REGLAGES (partagés par tous les fichiers ATO_RG_ via la table RouteGen)
@@ -94,7 +94,8 @@ local function copyThreatTable(src)
 			range = t.range,
 			level = t.level,
 			SEAD_offset = t.SEAD_offset,
-			approachfactor = t.approachfactor
+			approachfactor = t.approachfactor,
+			poly = t.poly,
 		}
 	end
 	return dst
@@ -215,6 +216,9 @@ local function newRouteContext(enemySide, time, is_helicopter, hCruise, hAttack,
 			end
 		end
 	end
+
+	--zones d'exclusion en polygone (camp_zones / base_mission)
+	AddAvoidPolygonsTo(ctx, enemySide)
 
 	ctx.ewr[hCruise] = {}
 	ctx.ewr[hAttack] = {}
@@ -403,6 +407,7 @@ local function legThreatsRaw(ctx, p1, p2, leg_alt)
 					range = r,
 					level = th.level,
 					SEAD_offset = th.SEAD_offset,
+					poly = th.poly,
 					approachfactor = 1 - d / r,										--factor how close route passes to threat (1 = on top)
 				}
 			end

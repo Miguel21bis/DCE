@@ -3,7 +3,7 @@
 --Chargé par ATO_RouteGenerator.lua (ne pas charger seul, l'ordre des fichiers compte)
 -------------------------------------------------------------------------------------------------------
 if not versionDCE then versionDCE = {} end
-versionDCE["ATO_RG_30_Strike.lua"] = "1.0.0"
+versionDCE["ATO_RG_30_Strike.lua"] = "1.1.0"
 -------------------------------------------------------------------------------------------------------
 
 local heliRunOutSeconds = RouteGen.heliRunOutSeconds
@@ -39,25 +39,30 @@ end
 local function distanceToThreatCircles(A, heading, threat)
 	local distance = 100000000
 	for t = 1, #threat do
-		local p1_t_heading = GetHeadingDegre(A, threat[t])
-		local alpha = math.abs(heading - p1_t_heading)						--angle beteen route and p1-threat
-		if alpha > 180 then
-			alpha = math.abs(alpha - 360)
-		end
-		local p1_t = GetDistance(A, threat[t])
-		local p1_p90t = math.cos(math.rad(alpha)) * p1_t					--distance between p1 and point on route perpendicular to threat
-		local p90t_t = p1_t * math.sin(math.rad(alpha))						--distance between threat and that point
-		local p90t_pC = math.sqrt(threat[t].range * threat[t].range - p90t_t * p90t_t)
-		local p1_pC = p1_p90t - p90t_pC										--distance from p1 to point on route intersecting threat circle
-		if p1_pC <= 0 then													--intersection point is ahead of p1
-			if threat[t].invert then										--area outside of EWR range is the threat area
-				distance = -p1_pC
-			else
-				distance = 0
-				break														--p1 is already within a threat circle
+		if threat[t].poly then							--zone d'exclusion en polygone
+			distance = math.min(distance, PolygonDistanceAlong(A, heading, threat[t]))
+			if distance == 0 then break end
+		else
+			local p1_t_heading = GetHeadingDegre(A, threat[t])
+			local alpha = math.abs(heading - p1_t_heading)						--angle beteen route and p1-threat
+			if alpha > 180 then
+				alpha = math.abs(alpha - 360)
 			end
-		elseif p1_pC < distance then
-			distance = p1_pC
+			local p1_t = GetDistance(A, threat[t])
+			local p1_p90t = math.cos(math.rad(alpha)) * p1_t					--distance between p1 and point on route perpendicular to threat
+			local p90t_t = p1_t * math.sin(math.rad(alpha))						--distance between threat and that point
+			local p90t_pC = math.sqrt(threat[t].range * threat[t].range - p90t_t * p90t_t)
+			local p1_pC = p1_p90t - p90t_pC										--distance from p1 to point on route intersecting threat circle
+			if p1_pC <= 0 then													--intersection point is ahead of p1
+				if threat[t].invert then										--area outside of EWR range is the threat area
+					distance = -p1_pC
+				else
+					distance = 0
+					break														--p1 is already within a threat circle
+				end
+			elseif p1_pC < distance then
+				distance = p1_pC
+			end
 		end
 	end
 	return distance
@@ -314,7 +319,8 @@ function RouteGen.buildStrikeRoute(route, ctx, env)
 					local clear = true
 					local threat = threatOnLeg(egress_point_start, draft_egress, profile.hAttack)
 					for t = 1, #threat do
-						if threat[t].class ~= "EWR" and GetDistance(draft_egress, threat[t]) <= threat[t].range then
+						if threat[t].class ~= "EWR" and GetDistance(draft_egress, threat[t]) <= threat[t].range
+						and (not threat[t].poly or IsInThreatPolygon(draft_egress, threat[t])) then
 							clear = false									--l'Egress est encore dans une zone de menace
 							break
 						end

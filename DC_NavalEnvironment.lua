@@ -2,7 +2,7 @@
 --Initiated by MAIN_NextMission.lua
 ------------------------------------------------------------------------------------------------------- 
 if not versionDCE then versionDCE = {} end
-versionDCE["DC_NavalEnvironment.lua"] = "1.12.37"
+versionDCE["DC_NavalEnvironment.lua"] = "1.13.0"
 ------------------------------------------------------------------------------------------------------- 
 
 if Debug.debug then
@@ -100,53 +100,17 @@ function ShipGroupMovement(groupName, wpTable, cruiseSpeed, patrolSpeed, startTi
 
     if #wpTable == 0 then return end -- Sécurité si la table est devenue vide
 
-    -- 2. Détermination du type de structure
-    if type(wpTable[1]) == "string" then
-        -- Cas simple : liste de points directement
-        for w = 1, #wpTable do
-            if Refpoint[wpTable[w]] then
-                table.insert(poly, Refpoint[wpTable[w]])
-            end
-        end
-    elseif type(wpTable[1]) == "table" then
-        -- Cas complexe : On choisit UNE sous-table parmi celles dispo
-        local nWP = math.random(1, #wpTable)
-        local selectedSubTable = wpTable[nWP]
-
-        for w = 1, #selectedSubTable do
-            local pointName = selectedSubTable[w]
-            if pointName ~= "" and pointName ~= nil and Refpoint[pointName] then
-                table.insert(poly, Refpoint[pointName])
-            end
-        end
+    -- 2. Choix de la liste (liste de listes : une au hasard)
+    local names = wpTable
+    if type(wpTable[1]) == "table" then
+        names = wpTable[math.random(1, #wpTable)]
     end
 
-    -- 3. Ordre des points
-    if #poly >= 3 then
-        --tri par angle autour du centre : les cotes du polygone ne se croisent pas
-        local cx, cy = 0, 0
-        for i = 1, #poly do
-            cx = cx + poly[i].x
-            cy = cy + poly[i].y
-        end
-        cx = cx / #poly
-        cy = cy / #poly
-
-        table.sort(poly, function(a, b)
-            local angleA = math.atan2(a.y - cy, a.x - cx)
-            local angleB = math.atan2(b.y - cy, b.x - cx)
-            if angleA ~= angleB then return angleA < angleB end
-            --meme angle : le plus proche du centre d'abord
-            return (a.x - cx)^2 + (a.y - cy)^2 < (b.x - cx)^2 + (b.y - cy)^2
-        end)
-    else
-        --1 ou 2 points : point de depart au hasard
-        local shuffled = {}
-        for i = 1, #poly do
-            local pos = math.random(1, #shuffled + 1)
-            table.insert(shuffled, pos, poly[i])
-        end
-        poly = shuffled
+    -- 3. Points : forme de camp_zones, sinon anciennes trigger zones (voir DC_Refpoints.lua)
+    local poly = CampZonePoly(names)
+    if #poly == 0 then
+        AddLog("DCNE : aucune zone trouvee pour le groupe "..tostring(groupName))
+        return
     end
 
 

@@ -8,7 +8,7 @@
 -- His work delivers a true FPS‑like solution with immersive flak effects.
 -------------------------------------------------------------------------------------------------------
 if not versionDCE then versionDCE = {} end
-versionDCE["Mission Scripts/AAA_barrage.lua"] = "1.3.0"
+versionDCE["Mission Scripts/AAA_barrage.lua"] = "1.4.0"
 -------------------------------------------------------------------------------------------------------
 
 env.info("DCE START LOADING AAA_barrage.lua " .. tostring(versionDCE["Mission Scripts/AAA_barrage.lua"]))
@@ -53,13 +53,26 @@ end
 
 local aaaZones                 = {}
 
+-- 1) Zones de camp_zones.lua (preparees par scriptsMod) : cercle (radius) ou polygone (points)
+--    x = nord, y = est. Prioritaires sur les trigger zones de meme nom ou d'origine.
+local campData = (campL and campL.AAA_Zones) or {}
+local replaced = campData.replaced or {}
+
+for _, zone in ipairs(campData.zones or {}) do
+	aaaZones[#aaaZones + 1] = zone
+	env.info("AAA_barrage B : camp_zones " .. tostring(zone.name) .. " (owner: " .. zone.owner .. ")")
+end
+
+-- 2) Trigger zones de la mission non remplacees
 for zoneN, zone in pairs(env.mission.triggers.zones) do
 	env.info("AAA_barrage A :check zone name " .. tostring(zone.name))
-	if string.sub(zone.name, 1, 9) == "AAA_ZONE_" then
+	if string.sub(zone.name, 1, 9) == "AAA_ZONE_" and not replaced[zone.name] then
 		-- Rétrocompatibilité : "AAA_ZONE_xxx" sans camp explicite est traitée
 		-- comme "AAA_ZONE_RED_xxx" (comportement des anciennes missions).
 		local owner = parseZoneOwner(zone.name) or "RED"
-		aaaZones[#aaaZones + 1] = { name = zone.name, owner = owner }
+		local points = nil
+		if type(zone.verticies) == "table" and #zone.verticies >= 3 then points = zone.verticies end	-- zone "quad" du ME
+		aaaZones[#aaaZones + 1] = { name = zone.name, owner = owner, points = points, trigger = (points == nil) }
 		env.info("AAA_barrage B :is  AAA_ZONE_: " .. tostring(zone.name) .. " (owner: " .. owner .. ")")
 	end
 end
@@ -91,11 +104,34 @@ local function getGroupsSafe(side, cat)
 	return groups
 end
 
+-- x / z du monde DCS = x (nord) / y (est) de la mission
 local function isPointInZoneXZ(x, z, zone)
-	if not zone or not zone.point or not zone.radius then return false end
+	if not zone then return false end
+
+	if zone.points then
+		local inside = false
+		local j = #zone.points
+		for i = 1, #zone.points do
+			local a, b = zone.points[i], zone.points[j]
+			if (a.y > z) ~= (b.y > z) and x < (b.x - a.x) * (z - a.y) / (b.y - a.y) + a.x then
+				inside = not inside
+			end
+			j = i
+		end
+		return inside
+	end
+
+	if not zone.point or not zone.radius then return false end
 	local dx = x - zone.point.x
 	local dz = z - zone.point.z
 	return (dx * dx + dz * dz) <= (zone.radius * zone.radius)
+end
+
+-- zone prete pour isPointInZoneXZ
+local function runtimeZone(z)
+	if z.points then return { points = z.points } end
+	if z.trigger then return trigger.misc.getZone(z.name) end
+	return { point = { x = z.x, z = z.y }, radius = z.radius }
 end
 
 local function spawnExplosionAt(x, z, altMSL, power)
@@ -107,7 +143,8 @@ end
 -- side     : coalition.side.BLUE ou coalition.side.RED
 -- sideName : "BLUE" ou "RED" (pour les logs/debug)
 -- cfg      : table de preset (EMITTERS, CLUSTER_MIN/MAX, LEAD_SECONDS, POWER_MIN/MAX, MAX_SIMULTANEOUS_TARGETS)
-local function createAAAZone(zoneName, side, sideName, cfg)
+local function createAAAZone(zoneData, side, sideName, cfg)
+	local zoneName                 = zoneData.name
 	local EMITTERS                 = (cfg and cfg.EMITTERS) or 6
 	local CLUSTER_MIN              = (cfg and cfg.CLUSTER_MIN) or 4
 	local CLUSTER_MAX              = (cfg and cfg.CLUSTER_MAX) or 4
@@ -116,7 +153,7 @@ local function createAAAZone(zoneName, side, sideName, cfg)
 	local POWER_MAX                = (cfg and cfg.POWER_MAX) or 12
 	local MAX_SIMULTANEOUS_TARGETS = (cfg and cfg.MAX_SIMULTANEOUS_TARGETS) or 6
 
-	local ZONE = trigger.misc.getZone(zoneName)
+	local ZONE = runtimeZone(zoneData)
 	local emitterState = {}
 
 	-- Choose up to MAX_SIMULTANEOUS_TARGETS distinct units from eligible list (stable-ish order)
@@ -377,7 +414,7 @@ for _, z in ipairs(aaaZones) do
 	if cfg then
 		env.info("AAA_barrage FLAK: zone " .. z.name .. " defendue par " .. z.owner ..
 			", engage " .. opposingName)
-		createAAAZone(z.name, sideByName(opposingName), opposingName, cfg)
+		createAAAZone(z, sideByName(opposingName), opposingName, cfg)
 	else
 		env.info("AAA_barrage FLAK: zone " .. z.name .. " ignoree, pas de preset actif pour " .. z.owner)
 	end

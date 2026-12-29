@@ -146,11 +146,14 @@ function LatLonToMGRS(lat, lon, precision)
     local e100k = math.floor(easting / 100000)
     local n100k = math.floor(northing / 100000)
 
+    -- la 1re lettre de colonne correspond a 100 000 m (e100k = 1)
     local e_letters = {"ABCDEFGH", "JKLMNPQR", "STUVWXYZ"}
-    local e_letter = e_letters[(zone - 1) % 3 + 1]:sub(e100k + 1, e100k + 1)
+    local e_letter = e_letters[(zone - 1) % 3 + 1]:sub(e100k, e100k)
 
+    -- dans les zones paires, les lettres de ligne sont decalees de 5 (F au lieu de A)
     local n_letters = "ABCDEFGHJKLMNPQRSTUV"
-    local n_letter = n_letters:sub((n100k % 20) + 1, (n100k % 20) + 1)
+    local n_index = (n100k + ((zone % 2 == 0) and 5 or 0)) % 20 + 1
+    local n_letter = n_letters:sub(n_index, n_index)
 
     -- Pourquoi : réduction selon la précision demandée
     local scale = (precision == 100) and 100 or 1000

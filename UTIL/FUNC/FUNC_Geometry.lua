@@ -166,6 +166,9 @@ end
 
 function GetTangentDistance(p1, p2, p3)
 
+    -- zone d\'exclusion en polygone (voir DC_Refpoints.lua)
+    if p3.poly then return PolygonThreatDistance(p1, p2, p3) end
+
     local x1, y1 = p1.x, p1.y
     local x2, y2 = p2.x, p2.y
     local x3, y3 = p3.x, p3.y

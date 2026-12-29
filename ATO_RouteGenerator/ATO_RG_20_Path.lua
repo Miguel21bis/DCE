@@ -3,7 +3,7 @@
 --Chargé par ATO_RouteGenerator.lua (ne pas charger seul, l'ordre des fichiers compte)
 -------------------------------------------------------------------------------------------------------
 if not versionDCE then versionDCE = {} end
-versionDCE["ATO_RG_20_Path.lua"] = "1.0.0"
+versionDCE["ATO_RG_20_Path.lua"] = "1.1.0"
 -------------------------------------------------------------------------------------------------------
 
 local pointKey = RouteGen.pointKey
@@ -19,7 +19,13 @@ local function dropCoveredThreats(threat, p1, pEnd)
 		local r2 = th.range * th.range
 		local dx1, dy1 = p1.x - th.x, p1.y - th.y
 		local dx2, dy2 = pEnd.x - th.x, pEnd.y - th.y
-		if dx1 * dx1 + dy1 * dy1 <= r2 or dx2 * dx2 + dy2 * dy2 <= r2 then
+		local covered
+		if th.poly then
+			covered = IsInThreatPolygon(p1, th) or IsInThreatPolygon(pEnd, th)
+		else
+			covered = dx1 * dx1 + dy1 * dy1 <= r2 or dx2 * dx2 + dy2 * dy2 <= r2
+		end
+		if covered then
 			if not kept then
 				kept = {}
 				for i = 1, t - 1 do kept[i] = threat[i] end
@@ -119,7 +125,12 @@ local function findPathCtx(ctx, from, to)
 		else																	--there is a threat on leg : try left and right side alternates
 			local point1_point2_heading = GetHeadingDegre(point1, point2)
 			for s = 1, -1, -2 do
-				local point2alt = GetOffsetPoint(threat[1], point1_point2_heading + (s * 90), threat[1].range * 4 / 3)
+				local point2alt
+				if threat[1].poly then
+					point2alt = PolygonDetourPoint(threat[1], point1, point2, s)
+				else
+					point2alt = GetOffsetPoint(threat[1], point1_point2_heading + (s * 90), threat[1].range * 4 / 3)
+				end
 				local threat_leg = dropCoveredThreats(legThreatsCoarse(ctx, point1, point2alt, leg_alt), point1, pointEnd)
 
 				if #threat_leg == 0 then										--no threat between point1 and point2alt
