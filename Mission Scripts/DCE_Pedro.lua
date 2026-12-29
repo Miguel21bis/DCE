@@ -288,32 +288,3 @@ function RelaunchPlaneGuard(unit)
 	NeedPedro(info)
 end
 
--- ===== TEST TEMPORAIRE (debut) : a supprimer apres le test =====
-local function testPlaneGuard(relaunch)
-	local nb = 0
-	for groupName, info in pairs(PlaneGuardByGroup) do
-		nb = nb + 1
-		local group = Group.getByName(groupName)
-		local unit = group and group:getUnit(1)
-		if unit and unit:isExist() then
-			env.info("DCE_TEST " .. groupName .. " | CV " .. info.cv .. " | present, en vol : " .. tostring(unit:inAir()))
-			if relaunch then RelaunchPlaneGuard(unit) end
-		else
-			env.info("DCE_TEST " .. groupName .. " | CV " .. info.cv .. " | groupe absent en jeu")
-		end
-	end
-	if nb == 0 then env.info("DCE_TEST aucun plane guard reconnu (campL.groupInfo.planeGuard)") end
-end
-
--- relance forcee a 120 s, puis controle a 200 s (le " R2" doit etre present)
-timer.scheduleFunction(function()
-	local ok, err = pcall(testPlaneGuard, true)
-	if not ok then env.info("DCE_TEST ERROR " .. tostring(err)) end
-end, nil, timer.getTime() + 120)
-
-timer.scheduleFunction(function()
-	env.info("DCE_TEST controle apres relance")
-	local ok, err = pcall(testPlaneGuard, false)
-	if not ok then env.info("DCE_TEST ERROR " .. tostring(err)) end
-end, nil, timer.getTime() + 200)
--- ===== TEST TEMPORAIRE (fin) =====

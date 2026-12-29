@@ -602,6 +602,22 @@ end	--function AddSoldierAliasManhunt(EjectedPilot)
 -- Si le pilote est a moins de 2 x cette distance, WP2 reste au milieu du trajet.
 local distWpt2SAR = 700
 
+-- suivi du lancement d'un SAR d'alerte (mode debug) : false = coupe ces logs
+local LOG_SAR_LAUNCH = true
+
+local function logSARLaunch(grpName)
+	if not (LOG_SAR_LAUNCH and campL and campL.debug) then return end
+
+	local gp = Group.getByName(grpName)
+	local u = gp and gp:getUnit(1)
+	if u and u:isExist() then
+		env.info("DCE_SAR_LAUNCH " ..
+		grpName .. " | present | actif=" .. tostring(u:isActive()) .. " | en vol=" .. tostring(u:inAir()))
+	else
+		env.info("DCE_SAR_LAUNCH " .. grpName .. " | ABSENT")
+	end
+end
+
 local function startSAR(arg)
 
 	local arg_flightSAR = arg[1]
@@ -865,7 +881,10 @@ local function startSAR(arg)
 
 	-- env.info("DCE_SAR_Start_SAR: arg_flightSAR.name: "..tostring(arg_flightSAR.name))
 
-	local groupSAR_Obj = Group.getByName(arg_flightSAR.name)
+    local groupSAR_Obj = Group.getByName(arg_flightSAR.name)
+	
+	logSARLaunch(arg_flightSAR.name)
+	timer.scheduleFunction(logSARLaunch, arg_flightSAR.name, timer.getTime() + 300)
 
 	-- env.info("DCE_SAR_Start_SAR: groupSAR_Obj: "..tostring(groupSAR_Obj))
 
@@ -1122,9 +1141,17 @@ function CheckImmediatSAR(ejPilot)
 							logSar( "CheckImmediatSAR? JJ    selected_flight: "..tostring(selected_flight))
 							trigger.action.setUserFlag(flightSAR.flag, true)		--set flag true to launch SAR Alert
 
-							logSar( "DCE_CheckImmediatSAR? YY launch SAR Alert ejPilot.side:  "..tostring(ejPilot.sideName).." flightSAR.name: "..tostring(flightSAR.name).." chute.MGRS_Chute_10KM: "..tostring(chute.MGRS_Chute_10KM).." flight_n: "..tostring(flight_n).." base_name: "..tostring(base_name))
+							logSar("DCE_CheckImmediatSAR? YY launch SAR Alert ejPilot.side:  " ..
+							tostring(ejPilot.sideName) ..
+							" flightSAR.name: " ..
+							tostring(flightSAR.name) ..
+							" chute.MGRS_Chute_10KM: " ..
+							tostring(ejPilot.MGRS_Chute_10KM) ..
+							" flight_n: " .. tostring(flight_n) .. " base_name: " .. tostring(base_name))
 							trigger.action.outTextForCoalition(CoalitionNameToId[ejPilot.sideName], "SAR pilot:  " ..tostring(flightSAR.name), 60 , true)
-							trigger.action.outTextForCoalition(CoalitionNameToId[ejPilot.sideName], "move your ass to recover the ejected pilot at the location, ASAP: " ..tostring(chute.MGRS_Chute_10KM), 60 , false)
+							trigger.action.outTextForCoalition(CoalitionNameToId[ejPilot.sideName],
+								"move your ass to recover the ejected pilot at the location, ASAP: " ..
+								tostring(ejPilot.MGRS_Chute_10KM), 60, false)
 
 							timer.scheduleFunction(startSAR, {flightSAR, ejPilot}, timer.getTime() + 30)
 

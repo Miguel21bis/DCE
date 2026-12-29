@@ -1,12 +1,17 @@
 -- updates the situation of the rejected pilots
 -- fill in the useful tables during the game
 ------------------------------------------------------------------------------------------------------- 
--- last modification:  debug_h
+-- last modification:  adjustement_m
 if not versionDCE then versionDCE = {} end
-versionDCE["DC_UpdateSAR.lua"] = "1.4.20"
+versionDCE["DC_UpdateSAR.lua"] = "1.4.25"
 -------------------------------------------------------------------------------------------------------
 -- adjustement_g			(f coldAtStart)(d: enregistre les ref des circles dans la mission)(c inTheEnemyCamp)(b detect not camp_ZoneSAR.blue )(a boundary)
 -- cleanCode_a
+-- adjustement_l 			(capture : la 2e distance passe de 3000 a 1500 m, les regles correspondantes s'appliquent enfin)
+-- adjustement_k 			(journal des ejectedPilot dans le dossier Debriefing de la mission, motif de chaque sortie)
+-- adjustement_m			(les ejectedPilot marchent : DC_EjectedPilotWalk.lua avant les statuts, camp recalcule, pos non ecrasee)
+-- adjustement_j 			(NAM : pilote rouge chez lui recupere apres 6 h au lieu de 2 jours)
+-- debug_i 					(tirage POW : une seule fois tous les 2 jours) suppression circleSAR
 -- debug_h 					(h base.x)(g aliasYear Unix time 1970)(f loss boundary)(e empty table)(d id duplicates)(c il reste des MIA)(b: camp_ZoneSAR)
 -- modification M61_d		SAR	 (d theatre)
 -------------------------------------------------------------------------------------------------------
@@ -85,6 +90,13 @@ if camp_ZoneSAR and camp_ZoneSAR ~= nil then
                     pilot.country = nil
                 end
 
+                --une position deja presente fait foi : pilot.x n'est qu'une copie, souvent plus ancienne
+                if pilot.x and pilot.pos and pilot.pos.x then
+                    pilot.x = nil
+                    pilot.y = nil
+                    pilot.z = nil
+                end
+
                 if pilot.x then
                     pilot["pos"] = {
                         x = pilot.x,
@@ -112,6 +124,56 @@ if camp_ZoneSAR and camp_ZoneSAR ~= nil then
     end
 end
 
+
+--NAM : heures de presence d'un pilote rouge tombe chez lui, avant que ses troupes au sol le recuperent (0 : tout de suite)
+local namHeuresPiloteRouge = 6
+
+-------------------------------------------------------------------------------------------------------
+-- journal des ejectedPilot : Debriefing/Mission_NN/EjectedPilot_Journal.log
+-- une ligne par evenement (ENTREE, TIRAGE, SORTIE, DISPARU). journalActif = false pour le couper.
+-------------------------------------------------------------------------------------------------------
+local journalActif = true
+local journalLines = {}
+
+local function journal(txt)
+    journalLines[#journalLines + 1] = txt
+end
+
+local function pilotText(pilot, days)
+    local text = tostring(pilot.name).." ["..tostring(pilot.sideName).."] J+"..tostring(days)
+    if pilot.pos and pilot.pos.x and pilot.pos.y then
+        text = text..string.format(" x=%.0f y=%.0f", pilot.pos.x, pilot.pos.y)
+    end
+    if pilot.inTheEnemyCamp ~= nil then
+        text = text..(pilot.inTheEnemyCamp and " chez l'ennemi" or " chez les siens")
+    end
+    return text
+end
+
+local function daysSince(pilot)
+    local ok, seconds = pcall(SecondsBetween, camp.date, pilot.date)
+    if ok and type(seconds) == "number" then return math.floor(seconds / 86400) end
+    return "?"
+end
+
+local function saveJournal()
+    if not journalActif or #journalLines == 0 then return end
+    local path = "Debug/EjectedPilot_Journal.log"
+    if DebriefFilePath and tonumber(camp.mission) then
+        path = DebriefFilePath(tonumber(camp.mission), "EjectedPilot_Journal.log")
+    end
+    local file = io.open(path, "a")
+    if not file then
+        print("DC_UpdateSAR : impossible d'ecrire "..path)
+        return
+    end
+    local date = camp.date or {}
+    file:write("=== Mission "..tostring(camp.mission).." | "..tostring(date.day).."/"..tostring(date.month).."/"..tostring(date.year)
+        ..(AcceptedMission == false and " | avant acceptation (peut etre annule)" or "")
+        .." | ecrit le "..os.date("%Y-%m-%d %H:%M:%S").." ===\n")
+    file:write(table.concat(journalLines, "\n").."\n")
+    file:close()
+end
 
 local function checkPointInPoly2(point, poly)
 
@@ -214,12 +276,6 @@ local function addSoldierAliasPilot(soldier)
     -- if camp.debug then
     --     hidden = false
     -- end
-    local CircleName =""
-    if soldier.circle and soldier.circle.id then
-        CircleName =  "circle "..tostring(soldier.circle.id).."_x_"..tostring(soldier.circle.x).."_y_"..tostring(soldier.circle.y)
-    end
-
-
     local addGroup = {
         ["visible"] = false,
         ["tasks"] =
@@ -240,7 +296,7 @@ local function addSoldierAliasPilot(soldier)
                     ["alt"] = tonumber(soldier.pos.z),
                     ["type"] = "Turning Point",
                     ["ETA"] = 0,
-                    ["name"] = tostring(CircleName),
+                    ["name"] = "",
                     ["alt_type"] = "BARO",
                     ["formation_template"] = "",
                     ["y"] = tonumber(soldier.pos.y),
@@ -439,6 +495,25 @@ local function deleteAliasPilotInOobGround(ejectedPilot)
     return found
 end
 
+-- pilotes connus au passage precedent mais absents de camp_ZoneSAR : retires par un autre script (saut temporel, etc.)
+camp.ejectedKnown = camp.ejectedKnown or {}     -- [nom] = "suivi" ou "sorti : statut"
+do
+    local present = {}
+    for _, sideSAR in pairs(camp_ZoneSAR or {}) do
+        for _, zone in pairs(sideSAR) do
+            for _, pilot in ipairs(zone) do
+                present[tostring(pilot.name)] = true
+            end
+        end
+    end
+    for name, state in pairs(camp.ejectedKnown) do
+        if state == "suivi" and not present[name] then
+            journal("DISPARU : "..name.." absent de camp_ZoneSAR, retire hors de DC_UpdateSAR (motif inconnu)")
+            camp.ejectedKnown[name] = "sorti : disparu"
+        end
+    end
+end
+
 -- if not camp_ZoneSAR or camp_ZoneSAR == nil or not camp_ZoneSAR.blue or camp_ZoneSAR.blue == nil  then
 if not camp_ZoneSAR or not camp_ZoneSAR.blue then
 
@@ -507,6 +582,7 @@ if zoneSAR and zoneSAR ~= nil then
                             if pilot[i].name == camp_ZoneSAR[dcs_sideName][zoneName][n].name then
                                  if pilot[i].embarked == true  and  camp_ZoneSAR[dcs_sideName][zoneName][n].status ~= "rescued" then
                                      camp_ZoneSAR[dcs_sideName][zoneName][n].status = "rescued"
+                                     camp_ZoneSAR[dcs_sideName][zoneName][n].reason = "embarque par un helico"
 
                                     if pilot[i].initiatorPilotName then
                                         print("DcUS rescued "..tostring(zoneName).." "..tostring(pilot[i].initiatorPilotName))
@@ -591,6 +667,17 @@ end
 -- 	},
 -- }
 
+--les ejectedPilot marchent : avant le calcul des statuts, qui utilise donc la nouvelle position
+--(protege : un fichier absent ou en erreur ne bloque pas le reste)
+EjectedPilotJournal = journal
+do
+    local walkOk, walkErr = pcall(Include, "DC_EjectedPilotWalk.lua")
+    if not walkOk then
+        journal("MARCHE impossible : "..tostring(walkErr))
+        if AddLog then AddLog("DC_UpdateSAR : marche des pilotes impossible : "..tostring(walkErr)) end
+    end
+end
+
 --selectionne la base la plus proche pour leur porter secours
 --defini si le pilot est capturé ou récupérable
 
@@ -604,38 +691,44 @@ if camp_ZoneSAR and camp_ZoneSAR ~= nil then
 
                 --met à jour la nouvelle structure des ejectedPilot
                 pilot = PatchEjectedPilotStructure(pilot, "updateSAR")
-                local mia_Since
+                local mia_Since = 0
 
                 if pilot.date then
                     mia_Since = SecondsBetween( camp.date, pilot.date) / (24 * 60 * 60)
                 end
 
-                if pilot.status ~= "rescued" and pilot.embarked then
+                --DCE_SAR ecrit parfois "Rescued" : sans cela le pilote reste indefiniment dans la liste
+                if pilot.status == "Rescued" then
                     pilot.status = "rescued"
+                    pilot.reason = pilot.reason or "declare recupere en jeu"
+                end
+
+                local name = tostring(pilot.name)
+                local known = camp.ejectedKnown[name]
+                if known ~= "suivi" then
+                    journal((known and "REVIENT ("..known..") : " or "ENTREE : ")..pilotText(pilot, mia_Since).." statut "..tostring(pilot.status))
+                    camp.ejectedKnown[name] = "suivi"
+                end
+
+                if pilot.embarked then
+                    pilot.status = "rescued"
+                    pilot.reason = pilot.reason or "embarque par un helico"
                 end
                 
-                local lowerName = string.lower(pilot.name)
-                if string.find(lowerName, "pedro") and string.find(lowerName, "damaged") then
-                    -- print("DcUS SAR pilot with damaged  "..tostring(pilot.name).." set to error")
-                    pilot.status = "error"
-                    pilot.reason = "pilot name contains 'damaged' "
-                end
-
-                for baseName, base in pairs(db_airbases) do
-                    if base.side == pilot.sideName and base.x then
-                        -- _affiche(base, "DcUS base ")
-                        -- _affiche(pilot.pos, "pilot.pos ")
-
-                        local distance = math.sqrt(math.pow(pilot.pos.x - base.x, 2) + math.pow(pilot.pos.y - base.y, 2))
-                        if distance < 5000 then
-                            -- print("DcUS SAR pilot on BASE  "..tostring(pilot.name).." set to error")
-                            pilot.status = "error"
-                            pilot.reason = "pilot too close from base "..tostring(baseName).." distance: "..tostring(distance)
+                --pilote pose pres d'une base amie : il rentre par ses propres moyens (POW, dead : on ne touche pas)
+                if pilot.status == "MIA" or pilot.status == "EVAC_possible" then
+                    for baseName, base in pairs(db_airbases) do
+                        if base.side == pilot.sideName and base.x then
+                            local distance = math.sqrt(math.pow(pilot.pos.x - base.x, 2) + math.pow(pilot.pos.y - base.y, 2))
+                            if distance < 5000 then
+                                pilot.status = "rescued"
+                                pilot.reason = "close to friendly base "..tostring(baseName).." distance: "..math.floor(distance)
+                                break
+                            end
                         end
-
                     end
                 end
-                
+
                 --*************************************************************
                 if camp.code_loadout == "NAM" then
 
@@ -644,9 +737,14 @@ if camp_ZoneSAR and camp_ZoneSAR ~= nil then
                         local enemy = DCS_ENI_Side[zoneSideName]
                         pilot.inTheEnemyCamp = checkPointInPoly2({x=pilot.pos.x,y=pilot.pos.y}, boundary[enemy])
 
-                        if not pilot.inTheEnemyCamp and pilot.date.year and pilot.date.month and pilot.date.day then
-                            if mia_Since > 2 then
+                        if (pilot.status == "MIA" or pilot.status == "EVAC_possible")
+                            and not pilot.inTheEnemyCamp and pilot.date.year and pilot.date.month and pilot.date.day then
+                            --camp.time : heure en cours (camp.date.hour n'est mis a jour qu'apres ce script)
+                            local hourNow = math.floor((camp.time or 0) / 3600)
+                            local hoursSince = mia_Since * 24 + hourNow - (pilot.date.hour or 0)
+                            if hoursSince >= namHeuresPiloteRouge then
                                 pilot.status = "rescued"
+                                pilot.reason = "NAM : recupere par ses troupes au sol apres "..hoursSince.." h"
                             end
                         end
 
@@ -677,10 +775,11 @@ if camp_ZoneSAR and camp_ZoneSAR ~= nil then
                         --parse les villes pour déclarer les pilotes ejecté: capturés s'ils sont dans le cercle d'influence 
                         for townName, townData in pairs(town) do
                             local distance = math.sqrt(math.pow(pilot.pos.x - townData.x, 2) + math.pow(pilot.pos.y - townData.y, 2))
-                            if distance < townData.distInfluence then
+                            if distance < townData.distInfluence and (pilot.status == "MIA" or pilot.status == "EVAC_possible") then
                                 -- print("DcUS SAR pilot too close from "..tostring(townName).." "..tostring(pilot.name).." set to POW")
                                 pilot.status = "POW"
-                                pilot.reason = "too close from "..townName
+                                pilot.reason = string.format("capture par la ville de %s (%.1f km, rayon %.0f km)",
+                                    townName, distance / 1000, townData.distInfluence / 1000)
                             end
                         end
 
@@ -692,7 +791,7 @@ if camp_ZoneSAR and camp_ZoneSAR ~= nil then
 
                 if (pilot.status == "MIA" or pilot.status == "EVAC_possible" ) and pilot.sideName == zoneSideName and zoneSideName ~= "neutrals" then
                     -- print("DcUS update Status B ")
-					local redDistance ={500, 3000, 20000, 200000}
+					local redDistance ={500, 1500, 20000, 200000}
                     -- local nbAMI_ENI = {
                     --     neutrals = {},
                     --     red = {},
@@ -756,13 +855,13 @@ if camp_ZoneSAR and camp_ZoneSAR ~= nil then
                     --     },
                     --     red = {
                     --         500 = 0,
-                    --         3000 = 0,
+                    --         1500 = 0,
                     --         20000 = 0,
                     --         200000 = 129
                     --     },
                     --     blue = {
                     --         500 = 0,
-                    --         3000 = 0,
+                    --         1500 = 0,
                     --         20000 = 0,
                     --         200000 = 19
                     --     },
@@ -785,8 +884,31 @@ if camp_ZoneSAR and camp_ZoneSAR ~= nil then
 
                     end
 
-                    if not pilot.dataPOW.POW_nextDayCheck then
-                        pilot.dataPOW.POW_nextDayCheck =  pilot.dataPOW.ejectNbDay + 2
+                    --un pilote qui a marche a pu changer de camp
+                    if pilot.walked and pilot.dataPOW.initChoicePOW and boundary[enemy] and #boundary[enemy] >= 3 then
+                        local inside = checkPointInPoly2({x=pilot.pos.x,y=pilot.pos.y}, boundary[enemy])
+                        if inside ~= (pilot.inTheEnemyCamp == true) then
+                            pilot.inTheEnemyCamp = inside
+                            --pas de capture d'office a l'instant ou il franchit la frontiere
+                            if inside and pilot.dataPOW.PowDayMax and mia_Since >= pilot.dataPOW.PowDayMax then
+                                pilot.dataPOW.PowDayMax = math.floor(mia_Since) + math.random(3, 15)
+                            end
+                            if inside then
+                                pilot.dataPOW.POW_nextDayCheck = pilot.dataPOW.POW_nextDayCheck or pilot.dataPOW.ejectNbDay
+                            end
+                            journal("  FRONTIERE : "..pilotText(pilot, mia_Since))
+
+                            for _, targets in pairs(targetlist or {}) do
+                                for _, target in pairs(targets) do
+                                    if type(target) == "table" and target.name == pilot.name then
+                                        target.inTheEnemyCamp = inside
+                                        if target.priority == 5 or target.priority == 10 then
+                                            target.priority = inside and 5 or 10
+                                        end
+                                    end
+                                end
+                            end
+                        end
                     end
 
                     --cherche s'il est ejecté chez l'ENI
@@ -794,13 +916,16 @@ if camp_ZoneSAR and camp_ZoneSAR ~= nil then
                         pilot.inTheEnemyCamp = checkPointInPoly2({x=pilot.pos.x,y=pilot.pos.y}, boundary[enemy])
                         pilot.dataPOW.initChoicePOW = true
                         pilot.dataPOW.PowDayMax = math.random(3, 15)
+                        pilot.dataPOW.POW_nextDayCheck = pilot.dataPOW.ejectNbDay		-- premier tirage des ce passage
+                        journal("  SUIVI : "..pilotText(pilot, mia_Since)
+                            ..(pilot.inTheEnemyCamp and ", capture d'office apres J+"..pilot.dataPOW.PowDayMax or ", pas de tirage de capture"))
 
                      elseif pilot.dataPOW.initChoicePOW and pilot.inTheEnemyCamp then
 
                         if pilot.dataPOW.PowDayMax and pilot.date.year and pilot.date.month and pilot.date.day then
                             if mia_Since > pilot.dataPOW.PowDayMax then
                                 pilot.status = "POW"
-                                pilot.reason = "set to POW after max days "..tostring(pilot.dataPOW.PowDayMax)
+                                pilot.reason = "capture : duree maximale J+"..tostring(pilot.dataPOW.PowDayMax).." depassee"
                                 -- print("DcUS update Status A10 "..tostring(pilot.name).." set to POW after max days "..tostring(pilot.dataPOW.PowDayMax))
                             end
                         end
@@ -815,10 +940,10 @@ if camp_ZoneSAR and camp_ZoneSAR ~= nil then
                     --  print("DcUS update Status B2 "..tostring(pilot.inTheEnemyCamp).." pilot.dataPOW.ejectNbDay "..tostring(pilot.dataPOW.ejectNbDay).." pilot.dataPOW.POW_nextDayCheck "..tostring(pilot.dataPOW.POW_nextDayCheck) )
 
                     --////////////////////////////************************////////////////////
-                    if pilot.status ~= "POW" and pilot.inTheEnemyCamp and (pilot.dataPOW.ejectNbDay < pilot.dataPOW.POW_nextDayCheck) then
+                    if pilot.status ~= "POW" and pilot.inTheEnemyCamp and (pilot.dataPOW.ejectNbDay >= pilot.dataPOW.POW_nextDayCheck) then
 
-                        --indique de ne pas regarder à chaque generation le random POW, cela fausse les stats
-                        --ne regarde qu'une fois par jour, ou tous les 2 jours ou...
+                        --ce script passe plusieurs fois par debriefing : un seul tirage POW tous les 2 jours,
+                        --sinon le risque de capture est multiplie par le nombre de passages
                         pilot.dataPOW.POW_nextDayCheck = pilot.dataPOW.ejectNbDay + 2
 
                         if nbAMI_ENI[zoneSideName][500] >= 2  then
@@ -831,8 +956,8 @@ if camp_ZoneSAR and camp_ZoneSAR ~= nil then
 							pilot.status = "EVAC_possible"
 						elseif nbAMI_ENI[zoneSideName][1500] < 2  and nbAMI_ENI[enemy][1500] >= 2 then
 							pilot.status = "POW"
-                            pilot.reason = "set to POW 3000m ENI "
-                            -- print("DcUS update Status E "..tostring(pilot.name).." set to POW 3000m ENI")
+                            pilot.reason = "set to POW 1500m ENI "
+                            -- print("DcUS update Status E "..tostring(pilot.name).." set to POW 1500m ENI")
 						elseif nbAMI_ENI[zoneSideName][1500] >= 2  and nbAMI_ENI[enemy][1500] >= 2  then
 							local pourcent = (nbAMI_ENI[zoneSideName][1500] / ( nbAMI_ENI[zoneSideName][1500] + nbAMI_ENI[enemy][1500]))*100
 							local coef = (pilot.dataPOW.ejectNbDay*(-1) + 5) -- plus le nb de jour augmente, plus les chances d etre capturé augmente
@@ -841,8 +966,8 @@ if camp_ZoneSAR and camp_ZoneSAR ~= nil then
 
 							if randomMalChance > pourcent then
 								pilot.status = "POW"
-                                pilot.reason = "set to POW 3000m both sides, randomMalChance > pourcent "..randomMalChance.." > ".. pourcent
-                                -- print("DcUS update Status F "..tostring(pilot.name).." set to POW 3000m both sides")
+                                pilot.reason = "set to POW 1500m both sides, randomMalChance > pourcent "..randomMalChance.." > ".. pourcent
+                                -- print("DcUS update Status F "..tostring(pilot.name).." set to POW 1500m both sides")
 							else
 								pilot.status = "EVAC_possible"
                             end
@@ -877,6 +1002,13 @@ if camp_ZoneSAR and camp_ZoneSAR ~= nil then
                             pilot.status = "EVAC_possible"
 						end
 
+                        journal(string.format("  TIRAGE : %s | amis/ennemis 500 m %d/%d, 1,5 km %d/%d, 20 km %d/%d -> %s%s",
+                            pilotText(pilot, mia_Since),
+                            nbAMI_ENI[zoneSideName][500], nbAMI_ENI[enemy][500],
+                            nbAMI_ENI[zoneSideName][1500], nbAMI_ENI[enemy][1500],
+                            nbAMI_ENI[zoneSideName][20000], nbAMI_ENI[enemy][20000],
+                            pilot.status, pilot.status == "POW" and " ("..tostring(pilot.reason)..")" or ""))
+
                     elseif pilot.status == "POW" then
                         -- print("DcUS update Status H "..tostring(pilot.name).." remains POW")
 
@@ -889,224 +1021,9 @@ if camp_ZoneSAR and camp_ZoneSAR ~= nil then
 
                     --////////////////////////////************************////////////////////
 
-                   if camp.theatre and camp.theatre == "caucasus" then
-                        -- dofile("../../../ScriptsMod."..VersionPackageICM.."/UTIL_Data_circleSAR_Caucasus.lua")
-
-                        IncludeOnce("UTIL_Data_circleSAR_Caucasus.lua")
-
-                        pilot.theatreCercle = true
-
-                        --===========PRINCIPE de CALCUL========================
-                        -- a/ trouver la correlation, un pixel équivaut à combien de metre, chaque map screené est différente
-                        -- b/ trouver le décallage entre l'origine screenMap (0/0 en haut à droite) et l'origine MAP DCS
-
-
-                        -- ////Width: 18869 Height: 10391
-                        -- // axe_X : 18869 pixel (gauche à droite)
-                        -- // axe_Y : 10391 pixel (haut en bas)
-                        -- // 0/0 point origine en haut à droite
-
-                        -- //TODO trouver 2 bases eloigné, dessiner 2 cerles dessus et trouver la distance équivalente sur DCS
-                        -- //426 nm => 788952 metre
-                        -- // 1 pixel = 41.81 metre
-
-
-                        --offset --caucasus
-                        --TODO a faire pour les autres map
-
-
-                        -- ['Vizianii'] = {
-
-                        --     y = 904028.820,
-                        --     x =	-319918.785,
-
-                        --Pixel:
-                        -- local offsett_pix_x = 17640
-                        -- local offsett_pix_y = 8013
-
-                            -- a => b
-                            -- c => d
-                            --
-                            --  904028.820  =>  17640
-                            --  319918.785  =>  8013
-
-                            -- ad = bc
-                            -- a = bc/d
-
-                            -- mis_y => pix_x
-                            -- 904028.820 => 17640           
-                            --           
-                            -- mis_y = (904028.820*pix_x) / 17640
-                            -- mis_y = (ref_DCS_metre_abscissse*pix_x) / ref_pixel_abscissse
-
-
-                            --pour les Ordonnées:
-                            -- -220531 => 5900
-                            -- mis_x => pix_y
-                            -- mis_x = (-220531*pix_y) / 5900
-                            -- mis_x = (-220531*pix_y) / ref_pixel_ordonne
-
-
-                        -- ['Viazami'] = {
-
-                            -- ["y"] = 904028.82022995,
-                            -- ["x"] = -319918.78524314,
-                        --Pixel:
-                        local ref_DCS_metre_abscissse = 904028.820     --  vaziami
-                        local ref_DCS_metre_ordonne = -319918.785      --  vaziami
-
-                        local ref_pixel_abscissse = 17640        --  vaziami    
-                        local ref_pixel_ordonne = 8013        --  vaziami
-
-                        local inSarZone = false
-
-                        --https://www.dcode.fr/recherche-equation-fonction
-                        --exemple avec abcisse entre vaziami et anapa
-                        --          abscissse       ordonne
-                        --  1       17640           904028.820
-                        --  2       3626            242165.401
-                        --  47.2287x+70914
-                        -- a faire pour l'ordonne
-
-
-                        -- circleSAR = {    --  vaziami
-                        --     {   
-                        --         pixel_x = 17640,   
-                        --         pixel_y = 8013,  
-                        --         radius = 20,  
-                        --         ordonne_m =	-319918.785,        x
-                        --         abcisse_m = 904028.820,      y
-                        --     }, 
-                        -- }
-
-
-                        -- circleSAR = {       --  anapa
-                        --     {   
-                        --         pixel_x = 3626,   
-                        --         pixel_y = 1376,  
-                        --         radius = 20, 
-                        --         ordonne_m =	-6450.3910292297,        x
-                        --         abcisse_m = 242165.40114826,      y 
-                        --     }, 
-                        -- }  
-
-                        --     circleSAR = {    --  batumi
-                        --     {   
-                        --         pixel_x = 11587,   
-                        --         pixel_y = 8784,  
-                        --         radius = 20,  
-                        --     }, 
-                        -- }
-
-                        for nCircle, circle in ipairs(circleSAR) do
-
-                            --Pixel axe x : horizontal vers la droite
-                            --Pixel axe y : horizontal vers le bas
-                            --x=0 et y=0, les origines en haut à gauche
-
-                            --mission axe x: vertical vers le haut      (ordonne)
-                            --mission axe y: horizontal vers la droite  (abscissse)
-
-                            -- local mission_x = (ref_DCS_metre_ordonne * circle.pixel_y) / ref_pixel_ordonne     --pas assez precis
-                            local mission_x = 58538.7 - (47.2304 * circle.pixel_y )
-                                                --  58538.7−47.2304x
-
-
-                            -- local mission_y = (ref_DCS_metre_abscissse * circle.pixel_x) / ref_pixel_abscissse    --pas assez precis                 
-                            -- local mission_y = (564387 * circle.pos.x) / offsett_pix_x
-                            local mission_y = (47.2287 * circle.pixel_x) + 70914
-                                                -- 47.2287x+70914
-
-                            local testX = math.abs(pilot.pos.x - mission_x)
-                            local testY =  math.abs(pilot.pos.y - mission_y)
-                            -- print("DcUSAR passe A element x: "..tostring(element.pos.x).." Y: "..tostring(element.pos.y).." ||mission X: "..tostring(mission_x).." Y: "..tostring(mission_y).." ||Delat "..tostring(testX).." Y: "..tostring(testY))
-
-                            if math.abs(pilot.pos.x - mission_x) <= 2000 and math.abs(pilot.pos.y - mission_y) <= 2000 then
-                                -- print("DcUSAR passe B x: "..tostring(mission_x).." Y: "..tostring(mission_y))
-
-                                local result = math.pow ((pilot.pos.x - mission_x), 2) + math.pow((pilot.pos.y - mission_y), 2) <= math.pow((circle.radius * 47.2287), 2)
-                                if result then
-
-                                    --le soldierEjectedPilot est déjà dans une zone SAR possible
-                                    -- on arrete donc de chercher
-                                    pilot.landingPossible = true
-                                    inSarZone = true
-                                    pilot["circle"] = {
-                                        id = nCircle,
-                                        x = circle.pixel_x,
-                                        y = circle.pixel_y,
-                                    }
-                                    break
-
-                                end
-                            end
-                        end
-
-                        -- int testX = 10191;
-                        -- int testY = 5020;
-                        local initElementX2D =  pilot.pos.x
-                        local initElementY2D =  pilot.pos.y
-
-                        local distanceSAR = 9999999
-                        local distanceSelected = 9999999
-                        local selectedCircle = {}
-                        local xy_Selected = {
-                            x = 0,
-                            y = 0,
-                        }
-                        if not inSarZone then
-                            for nCircle, circle in ipairs(circleSAR) do
-
-                                -- local newZone_metre_x = (ref_DCS_metre_ordonne * circle.pixel_y) / ref_pixel_ordonne         --pas assez precis
-                                local newZone_metre_x = 58538.7 - (47.2304 * circle.pixel_y )
-
-
-                                -- local newZone_metre_y = (ref_DCS_metre_abscissse * circle.pixel_x) / ref_pixel_abscissse      --pas assez precis
-                                local newZone_metre_y = (47.2287 * circle.pixel_x) + 70914
-
-                                -- if math.abs(element.pos.x - newZone_metre_x) <= 2000 and math.abs(element.pos.y - newZone_metre_y) <= 2000 then 
-
-                                if math.abs(pilot.pos.x - newZone_metre_x) <= 20000 and math.abs(pilot.pos.y - newZone_metre_y) <= 20000 then
-
-                                    --distance de la nouvelle zone degagé depuis la zone de chute
-                                    local distChuteNewZone = math.sqrt(math.pow(pilot.pos.x - newZone_metre_x, 2) + math.pow(pilot.pos.y - newZone_metre_y, 2))
-
-                                                -- local result = Math.Pow((element.pos.x - circle.pos.x), 2) + Math.Pow((element.pos.y - circle.pos.y), 2) <= Math.Pow((circle.radius * 47.2287), 2)
-                                                -- local distance = math.sqrt(math.pow(element.pos.x - newZone_metre_x, 2) + math.pow(element.pos.y - newZone_metre_y, 2))
-
-                                    if distChuteNewZone < distanceSelected then
-
-                                        --ne se déplace pas en territoire ENI
-                                        local testEnyCamp =  checkPointInPoly2({x=newZone_metre_x,y=newZone_metre_y}, boundary[enemy])
-
-                                        if pilot.inTheEnemyCamp or (not pilot.inTheEnemyCamp and not testEnyCamp) then
-                                            distanceSelected = distChuteNewZone
-
-                                            --pour info, ce n'est pas la position xy mais une reference circle
-                                            xy_Selected.x = circle.pixel_x
-                                            xy_Selected.y = circle.pixel_y
-
-                                            pilot.pos.x = newZone_metre_x + (pilotN * 100)
-                                            pilot.pos.y = newZone_metre_y + (pilotN * 100)
-                                            pilot["circle"] = {
-                                                id = nCircle,
-                                                x = circle.pixel_x,
-                                                y = circle.pixel_y,
-                                            }
-                                        end
-                                    end
-                                end
-                            end
-                        end
-
-                        if distanceSelected < 9999999 then
-                            pilot.landingPossible = true
-                            pilot.inTheEnemyCamp =  checkPointInPoly2({x=pilot.pos.x,y=pilot.pos.y}, boundary[enemy])
-                        end
-                    else
-                        pilot.landingPossible = false
-                        pilot.theatreCercle = false
-                    end
+                    pilot.landingPossible = false		-- DCE_SAR le met a jour en jeu
+                    pilot.theatreCercle = false
+                    pilot.circle = nil					-- reste des anciennes sauvegardes (circleSAR)
 
                     --  print("DcUS update Status Z ")
                 end
@@ -1169,6 +1086,11 @@ if camp_ZoneSAR then
                         print("DcUS remove ejectedPilot from UpdateSAR "..pilot.name.." status: "..tostring(pilot.status).." Reason?: "..tostring(pilot.reason))
                         -- _affiche(pilot, "pilot: ")
                     end
+
+                    local days = daysSince(pilot)
+                    local reason = pilot.reason or (pilot.status == "dead" and "mort signalee par le jeu" or "statut recu sans motif")
+                    journal("SORTIE : "..pilotText(pilot, days).." | "..tostring(pilot.status).." : "..tostring(reason))
+                    camp.ejectedKnown[tostring(pilot.name)] = "sorti : "..tostring(pilot.status)
 
                     -- Suppression du pilote dans camp_ZoneSAR
                     table.remove(zone, pilotN)
@@ -1321,6 +1243,9 @@ if Debug.debug then
 	campFile:write(camp_str)
 	campFile:close()
 end
+
+saveJournal()
+EjectedPilotJournal = nil
 
 
 

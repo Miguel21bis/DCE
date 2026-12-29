@@ -1752,7 +1752,7 @@ if LL_PositionsFileExit and LL_Positions then
 						end
 					end
 					if distMin ~= 9999999 then
-						local azimut = GetHeadingDegre(target, pointNearest)
+						local azimut = GetHeadingDegre(pointNearest, target)
 						target.lat, target.lon = NewPosLatLon(pointNearest.lat, pointNearest.lon, distMin, azimut)
 					end
 				end

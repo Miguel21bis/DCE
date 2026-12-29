@@ -1,4 +1,4 @@
--- DCE_ScanRelief.lua  (version 4)
+-- DCE_ScanRelief.lua  (version 5)
 -- OUTIL DE CREATION DE LA GRILLE DE RELIEF : fabrique DCE_ReliefData_<theatre>_AAAAMMJJ_HHMMSS.lua.
 -- Le fichier lu par DCE_Altitude (en jeu) et par ScriptsMod (generation des missions) reste
 -- DCE_ReliefData_<theatre>.lua : ce scanner NE LE TOUCHE JAMAIS. Pour adopter un scan, copie (ou renomme)
@@ -29,6 +29,8 @@
 --   Une valeur = 2 caracteres hexa = altitude / q, avec q calcule automatiquement (le plus petit q pour que
 --   le point le plus haut du theatre tienne dans 254). 255 (ff) est reserve a "cellule non renseignee" : ce
 --   scanner n'en ecrit jamais, les lecteurs considerent aussi "hors de la grille" comme inconnu.
+--   rowsWater : UN caractere "0".."9" par cellule = nombre de sondages (sur les 9) en eau
+--   (WATER ou SHALLOW_WATER), plafonne a 9.
 --   Ligne i = x (nord) : x0 + i*cell ; colonne j = z (est) : z0 + j*cell.
 --
 -- Zone scannee : rectangle de tous les terrains de la map + MARGIN (ou CFG.BOX si tu le renseignes).
@@ -38,12 +40,12 @@
 
 local CFG = {
 	CELL        = 1000,     -- taille d'une cellule en metres
-	SUB         = 3,        -- sondages par cote et par cellule (3 => 9 appels par cellule)
+	SUB         = 3,        -- sondages par cote et par cellule (3 => 9 points par cellule : hauteur + surface)
 	MARGIN      = 60000,    -- marge autour des terrains quand BOX n'est pas donnee (m)
 	BOX         = nil,      -- zone manuelle : { xMin = ..., xMax = ..., zMin = ..., zMax = ... }
 	OUT_DIR     = nil,      -- nil => Saved Games\DCS\Mods\tech\DCE\ScriptsMod.NG\DATA\
 	BUDGET      = 0.04,     -- secondes de calcul maximum par tranche
-	MAX_SAMPLES = 30000000, -- garde-fou : refuse de partir si la zone demande plus d'appels que ca
+	MAX_SAMPLES = 30000000, -- garde-fou : refuse de partir si la zone demande plus de points que ca
 }
 
 -------------------------------------------------------------------------------------------------------
@@ -154,7 +156,10 @@ DCE_SCANRELIEF_RUNNING = true
 local HEX = {}
 for n = 0, 255 do HEX[n] = string.format("%02x", n) end
 
+local surfWater, surfShallow = land.SurfaceType.WATER, land.SurfaceType.SHALLOW_WATER
+
 local minT, maxT = {}, {}         -- valeurs entieres par ligne : minT[i][k], maxT[i][k] (k = 1..nz)
+local waterT = {}                 -- eau : table des chiffres pendant la ligne, puis une chaine par ligne
 local ci, cj, done = 0, 0, 0
 local gMin, gMax = 1e9, -1e9
 local lastPct = 0
@@ -194,6 +199,7 @@ local function startWrite()
 	f:write("-- " .. fileName .. "  (genere par DCE_ScanRelief.lua, ne pas modifier a la main)\n")
 	f:write(string.format("-- Theatre %s, cellule %d m. Une valeur = 2 car. hexa = altitude / q (m).\n", theatre, cell))
 	f:write("-- rows = hauteur MAX par cellule (arrondie vers le haut) ; rowsMin = hauteur MIN (arrondie vers le bas, negatifs ramenes a 0).\n")
+	f:write("-- rowsWater = 1 car. \"0\"..\"9\" par cellule = nombre de sondages (sur les 9) en eau.\n")
 	f:write("-- ff = cellule non renseignee. Ligne i = x (nord) : x0 + i*cell ; colonne j = z (est) : z0 + j*cell.\n")
 	f:write("if not DCE_ReliefData then DCE_ReliefData = {} end\n")
 	f:write(string.format("DCE_ReliefData[\"%s\"] = {\n", theatre))
@@ -211,26 +217,33 @@ local function step(_, t)
 		if not minT[ci] then
 			minT[ci] = {}
 			maxT[ci] = {}
+			waterT[ci] = {}
 		end
-		local rowMin, rowMax = minT[ci], maxT[ci]
+		local rowMin, rowMax, rowWater = minT[ci], maxT[ci], waterT[ci]
 		local bx = x0 + ci * cell
 
 		while cj < nz do
 			local bz = z0 + cj * cell
 			local mn, mx = 1e9, -1e9
+			local nWater = 0
 
 			for a = 0, sub - 1 do
 				local px = bx + (a + 0.5) * sp
 				for b = 0, sub - 1 do
-					local h = land.getHeight({ x = px, y = bz + (b + 0.5) * sp })
+					local pt = { x = px, y = bz + (b + 0.5) * sp }   -- y = z (est)
+					local h = land.getHeight(pt)
 					if h < mn then mn = h end
 					if h > mx then mx = h end
+					local surf = land.getSurfaceType(pt)
+					if surf == surfWater or surf == surfShallow then nWater = nWater + 1 end
 				end
 			end
 
 			local vMin, vMax = math.floor(mn), math.ceil(mx)
 			rowMin[cj + 1] = vMin
 			rowMax[cj + 1] = vMax
+			if nWater > 9 then nWater = 9 end
+			rowWater[cj + 1] = nWater
 			if vMin < gMin then gMin = vMin end
 			if vMax > gMax then gMax = vMax end
 			cj = cj + 1
@@ -253,6 +266,7 @@ local function step(_, t)
 			end
 		end
 
+		waterT[ci] = table.concat(rowWater)   -- une chaine prend bien moins de memoire qu'une table
 		cj = 0
 		ci = ci + 1
 	end
@@ -269,15 +283,28 @@ local function step(_, t)
 				wr.f:write("},\nrowsMin = {\n")
 				wr.phase = "rowsMin"
 				wr.i = 0
+			elseif wr.phase == "rowsMin" then
+				wr.f:write("},\nrowsWater = {\n")
+				wr.phase = "rowsWater"
+				wr.i = 0
 			else
 				wr.f:write("},\n}\n")
 				wr.f:close()
 				wr.phase = "fin"
 			end
 		else
-			local vals = (wr.phase == "rows") and maxT[wr.i] or minT[wr.i]
-			wr.f:write(string.format("[%d] = \"%s\",\n", wr.i, encodeRow(vals, wr.phase == "rows")))
-			if wr.phase == "rows" then maxT[wr.i] = nil else minT[wr.i] = nil end -- libere la memoire
+			local txt
+			if wr.phase == "rows" then
+				txt = encodeRow(maxT[wr.i], true)
+				maxT[wr.i] = nil   -- libere la memoire
+			elseif wr.phase == "rowsMin" then
+				txt = encodeRow(minT[wr.i], false)
+				minT[wr.i] = nil
+			else
+				txt = waterT[wr.i]
+				waterT[wr.i] = nil
+			end
+			wr.f:write(string.format("[%d] = \"%s\",\n", wr.i, txt))
 			wr.i = wr.i + 1
 			if os.clock() - c0 > CFG.BUDGET then
 				return t + 0.01

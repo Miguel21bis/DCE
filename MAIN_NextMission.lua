@@ -1701,6 +1701,7 @@ local campL = {
 	BaseAirStart = camp.BaseAirStart,
 	Aircraft_Carriers = Aircraft_Carriers,
 	AAA_Barrage = AAA_Barrage,
+	AAA_Zones = AaaZonesForMission(),	--zones aaa de camp_zones pour AAA_barrage.lua
 	MsgForPlayerInMsn = MsgForPlayerInMsn,
 	wargame_convoys = WG_ConvoysData or nil,	--convois logistiques wargame pour cette mission (nil si absent/non activé)
 	wargame_airlift = WG_AirliftData or nil,	--logistique aerienne wargame (zones, vols IA, charges) pour cette mission
@@ -1710,8 +1711,9 @@ local campL = {
 	-- camp.missionHistory[camp.mission] = camp.date
 }
 
---infos des vols pour DCE_InGame : campL.groupInfo[nom du groupe] = { task, pack, planeGuard }
+--infos des vols pour DCE_InGame : campL.groupInfo[nom du groupe] = { task, pack, target, planeGuard }
 --le nom du groupe est cosmetique : en jeu, c'est cette table qui donne la tache et le n° de pack (propre a chaque camp)
+--target = nom de la cible du vol, lu par DEBRIEF_StatsEvaluation (DC_Final_steps retire DCE_targetName des groupes)
 do
 	local flightByName = {}
 	for _, packs in pairs(ATO or {}) do
@@ -1720,7 +1722,7 @@ do
 				if type(flights) == "table" then
 					for _, flight in pairs(flights) do
 						if type(flight) == "table" and flight.groupName then
-							flightByName[flight.groupName] = { task = flight.task, pack = packN }
+							flightByName[flight.groupName] = { task = flight.task, pack = packN, target = flight.target_name }
 						end
 					end
 				end
@@ -1737,7 +1739,7 @@ do
 					local flightName = string.gsub(group.name, "^Recovery ", "")
 					local info = flightByName[flightName]
 					if info then
-						campL.groupInfo[group.name] = { task = info.task, pack = info.pack, planeGuard = group.DCE_planeGuard }
+						campL.groupInfo[group.name] = { task = info.task, pack = info.pack, target = info.target, planeGuard = group.DCE_planeGuard }
 					end
 				end
 			end

@@ -661,6 +661,12 @@ local function LossZoneCleanup()
 end
 
 --evaluate log events
+--nom de la cible d'un vol : campL.groupInfo (rempli par MAIN_NextMission) ; nil si inconnu
+local function flightTargetName(group)
+	local info = campL and campL.groupInfo and campL.groupInfo[group.name]
+	return (info and info.target) or group.DCE_targetName
+end
+
 for e = 1, #events do
 
 	local initiator = events[e].initiator or "nil"
@@ -886,13 +892,13 @@ for e = 1, #events do
 										
 										if events[e].targetMissionID and group.units[n].unitId == tonumber(events[e].targetMissionID) then
 											task = group.task
-											targetName = group.DCE_targetName
+											targetName = flightTargetName(group)
 											lostType = group.units[n].type
 											tagbreak = true
 											break
 										elseif events[e].target and group.units[n].name == events[e].target then
 											task = group.task
-											targetName = group.DCE_targetName
+											targetName = flightTargetName(group)
 											lostType = group.units[n].type
 											tagbreak = true
 											break
@@ -909,9 +915,8 @@ for e = 1, #events do
 				if tagbreak then break end
 			end
 
-			if targetName == nil then
-				targetName = "test"
-			 end
+			--cible inconnue (vol hors ATO) : la perte compte quand meme pour le type d'avion (newTaskRequest)
+			if not targetName then targetName = "" end
 
 			if tagbreak == false then
 				print()
@@ -1832,7 +1837,11 @@ if camp.statLost then
 						--newTaskPerTarget
 						--ajoute des TASK lié aux Target visé,
 
-						if LostTasks.nbKillerIsPlane >= 4 or (LostTasks.nbKillerIsPlane >= 2 and LostTaskName == "Transport" )  then
+						--sans nom de cible ("test" = anciennes sauvegardes), rien a ajouter par cible
+						if targetName == "" or targetName == "test" then
+							--rien
+
+						elseif LostTasks.nbKillerIsPlane >= 4 or (LostTasks.nbKillerIsPlane >= 2 and LostTaskName == "Transport" )  then
 							if not camp.newTaskPerTarget then camp.newTaskPerTarget = {} end
 							if not camp.newTaskPerTarget[targetName] then camp.newTaskPerTarget[targetName] = {} end
 							if not camp.newTaskPerTarget[targetName]["tasks"] then
@@ -1927,6 +1936,15 @@ if camp.newTaskRequest then
 					end
 				end
 			end
+		end
+	end
+end
+
+--meme regle pour les taches liees a une cible ; retire aussi les fausses cibles des anciennes sauvegardes
+if camp.newTaskPerTarget then
+	for targetName, data in pairs(camp.newTaskPerTarget) do
+		if targetName == "" or targetName == "test" or (data.lastNumMission or 0) + 4 < camp.mission then
+			camp.newTaskPerTarget[targetName] = nil
 		end
 	end
 end
