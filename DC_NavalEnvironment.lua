@@ -2,7 +2,7 @@
 --Initiated by MAIN_NextMission.lua
 ------------------------------------------------------------------------------------------------------- 
 if not versionDCE then versionDCE = {} end
-versionDCE["DC_NavalEnvironment.lua"] = "1.12.36"
+versionDCE["DC_NavalEnvironment.lua"] = "1.12.37"
 ------------------------------------------------------------------------------------------------------- 
 
 if Debug.debug then
@@ -121,13 +121,34 @@ function ShipGroupMovement(groupName, wpTable, cruiseSpeed, patrolSpeed, startTi
         end
     end
 
-    -- 3. Mélange (Shuffle)
-    local shuffled = {}
-    for i = 1, #poly do
-        local pos = math.random(1, #shuffled + 1)
-        table.insert(shuffled, pos, poly[i])
+    -- 3. Ordre des points
+    if #poly >= 3 then
+        --tri par angle autour du centre : les cotes du polygone ne se croisent pas
+        local cx, cy = 0, 0
+        for i = 1, #poly do
+            cx = cx + poly[i].x
+            cy = cy + poly[i].y
+        end
+        cx = cx / #poly
+        cy = cy / #poly
+
+        table.sort(poly, function(a, b)
+            local angleA = math.atan2(a.y - cy, a.x - cx)
+            local angleB = math.atan2(b.y - cy, b.x - cx)
+            if angleA ~= angleB then return angleA < angleB end
+            --meme angle : le plus proche du centre d'abord
+            return (a.x - cx)^2 + (a.y - cy)^2 < (b.x - cx)^2 + (b.y - cy)^2
+        end)
+    else
+        --1 ou 2 points : point de depart au hasard
+        local shuffled = {}
+        for i = 1, #poly do
+            local pos = math.random(1, #shuffled + 1)
+            table.insert(shuffled, pos, poly[i])
+        end
+        poly = shuffled
     end
-    poly = shuffled
+
 
 	local maxLoop = 20																		--Maximum Loop to maximizes the distance between two ship turns (recommended : 2)
 	--search for ship group
