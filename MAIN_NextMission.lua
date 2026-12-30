@@ -1650,6 +1650,9 @@ if WG_AirliftData and mission.triggers and mission.triggers.zones then
 end
 
 --création d'un camp pour camp_status InGame nettement plus leger
+--zones aaa de camp_zones : gardees dans camp pour la carte de debrief (DEBRIEF_ExportMap)
+camp.AAA_Zones = AaaZonesForMission()
+
 local campL = {
 
 	debug = Debug.debug,
@@ -1701,7 +1704,7 @@ local campL = {
 	BaseAirStart = camp.BaseAirStart,
 	Aircraft_Carriers = Aircraft_Carriers,
 	AAA_Barrage = AAA_Barrage,
-	AAA_Zones = AaaZonesForMission(),	--zones aaa de camp_zones pour AAA_barrage.lua
+	AAA_Zones = camp.AAA_Zones,		--zones aaa de camp_zones pour AAA_barrage.lua
 	MsgForPlayerInMsn = MsgForPlayerInMsn,
 	wargame_convoys = WG_ConvoysData or nil,	--convois logistiques wargame pour cette mission (nil si absent/non activé)
 	wargame_airlift = WG_AirliftData or nil,	--logistique aerienne wargame (zones, vols IA, charges) pour cette mission

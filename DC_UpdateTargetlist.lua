@@ -930,28 +930,47 @@ for sideName, targets in pairs(targetlist) do													--Iterate through all 
 
 			if Refpoint then																--global Refpoint is not available when UpdateTargelist is called by DEBRIEF_Master. In this case updating the target coordinates can be ignored as this is not needed for Debriefing.
 
+				--pattern de camp_zones : efface puis relu a chaque passe
+				target.patternAxis = nil
+				target.patternLength = nil
+
 				if type(target.refpoint) == "table" then									--multiple refpoints
 					target.MultiPoints = {}
 					for n = 1, #target.refpoint do
-						target.MultiPoints[n] = {}
-						target.MultiPoints[n].x = Refpoint[target.refpoint[n]].x			--get x-coordinate
-						target.MultiPoints[n].y = Refpoint[target.refpoint[n]].y			--get y-coordinate
+						local point = Refpoint[target.refpoint[n]]
+						if point then
+							table.insert(target.MultiPoints, { x = point.x, y = point.y })
+						else
+							AddLog("DC_UT : zone |"..tostring(target.refpoint[n]).."| introuvable (targetlist |"..tostring(target.titleName).."|)")
+						end
 					end
-					target.x = target.MultiPoints[1].x										--for targets with multiple points use first point as target coordinates (proforma only, not needed for tasks with multiple points)
-					target.y = target.MultiPoints[1].y
+					if target.MultiPoints[1] then
+						target.x = target.MultiPoints[1].x									--for targets with multiple points use first point as target coordinates (proforma only, not needed for tasks with multiple points)
+						target.y = target.MultiPoints[1].y
+					else
+						target.MultiPoints = nil
+					end
 				else																		--only a single refoint
 					if not Refpoint[target.refpoint] then
-						-- print("DCE does not find the name of this reference (of targetlist) in the fields of baseMission.miz "..tostring(target.refpoint))
-						AddLog("DCE does not find the name of this reference (of targetlist) in the fields of baseMission.miz "..tostring(target.refpoint))
-
+						AddLog("DCE does not find the name of this reference (of targetlist) in camp_zones.lua or baseMission.miz "..tostring(target.refpoint))
 					else
+						target.x = Refpoint[target.refpoint].x								--get x-coordinate
+						target.y = Refpoint[target.refpoint].y								--get y-coordinate
 
-						target.x = Refpoint[target.refpoint].x									--get x-coordinate
-						target.y = Refpoint[target.refpoint].y									--get y-coordinate
+						local zone = RefpointZone and RefpointZone[target.refpoint]
+						if zone and zone.shape == "pattern" then							--hippodrome : axe et longueur
+							target.patternAxis = zone.axis
+							target.patternLength = zone.length
+						elseif zone and zone.shape == "line" then							--ligne : une suite de points
+							target.MultiPoints = {}
+							for n = 1, #zone.points do
+								target.MultiPoints[n] = { x = zone.points[n].x, y = zone.points[n].y }
+							end
+						end
 					end
 				end
 				if target.x == nil or target.y == nil then
-					checkBug3(" Error_01: Refpoint '" .. target.refpoint .. "' of target '" .. target.name .. "' not found!")
+					checkBug3(" Error_01: Refpoint '" .. tostring(target.refpoint) .. "' of target '" .. tostring(target.name) .. "' not found!")
 				end
 			end
 		end
@@ -1914,6 +1933,11 @@ if mission and mission.triggers and mission.triggers.zones then
 	for zoneN, zone in pairs(mission.triggers.zones) do
 		AddPosIfUnknown(zone.x, zone.y)
 	end
+end
+
+-- 6) centres des zones de camp_zones
+for name, zone in pairs(CampZones or {}) do
+	AddPosIfUnknown(zone.x, zone.y)
 end
 
 do

@@ -24,7 +24,7 @@ local journalWalk = true		-- ecriture des journaux (la marche a lieu dans les de
 
 -- reglages
 local CELL = 1000				-- taille d'une case (m)
-local RAYON = 40				-- demi-largeur de la grille (cases) : 40 km autour du pilote
+local RAYON = 80				-- demi-largeur de la grille (cases) : 80 km autour du pilote
 local KM_PAR_JOUR = 24			-- 3 km/h pendant 8 h
 local KM_ZONE_ENNEMIE = 12		-- par jour en zone ennemie (deplacement prudent)
 local DIST_BASE = 5000			-- a moins de 5 km d'une base amie : pilote recupere
@@ -35,11 +35,15 @@ local MAP_NAME = "EjectedPilotWalk_Map_"
 local ECART_ANNONCE_MAX = 2000	-- m : ecart maximum entre position annoncee et position reelle
 local JOURS_RATTRAPAGE = 10		-- maximum de jours recalcules d'un coup
 
--- menaces : rayon (m) et poids
-local THREAT_VEHICLE = { rayon = 4000, poids = 6 }
-local THREAT_STATIC = { rayon = 1500, poids = 2 }
-local THREAT_BASE = { rayon = 8000, poids = 8 }
-local THREAT_TARGET = { rayon = 4000, poids = 4 }
+-- menaces : interdit = rayon infranchissable (m) ; rayon et poids = couronne de repulsion
+-- franchissable = peut etre force (au plus faible) quand le pilote est encercle
+local THREAT_VEHICLE = { interdit = 2000, rayon = 4000, poids = 6, franchissable = true }
+local THREAT_STATIC = { interdit = 1000, rayon = 1500, poids = 2, franchissable = true }
+local THREAT_TARGET = { interdit = 2000, rayon = 4000, poids = 4, franchissable = true }
+local THREAT_BASE = { interdit = 10000, rayon = 10000, poids = 0 }
+local THREAT_FARP = { interdit = 5000, rayon = 5000, poids = 0 }
+local VILLE_COURONNE = 10000	-- m autour de la surface d'une ville qui capture
+local VILLE_POIDS = 8
 
 local logLines = {}
 
@@ -68,6 +72,7 @@ local function saveLog()
 	if f then
 		f:write(table.concat(logLines, "\n") .. "\n")
 		f:close()
+		logLines = {}			-- un 2e appel (controle avant generation) n'ecrit que les nouvelles lignes
 	else
 		print("EjectedPilotWalk : impossible d'ecrire " .. path)
 	end
@@ -130,10 +135,19 @@ local function groupAlive(group)
 	return false
 end
 
-local function addPoint(list, x, y, kind)
+local function addPoint(list, x, y, kind, units)
 	if x and y then
-		list[#list + 1] = { x = x, y = y, rayon = kind.rayon, poids = kind.poids }
+		list[#list + 1] = { x = x, y = y, interdit = kind.interdit, rayon = kind.rayon, poids = kind.poids,
+			franchissable = kind.franchissable, units = units or 1 }
 	end
+end
+
+local function aliveCount(units)
+	local n = 0
+	for _, unit in pairs(units or {}) do
+		if not unit.dead then n = n + 1 end
+	end
+	return n
 end
 
 -- groupes au sol d'un camp (les soldats "pilote ejecte" ne comptent pas)
@@ -143,11 +157,84 @@ local function addGroundGroups(list, sideName)
 			local kind = (cat == "vehicle") and THREAT_VEHICLE or THREAT_STATIC
 			for _, group in pairs(country[cat] and country[cat].group or {}) do
 				if not string.find(tostring(group.name), "_Pilot_", 1, true) and groupAlive(group) then
-					addPoint(list, group.x, group.y, kind)
+					addPoint(list, group.x, group.y, kind, aliveCount(group.units))
 				end
 			end
 		end
 	end
+end
+
+local function distSegment(x, y, a, b)
+	local dx, dy = b.x - a.x, b.y - a.y
+	local len = dx * dx + dy * dy
+	local t = 0
+	if len > 0 then t = math.max(0, math.min(1, ((x - a.x) * dx + (y - a.y) * dy) / len)) end
+	return dist2d(x, y, a.x + t * dx, a.y + t * dy)
+end
+
+-- distance a la surface d'une zone city de camp_zones (0 = dedans)
+local function zoneDistance(zone, x, y)
+	if IsInCampZone(zone, x, y) then return 0 end
+	local shape = zone.shape
+	local d
+	if shape == "circle" then
+		d = dist2d(x, y, zone.x, zone.y) - zone.radius
+	elseif shape == "oval" then
+		d = dist2d(x, y, zone.x, zone.y) - math.max(zone.radius, zone.radius2)		-- approche
+	elseif shape == "polygon" or shape == "line" then
+		d = math.huge
+		local first = (shape == "polygon") and 1 or 2
+		for i = first, #zone.points do
+			d = math.min(d, distSegment(x, y, zone.points[i == 1 and #zone.points or i - 1], zone.points[i]))
+		end
+	elseif shape == "pattern" then
+		local s1, s2 = CampZoneStations(zone)
+		d = distSegment(x, y, s1, s2)
+	else
+		d = dist2d(x, y, zone.x, zone.y)
+	end
+	return math.max(1, d)
+end
+
+-- villes qui capturent ce camp : celles de camp_zones, sinon la table NAM de DC_UpdateSAR
+-- { name, x, y, reach = rayon du cercle qui l'englobe, distance(x, y) }
+local function buildCities(sideName)
+	local cities = {}
+	if HasCityZones and HasCityZones() then
+		for name, zone in pairs(CampZones) do
+			if zone.type == "city" and zone.side ~= sideName then
+				local reach = 100
+				if zone.shape == "circle" then
+					reach = zone.radius
+				elseif zone.shape == "oval" then
+					reach = math.max(zone.radius, zone.radius2)
+				elseif zone.shape == "pattern" then
+					reach = zone.length / 2 + 100
+				elseif zone.shape == "polygon" or zone.shape == "line" then
+					for _, p in ipairs(zone.points) do reach = math.max(reach, dist2d(p.x, p.y, zone.x, zone.y)) end
+				end
+				cities[#cities + 1] = { name = name, x = zone.x, y = zone.y, reach = reach,
+					distance = function(x, y) return zoneDistance(zone, x, y) end }
+			end
+		end
+	elseif sideName == "blue" and camp.code_loadout == "NAM" then
+		for name, town in pairs(EjectedPilotTowns or {}) do
+			cities[#cities + 1] = { name = name, x = town.x, y = town.y, reach = town.distInfluence,
+				distance = function(x, y)
+					local d = dist2d(x, y, town.x, town.y)
+					if d < town.distInfluence then return 0 end
+					return math.max(1, d - town.distInfluence)
+				end }
+		end
+	end
+	return cities
+end
+
+local function cityAt(cities, x, y)
+	for n = 1, #cities do
+		if cities[n].distance(x, y) == 0 then return cities[n].name end
+	end
+	return nil
 end
 
 local function buildLists(sideName)
@@ -158,21 +245,22 @@ local function buildLists(sideName)
 	addGroundGroups(friendUnits, sideName)
 
 	for _, base in pairs(db_airbases) do
-		if base.x and base.side == enemy then
-			addPoint(threats, base.x, base.y, THREAT_BASE)
+		local kind = (base.helipadId or base.unitname) and THREAT_FARP or THREAT_BASE
+		if base.x and base.side == enemy and not base.inactive then
+			addPoint(threats, base.x, base.y, kind)
 		elseif base.x and base.side == sideName then
-			addPoint(friendBases, base.x, base.y, THREAT_BASE)
+			addPoint(friendBases, base.x, base.y, kind)
 		end
 	end
 
 	-- targetlist[camp] = cibles attaquees par ce camp, donc chez l'ennemi
 	for _, target in pairs(targetlist and targetlist[sideName] or {}) do
 		if type(target) == "table" and target.task == "Strike" and not target.inactive then
-			addPoint(threats, target.x, target.y, THREAT_TARGET)
+			addPoint(threats, target.x, target.y, THREAT_TARGET, math.max(1, aliveCount(target.elements)))
 		end
 	end
 
-	return threats, friendBases, friendUnits
+	return threats, friendBases, friendUnits, buildCities(sideName)
 end
 
 -- menace en un point (meme calcul que la grille)
@@ -307,22 +395,44 @@ local function computeWalk(pilot, lists, ceiling, water, kmMax)
 	local width = 2 * RAYON + 1
 	local px, py = pilot.pos.x, pilot.pos.y
 
-	-- 1) cout des menaces sur chaque case
-	local threat = {}
-	for n = 1, #lists.threats do
-		local t = lists.threats[n]
-		local ci = math.floor((t.x - px) / CELL + 0.5)
-		local cj = math.floor((t.y - py) / CELL + 0.5)
-		local r = math.ceil(t.rayon / CELL)
+	-- appelle fn(idx, x, y) pour chaque case de la grille a moins de "reach" du point
+	local function around(x, y, reach, fn)
+		local ci = math.floor((x - px) / CELL + 0.5)
+		local cj = math.floor((y - py) / CELL + 0.5)
+		local r = math.ceil(reach / CELL)
 		for i = math.max(-RAYON, ci - r), math.min(RAYON, ci + r) do
 			for j = math.max(-RAYON, cj - r), math.min(RAYON, cj + r) do
-				local d = dist2d(px + i * CELL, py + j * CELL, t.x, t.y)
-				if d < t.rayon then
-					local idx = (i + RAYON) * width + j + RAYON + 1
-					threat[idx] = math.min(30, (threat[idx] or 0) + t.poids * (1 - d / t.rayon))
-				end
+				fn((i + RAYON) * width + j + RAYON + 1, px + i * CELL, py + j * CELL)
 			end
 		end
+	end
+
+	-- 1) menaces : cout de repulsion (threat), coeurs interdits (core), surface des villes (town)
+	local threat, core, town = {}, {}, {}
+	for n = 1, #lists.threats do
+		local t = lists.threats[n]
+		around(t.x, t.y, t.rayon, function(idx, x, y)
+			local d = dist2d(x, y, t.x, t.y)
+			if t.poids > 0 and d < t.rayon then
+				threat[idx] = math.min(30, (threat[idx] or 0) + t.poids * (1 - d / t.rayon))
+			end
+			if d < t.interdit then
+				local list = core[idx]
+				if not list then list = {}; core[idx] = list end
+				list[#list + 1] = t
+			end
+		end)
+	end
+	for n = 1, #lists.cities do
+		local c = lists.cities[n]
+		around(c.x, c.y, c.reach + VILLE_COURONNE, function(idx, x, y)
+			local d = c.distance(x, y)
+			if d == 0 then
+				town[idx] = true
+			elseif d < VILLE_COURONNE then
+				threat[idx] = math.min(30, (threat[idx] or 0) + VILLE_POIDS * (1 - d / VILLE_COURONNE))
+			end
+		end)
 	end
 
 	-- 2) terrain, lu seulement pour les cases visitees
@@ -335,43 +445,72 @@ local function computeWalk(pilot, lists, ceiling, water, kmMax)
 		return altCache[idx], wetCache[idx], blockCache[idx]
 	end
 
+	-- cout du passage d'une case a sa voisine, nil si interdit
+	-- dans un coeur ou l'on est deja, on peut seulement s'eloigner de son centre
+	local function passage(i, j, ni, nj, nidx, force)
+		if town[nidx] then return nil end
+		local list = core[nidx]
+		if not list then return 0 end
+		local x, y, nx, ny = px + i * CELL, py + j * CELL, px + ni * CELL, py + nj * CELL
+		local extra = 0
+		for n = 1, #list do
+			local t = list[n]
+			local d, nd = dist2d(x, y, t.x, t.y), dist2d(nx, ny, t.x, t.y)
+			if d >= t.interdit then
+				if not (force and t.franchissable) then return nil end
+				extra = extra + 100000 * t.units		-- le moins d'unites possible passe avant la distance
+			elseif nd <= d then
+				if not (force and t.franchissable) then return nil end
+				extra = extra + 10
+			end
+		end
+		return extra
+	end
+
 	-- 3) chemin le moins couteux depuis la position du pilote (Dijkstra)
 	local start = RAYON * width + RAYON + 1
-	local cost, from, done, visited = { [start] = 0 }, {}, {}, {}
-	local heap = {}
-	heapPush(heap, 0, start)
+	local function search(force)
+		local cost, from, done, visited, refused = { [start] = 0 }, {}, {}, {}, false
+		local heap = {}
+		heapPush(heap, 0, start)
 
-	while #heap > 0 do
-		local c, idx = heapPop(heap)
-		if not done[idx] then
-			done[idx] = true
-			visited[#visited + 1] = idx
-			local i = math.floor((idx - 1) / width) - RAYON
-			local j = (idx - 1) % width - RAYON
-			local alt = readCell(idx, i, j)
+		while #heap > 0 do
+			local c, idx = heapPop(heap)
+			if not done[idx] then
+				done[idx] = true
+				visited[#visited + 1] = idx
+				local i = math.floor((idx - 1) / width) - RAYON
+				local j = (idx - 1) % width - RAYON
+				local alt = readCell(idx, i, j)
 
-			for di = -1, 1 do
-				for dj = -1, 1 do
-					local ni, nj = i + di, j + dj
-					if (di ~= 0 or dj ~= 0) and math.abs(ni) <= RAYON and math.abs(nj) <= RAYON then
-						local nidx = (ni + RAYON) * width + nj + RAYON + 1
-						if not done[nidx] then
-							local nalt, wet, blocked = readCell(nidx, ni, nj)
-							if not blocked then
-								local len = (di ~= 0 and dj ~= 0) and 1.414 or 1
-								local move = len * (1 + ((threat[idx] or 0) + (threat[nidx] or 0)) / 2 + wet * 1.5)
-								if alt and nalt then
-									if nalt > alt then
-										move = move + (nalt - alt) / 100		-- monter coute cher
-									else
-										move = move + (alt - nalt) / 300
-									end
+				for di = -1, 1 do
+					for dj = -1, 1 do
+						local ni, nj = i + di, j + dj
+						if (di ~= 0 or dj ~= 0) and math.abs(ni) <= RAYON and math.abs(nj) <= RAYON then
+							local nidx = (ni + RAYON) * width + nj + RAYON + 1
+							if not done[nidx] then
+								local nalt, wet, blocked = readCell(nidx, ni, nj)
+								local extra = nil
+								if not blocked then
+									extra = passage(i, j, ni, nj, nidx, force)
+									if not extra then refused = true end
 								end
-								local nc = c + move
-								if not cost[nidx] or nc < cost[nidx] then
-									cost[nidx] = nc
-									from[nidx] = idx
-									heapPush(heap, nc, nidx)
+								if extra then
+									local len = (di ~= 0 and dj ~= 0) and 1.414 or 1
+									local move = len * (1 + ((threat[idx] or 0) + (threat[nidx] or 0)) / 2 + wet * 1.5) + extra
+									if alt and nalt then
+										if nalt > alt then
+											move = move + (nalt - alt) / 100		-- monter coute cher
+										else
+											move = move + (alt - nalt) / 300
+										end
+									end
+									local nc = c + move
+									if not cost[nidx] or nc < cost[nidx] then
+										cost[nidx] = nc
+										from[nidx] = idx
+										heapPush(heap, nc, nidx)
+									end
 								end
 							end
 						end
@@ -379,19 +518,52 @@ local function computeWalk(pilot, lists, ceiling, water, kmMax)
 				end
 			end
 		end
+		return cost, from, visited, refused
+	end
+
+	local function cellXY(idx)
+		return px + (math.floor((idx - 1) / width) - RAYON) * CELL, py + ((idx - 1) % width - RAYON) * CELL
+	end
+
+	-- sorties : bord de la grille ou abord d'une base amie
+	local function exits(visited)
+		local list = {}
+		for n = 1, #visited do
+			local idx = visited[n]
+			local i = math.floor((idx - 1) / width) - RAYON
+			local j = (idx - 1) % width - RAYON
+			local x, y = cellXY(idx)
+			if math.abs(i) == RAYON or math.abs(j) == RAYON or nearest(lists.friendBases, x, y) < DIST_BASE then
+				list[#list + 1] = idx
+			end
+		end
+		return list
+	end
+
+	local cost, from, visited, refused = search(false)
+	local candidates, forced, trapped = visited, false, false
+	if refused and #exits(visited) == 0 then
+		-- encercle : passage force par le plus faible, sinon on reste sur place
+		local fCost, fFrom, fVisited = search(true)
+		local out = exits(fVisited)
+		if #out > 0 then
+			cost, from, candidates, forced = fCost, fFrom, out, true
+		else
+			candidates, trapped = { start }, true
+		end
 	end
 
 	-- 4) choix de la destination
 	local friendBorder = getBorder(pilot.sideName)
 	local friends = (#lists.friendBases > 0) and lists.friendBases or lists.friendUnits
+	readCell(start, 0, 0)
 	local startAlt = altCache[start]
 	local tooHigh = ceiling and startAlt and startAlt >= ceiling
 
 	local bestScore, bestIdx = math.huge, start
-	for n = 1, #visited do
-		local idx = visited[n]
-		local x = px + (math.floor((idx - 1) / width) - RAYON) * CELL
-		local y = py + ((idx - 1) % width - RAYON) * CELL
+	for n = 1, #candidates do
+		local idx = candidates[n]
+		local x, y = cellXY(idx)
 
 		-- distance a la base (ou a l'element) ami, plus la distance a la frontiere tant qu'on est dehors.
 		-- La valeur doit rester continue au passage de la frontiere, sinon le pilote s'arrete juste avant.
@@ -423,8 +595,7 @@ local function computeWalk(pilot, lists, ceiling, water, kmMax)
 	local prevX, prevY = px, py
 	for n = 1, #path do
 		local idx = path[n]
-		local x = px + (math.floor((idx - 1) / width) - RAYON) * CELL
-		local y = py + ((idx - 1) % width - RAYON) * CELL
+		local x, y = cellXY(idx)
 		local step = dist2d(prevX, prevY, x, y) / 1000
 		if km + step > kmMax then break end
 		km = km + step
@@ -434,6 +605,28 @@ local function computeWalk(pilot, lists, ceiling, water, kmMax)
 		if nearest(lists.friendBases, x, y) < DIST_BASE then break end
 	end
 
+	-- passage force : la journee ne se termine pas au milieu d'un coeur interdit
+	if forced and core[path[reached]] then
+		local last = reached
+		while last > 1 and core[path[last]] do last = last - 1 end
+		if last > 1 then
+			while reached > last do
+				local p = table.remove(points)
+				local q = points[#points]
+				km = km - dist2d(p.x, p.y, q.x, q.y) / 1000
+				reached = reached - 1
+			end
+		else
+			while reached < #path and core[path[reached]] do		-- on finit la traversee
+				reached = reached + 1
+				local x, y = cellXY(path[reached])
+				km = km + dist2d(prevX, prevY, x, y) / 1000
+				prevX, prevY = x, y
+				points[#points + 1] = { x = x, y = y, alt = altCache[path[reached]], threat = threat[path[reached]] or 0 }
+			end
+		end
+	end
+
 	return {
 		points = points,
 		km = km,
@@ -441,6 +634,9 @@ local function computeWalk(pilot, lists, ceiling, water, kmMax)
 		tooHigh = tooHigh,
 		destAlt = altCache[bestIdx],
 		nbCells = #visited,
+		forced = forced,
+		trapped = trapped,
+		unitsCrossed = forced and math.floor(cost[bestIdx] / 100000) or 0,
 	}
 end
 
@@ -516,6 +712,11 @@ local function walkOneDay(sideName, x, y, lists, ceiling, water)
 	end
 	local point = { x = last.x, y = last.y, alt = last.alt, menace = last.threat, trace = trace }
 	local arrived = nearest(lists.friendBases, last.x, last.y) < DIST_BASE
+	if res.forced then
+		walkLog("  encercle : passage force au plus faible (" .. res.unitsCrossed .. " unite(s) sur le trajet)")
+	elseif res.trapped then
+		walkLog("  encercle : aucun passage, reste sur place")
+	end
 	return point, res.km, arrived
 end
 
@@ -555,8 +756,13 @@ local function saveMap(sideName, tracks, lists)
 		end
 	end
 
+	for _, c in ipairs(lists.cities) do
+		add('<circle cx="%.0f" cy="%.0f" r="%.0f" fill="purple" fill-opacity="0.25"/>', sx(c), sy(c), c.reach / 100)
+		add('<circle cx="%.0f" cy="%.0f" r="%.0f" fill="purple" fill-opacity="0.08"/>', sx(c), sy(c), (c.reach + VILLE_COURONNE) / 100)
+	end
 	for _, t in ipairs(lists.threats) do
-		add('<circle cx="%.0f" cy="%.0f" r="%.0f" fill="red" fill-opacity="0.15"/>', sx(t), sy(t), t.rayon / 100)
+		add('<circle cx="%.0f" cy="%.0f" r="%.0f" fill="red" fill-opacity="0.12"/>', sx(t), sy(t), t.rayon / 100)
+		add('<circle cx="%.0f" cy="%.0f" r="%.0f" fill="red" fill-opacity="0.2"/>', sx(t), sy(t), t.interdit / 100)
 	end
 	for _, b in ipairs(lists.friendBases) do
 		add('<rect x="%.0f" y="%.0f" width="%.1f" height="%.1f" fill="blue"/>', sx(b) - 2 * unit, sy(b) - 2 * unit, 4 * unit, 4 * unit)
@@ -745,11 +951,11 @@ end
 local function sideData(ctx, sideName)
 	local side = ctx.sides[sideName]
 	if side then return side end
-	local threats, friendBases, friendUnits = buildLists(sideName)
-	side = { lists = { threats = threats, friendBases = friendBases, friendUnits = friendUnits }, tracks = {} }
+	local threats, friendBases, friendUnits, cities = buildLists(sideName)
+	side = { lists = { threats = threats, friendBases = friendBases, friendUnits = friendUnits, cities = cities }, tracks = {} }
 	side.ceiling, side.ceilingName = sideCeiling(sideName)
 	ctx.sides[sideName] = side
-	walkLog("Camp " .. sideName .. " : " .. #threats .. " menaces, " .. #friendBases .. " bases amies, plafond vise "
+	walkLog("Camp " .. sideName .. " : " .. #threats .. " menaces, " .. #friendBases .. " bases amies, " .. #cities .. " ville(s) interdite(s), plafond vise "
 		.. tostring(side.ceiling) .. " m (" .. tostring(side.ceilingName) .. ")")
 	if not getBorder(sideName) then problem("pas de frontiere camp.boundary pour le camp " .. sideName) end
 	if not side.ceiling then walkLog("  pas d'helico SAR/CSAR dans le camp " .. sideName .. " : pas de limite d'altitude") end
@@ -819,8 +1025,11 @@ local function walkPilot(ctx, sideName, zoneName, pilot)
 		name, tostring(zoneName), pilot.status, eject, days, walkDay, x, y))
 
 	local todo = math.min(JOURS_RATTRAPAGE, days - walkDay)
+	local city = cityAt(side.lists.cities, x, y)
 	if todo <= 0 then
 		walkLog("  aucun jour nouveau : pas de deplacement")
+	elseif city then
+		walkLog("  dans la ville " .. city .. " : ne marche pas")
 	else
 		local points, km = {}, 0
 		local cx, cy = x, y
@@ -990,6 +1199,70 @@ local function announcePositions()
 		end
 	end
 	walkLog(nb .. " position(s) annoncee(s)")
+end
+
+-------------------------------------------------------------------------------------------------------
+-- controle des cibles juste avant la generation (appele par ATO_Generator.lua)
+-- une cible "Ejected Pilot" doit etre a la position du pilote de camp_ZoneSAR ; on corrige et on trace
+-------------------------------------------------------------------------------------------------------
+function EjectedPilotSyncTargets(source)
+	if type(camp_ZoneSAR) ~= "table" or type(targetlist) ~= "table" then return end
+
+	local pilots = {}
+	for sideName, zones in pairs(camp_ZoneSAR) do
+		pilots[sideName] = {}
+		for _, zone in pairs(zones) do
+			for _, pilot in pairs(zone) do
+				if type(pilot) == "table" and pilot.name then pilots[sideName][pilot.name] = pilot end
+			end
+		end
+	end
+
+	walkLog("--- controle des cibles avant generation (" .. tostring(source) .. ") ---")
+	local nbStale, nbOut = 0, 0
+	for sideName, targets in pairs(targetlist) do
+		local seen = {}
+		for i = #targets, 1, -1 do
+			local target = targets[i]
+			if type(target) == "table" and target.type == "Ejected Pilot" then
+				local name = tostring(target.name)
+				local pilot = pilots[sideName] and pilots[sideName][target.name]
+				if seen[name] then walkLog("  DOUBLON de cible : " .. name) end
+				seen[name] = true
+
+				if not pilot then
+					walkLog("  cible sans pilote dans camp_ZoneSAR (laissee) : " .. name)
+				elseif pilot.status == "rescued" or pilot.status == "POW" or pilot.status == "dead" or pilot.status == "error" then
+					walkLog("  cible retiree, pilote " .. pilot.status .. " : " .. name)
+					table.remove(targets, i)
+					nbOut = nbOut + 1
+				elseif pilot.pos and pilot.pos.x and pilot.pos.y then
+					local p = pilot.pos
+					local posX = target.pos and target.pos.x
+					local posY = target.pos and target.pos.y
+					if not (target.x and target.y)
+						or dist2d(target.x, target.y, p.x, p.y) > 1
+						or (posX and posY and dist2d(posX, posY, p.x, p.y) > 1) then
+						walkLog(string.format("  PERIMEE, corrigee : %s | cible x=%.0f y=%.0f | pos x=%.0f y=%.0f | pilote x=%.0f y=%.0f",
+							name, target.x or 0, target.y or 0, posX or 0, posY or 0, p.x, p.y))
+						if target ~= pilot then
+							setRoot(target, p.x, p.y, p.z)
+							if target.pos and target.pos ~= p then setPos(target.pos, p.x, p.y, p.z) end
+							target.lat, target.lon = pilot.lat, pilot.lon
+						end
+						nbStale = nbStale + 1
+					else
+						walkLog(string.format("  ok : %s x=%.0f y=%.0f", name, p.x, p.y))
+					end
+				end
+			end
+		end
+	end
+
+	if (nbStale > 0 or nbOut > 0) and AddLog then
+		AddLog("Marche des pilotes : avant generation, " .. nbStale .. " cible(s) perimee(s) corrigee(s), " .. nbOut .. " retiree(s)")
+	end
+	saveLog()
 end
 
 local ok, err = pcall(walkAllPilots)

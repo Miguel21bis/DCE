@@ -669,6 +669,13 @@ end
 
 --les ejectedPilot marchent : avant le calcul des statuts, qui utilise donc la nouvelle position
 --(protege : un fichier absent ou en erreur ne bloque pas le reste)
+--NAM : villes qui capturent les pilotes bleus quand camp_zones n'en a pas (la marche les contourne)
+EjectedPilotTowns = {
+    ["Hanoi"] = { x = 132610, y = 408650, distInfluence = 30000 },
+    ["Haiphong"] = { x = 70023, y = 452244, distInfluence = 20000 },
+    ["Vihn"] = { x = -84651.667969, y = 344113.5, distInfluence = 10000 },
+}
+
 EjectedPilotJournal = journal
 do
     local walkOk, walkErr = pcall(Include, "DC_EjectedPilotWalk.lua")
@@ -753,23 +760,10 @@ if camp_ZoneSAR and camp_ZoneSAR ~= nil then
                         --["x"] = 132610,
                         --["y"] = 408650,
 
-                        local town = {
-                            ["Hanoi"] = {
-                                x= 132610,
-                                y = 408650,
-                                distInfluence = 30000,
-                            },
-                            ["Haiphong"] = {
-                                ["y"] = 452244,
-                                ["x"] = 70023,
-                                distInfluence = 20000,
-                            },
-                            ["Vihn"] = {
-                                ["y"] = 344113.5,
-                                ["x"] = -84651.667969,
-                                distInfluence = 10000,
-                            },
-                        }
+                        local town = EjectedPilotTowns
+
+                        --camp_zones a ses villes : elles remplacent la table ci-dessus (voir plus bas)
+                        if HasCityZones and HasCityZones() then town = {} end
 
                       
                         --parse les villes pour déclarer les pilotes ejecté: capturés s'ils sont dans le cercle d'influence 
@@ -785,6 +779,15 @@ if camp_ZoneSAR and camp_ZoneSAR ~= nil then
 
                     end
 
+                end
+
+                --villes de camp_zones (type city), toutes campagnes, toutes formes
+                if CapturingCity and (pilot.status == "MIA" or pilot.status == "EVAC_possible") then
+                    local cityName = CapturingCity(pilot.sideName, pilot.pos)
+                    if cityName then
+                        pilot.status = "POW"
+                        pilot.reason = "capture par la ville "..cityName
+                    end
                 end
 
                 -- print("DcUS update Status A "..tostring(pilot.name).." pilot.sideName "..tostring(pilot.sideName).." zoneSideName: "..zoneSideName)

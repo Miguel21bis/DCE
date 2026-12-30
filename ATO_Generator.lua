@@ -11,6 +11,12 @@ if Debug.debug then
 	print("START ATO_Generator.lua "..versionDCE["ATO_Generator.lua"].." =-=-=-=-=-=-=-=-=-=-=-=-=-=-=")
 end
 
+--recale les cibles "Ejected Pilot" sur la position des pilotes avant de generer (DC_EjectedPilotWalk.lua)
+if EjectedPilotSyncTargets then
+	local ok, err = pcall(EjectedPilotSyncTargets, "ATO_Generator")
+	if not ok and AddLog then AddLog("ATO_Generator : controle des pilotes ejectes impossible : "..tostring(err)) end
+end
+
 --L'ORDRE COMPTE : chaque fichier utilise les fonctions globales des precedents.
 Include("ATO_Generator/ATO_Gen_00_Debug.lua")		--logs de debug, suivi des rejets et des echecs (debugLog, rejectStep...)
 IncludeOptional("ATO_Generator/ATO_Gen_95_CsarTrace.lua")	--TRACE CSAR (debug) : enveloppe rejectStep ; supprimer le fichier (ou CSAR_TRACE = false) pour la couper

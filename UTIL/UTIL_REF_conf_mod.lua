@@ -165,6 +165,9 @@ campMod_check = {
 		
 	-- ***loadout options***
 	selectLoadout  = "central", -- @ui combo audience=campaignMaker group="Loadout" label="Loadout source" options="central:Central (legacy),init:Init" help=Where the loadout file is located. "init" is for old campaigns whose loadout file sits in the /Init folder. [default: "central"]
+
+	-- ***route packages***
+	routePackageExclusion = false, -- @ui checkbox audience=campaignMaker group="Route Packages" label="Reserve targets by service" help=Strike targets inside a Route Package are reserved for the Navy or the Air Force (RoutePackages table of Init\various_table.lua). [default: false]
 	
 	
 	RepairOption = {

@@ -4,7 +4,7 @@
 --Copies: MissionTracks.txt (written in game by DCE_InGame : flight tracks of the players) -> Debriefing/DebriefTracks <mission>.txt  (copied as is, byte for byte)
 -------------------------------------------------------------------------------------------------------
 if not versionDCE then versionDCE = {} end
-versionDCE["DEBRIEF_ExportMap.lua"] = "1.8.0"
+versionDCE["DEBRIEF_ExportMap.lua"] = "1.9.0"
 -------------------------------------------------------------------------------------------------------
 
 --  commentaires "Writes/Copies" : Debriefing/Mission_NN/...)
@@ -26,7 +26,7 @@ versionDCE["DEBRIEF_ExportMap.lua"] = "1.8.0"
 --	samSites = { { name, label, side, x, y, range, hidden }, ... }	--sites SAM de la mission jouee (un par groupe, portee en metres)
 --	targetObjects = { { name, target, side, class, type, x, y, state, dist }, ... }	--elements de la target list (class static = batiments ajoutes, MapObject = batiments de la carte) a moins de 1000 m d'un impact de bombe et pas detruits cette mission (state = alive, ou dead = deja detruit avant) ; side = proprietaire
 --	groundGroups = { ["group name"] = { side, units = { { name, type, x, y }, ... } }, ... }	--groupes au sol qui ont detruit un avion ou autre chose (killerGroup) : tous leurs elements, positions de depart
---	aaaZones = { { name, owner, x, y, radius }, ... }		--zones AAA_ZONE_<BLUE|RED>_* du script AAA_Barrage (owner = camp qui defend ; il tire sur l'autre)
+--	aaaZones = { { name, owner, x, y, radius, points (polygone, facultatif) }, ... }		--zones AAA_ZONE_<BLUE|RED>_* du script AAA_Barrage (owner = camp qui defend ; il tire sur l'autre)
 --kind : air_lost, ground_kill, ship_kill, static_kill, scenery_kill, eject, pilot_dead, pilot_sar, bomb, rescue (helico qui embarque un pilote), landing (helico / transport pose hors de sa base), damage (avion touche mais pas perdu ; health = vie restante en %)
 --ground_kill : inclut les soldats poses comme statiques (type "Soldier ...")
 --scenery_kill : decor detruit ; "target" (nom de la cible de la target map) n'est rempli que si ce decor appartient a une cible
@@ -194,10 +194,24 @@ local function ExportMap()
 	end
 
 	--zones AAA du script AAA_Barrage : zones de declenchement AAA_ZONE_<BLUE|RED>_* (ancien format AAA_ZONE_<nom> = RED)
+	--zones aaa de camp_zones utilisees par la mission jouee (posees par MAIN_NextMission dans camp.AAA_Zones)
+	local campAaa = (camp and camp.AAA_Zones) or {}
+	campAaa.replaced = campAaa.replaced or {}
+	for _, z in ipairs(campAaa.zones or {}) do
+		local radius = z.radius
+		if z.points then											--polygone : cercle englobant pour les anciennes cartes
+			radius = 0
+			for _, p in ipairs(z.points) do
+				radius = math.max(radius, math.sqrt((p.x - z.x)^2 + (p.y - z.y)^2))
+			end
+		end
+		table.insert(aaaZones, { name = z.name, owner = string.lower(z.owner), x = z.x, y = z.y, radius = radius, points = z.points })
+	end
+
 	local zl = last_Mission and last_Mission.triggers and last_Mission.triggers.zones
 	if type(zl) == "table" then
 		for _, z in pairs(zl) do
-			if type(z) == "table" and type(z.name) == "string" and string.sub(z.name, 1, 9) == "AAA_ZONE_" then
+			if type(z) == "table" and type(z.name) == "string" and string.sub(z.name, 1, 9) == "AAA_ZONE_" and not campAaa.replaced[z.name] then
 				local owner = z.name:match("^AAA_ZONE_(BLUE)_") or z.name:match("^AAA_ZONE_(RED)_") or "RED"
 				local zx = z.x or (z.point and z.point.x)
 				local zy = z.y or (z.point and z.point.z)

@@ -1759,6 +1759,11 @@ for sideName, units in pairs(oob_air) do
 												local loadoutEligible = checkAttributeEligibility(draftContext, currentLoadout, target, draftId, unit, isDebugModeA3)
 												--**********************************************
 
+												--option Route Packages : cible reservee a une autre armee (voir ATO_Gen_25_RoutePackage.lua)
+												if loadoutEligible and not RoutePackageAllows(unit, task, target, sideName) then
+													loadoutEligible = false
+												end
+
 												if task == "Transport" and target.wargameLogistic == "airlift" then WG_AirliftTrace(unit, task, "5_ATTRIBUTS_"..tostring(target_name), "loadoutEligible="..tostring(loadoutEligible).." loadout="..tostring(currentLoadout.loadoutName)) end
 
 

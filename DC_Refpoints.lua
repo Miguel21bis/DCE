@@ -2,7 +2,7 @@
 --Initiated by MAIN_NextMission.lua
 -------------------------------------------------------------------------------------------------------
 if not versionDCE then versionDCE = {} end
-versionDCE["DC_Refpoints.lua"] = "1.3.0"
+versionDCE["DC_Refpoints.lua"] = "1.4.0"
 -------------------------------------------------------------------------------------------------------
 --Priorite : Init/camp_zones.lua (ecrit par DCE_Manager), puis base_mission en dernier recours.
 --camp_zones.lua est seulement LU, jamais reecrit.
@@ -507,6 +507,31 @@ function PolygonDetourPoint(threat, from, to, s)
 	offset = offset * 1.05 + 10000
 
 	return { x = from.x + ux * center + px * offset, y = from.y + uy * center + py * offset }
+end
+
+
+-------------------------------------------------------------------------------------------------------
+-- Villes (type city) : capture des pilotes ejectes, utilise par DC_UpdateSAR
+-------------------------------------------------------------------------------------------------------
+
+function HasCityZones()
+	for _, zone in pairs(CampZones) do
+		if zone.type == "city" then return true end
+	end
+	return false
+end
+
+--ville qui capture un pilote du camp "sideName" a la position pos, ou nil
+--une ville "red" capture les pilotes bleus, et inversement ; "common" capture les deux
+function CapturingCity(sideName, pos)
+	if sideName ~= "blue" and sideName ~= "red" then return nil end
+	for _, name in ipairs(sortedNames(CampZones)) do
+		local zone = CampZones[name]
+		if zone.type == "city" and zone.side ~= sideName and IsInCampZone(zone, pos.x, pos.y) then
+			return name, zone
+		end
+	end
+	return nil
 end
 
 
