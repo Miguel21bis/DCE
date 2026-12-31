@@ -2,88 +2,73 @@
 --Initiated by MAIN_NextMission.lua
 ------------------------------------------------------------------------------------------------------- 
 if not versionDCE then versionDCE = {} end
-versionDCE["DC_NavalEnvironment.lua"] = "1.13.0"
+versionDCE["DC_NavalEnvironment.lua"] = "1.14.0"
 ------------------------------------------------------------------------------------------------------- 
 
 if Debug.debug then
 	print("START DC_NavalEnvironment.lua "..versionDCE["DC_NavalEnvironment.lua"].." =-=-=-=-=-=-=-=-=-=-=-=-=-=-=")
 end
 
---function to find random point in polygon
-local function randomPointInPoly(arg_poly)
-
-	-- _affiche(poly, "DcNE random Before")
-
-	-- action = 'Action.ShipMission("TF-71", {{"CV-1-1", "CV-1-2", "CV-1-3", "CV-1-4"}}, 10, 8, nil)',
-
-	-- [1] = 'Action.ShipMission("TF-74", { {"TF-74-2", "TF-74-4", "TF-74-5", "TF-74-6"}}, 10, 8, nil)',
-
-	-- [1] = 'Action.ShipMission("TF-71", {  {"TF-71-1", "TF-71-2"}, {"TF-71-3", "TF-71-4"},  {"TF-71-5", "TF-71-6"}}, 10, 8, nil)',
-
-
-	local maxx = -9999999
-	local minx = 9999999
-	local maxy = -9999999
-	local miny = 9999999
-	for n = 1, #arg_poly do
-		if arg_poly[n].x > maxx then
-			maxx = arg_poly[n].x
-		end
-		if arg_poly[n].x < minx then
-			minx = arg_poly[n].x
-		end
-		if arg_poly[n].y > maxy then
-			maxy = arg_poly[n].y
-		end
-		if arg_poly[n].y < miny then
-			miny = arg_poly[n].y
-		end
+--point au hasard dans le polygone (convexe ou concave)
+local function randomPointInPoly(poly)
+	local minx, maxx, miny, maxy = poly[1].x, poly[1].x, poly[1].y, poly[1].y
+	for n = 2, #poly do
+		minx = math.min(minx, poly[n].x)
+		maxx = math.max(maxx, poly[n].x)
+		miny = math.min(miny, poly[n].y)
+		maxy = math.max(maxy, poly[n].y)
 	end
 
-	-- poly[#poly + 1] = poly[1]
-
-	-- _affiche(poly, "DcNE random After")
-
-	local newpoint = {}
-
-	local n = 1
-	local found = false
-	repeat
-
-		local i = 1
-		repeat
-			newpoint = {
-				x = math.random(minx, maxx),
-				y = math.random(miny, maxy)
-			}
-			i = i +1
-
-			found = CheckPointInPolygon(newpoint, arg_poly)
-		until found or i > 100000
-
-		if not found then
-			minx =  minx*(5/100) + minx
-			maxx =  maxx*(5/100) + maxx
-			miny =  miny*(5/100) + miny
-			maxy =  maxy*(5/100) + maxy
-		end
-
-		n = n + 1
-
-	until n > 50 or found
-
-	if not found then
-
-		print("minx: "..tostring(minx))
-		print("maxx: "..tostring(maxx))
-		print("miny: "..tostring(miny))
-		print("maxy: "..tostring(maxy))
-
-		print("DcNE impossible found next random point")
-
+	for i = 1, 1000 do
+		local point = {
+			x = minx + math.random() * (maxx - minx),
+			y = miny + math.random() * (maxy - miny),
+		}
+		if CheckPointInPolygon(point, poly) then return point end
 	end
 
-	return newpoint
+	--polygone plat ou mal forme : on prend un sommet
+	AddLog("DCNE : pas de point trouve dans le polygone, un sommet est utilise")
+	local v = poly[math.random(1, #poly)]
+	return { x = v.x, y = v.y }
+end
+
+--de quel cote de la droite p-q se trouve r
+local function sideOf(p, q, r)
+	return (q.x - p.x) * (r.y - p.y) - (q.y - p.y) * (r.x - p.x)
+end
+
+--le trajet en ligne droite de a vers b reste-t-il dans le polygone ? (a et b dedans, aucun cote traverse)
+local function legInPoly(a, b, poly)
+	if not CheckPointInPolygon(b, poly) then return false end
+	local j = #poly
+	for i = 1, #poly do
+		local c, d = poly[j], poly[i]
+		if sideOf(a, b, c) * sideOf(a, b, d) < 0 and sideOf(c, d, a) * sideOf(c, d, b) < 0 then
+			return false
+		end
+		j = i
+	end
+	return true
+end
+
+--point suivant : le plus eloigne parmi "wanted" points joignables sans sortir du polygone
+local function nextPointInPoly(from, poly, wanted)
+	local best, bestDist, found = nil, -1, 0
+	for i = 1, 300 do
+		local point = randomPointInPoly(poly)
+		if legInPoly(from, point, poly) then
+			local d = GetDistance(from, point)
+			if d > bestDist then best, bestDist = point, d end
+			found = found + 1
+			if found >= wanted then break end
+		end
+	end
+	if not best then
+		AddLog("DCNE : aucun trajet direct trouve dans le polygone, le navire peut en sortir")
+		best = randomPointInPoly(poly)
+	end
+	return best
 end
 
 
@@ -91,8 +76,6 @@ function ShipGroupMovement(groupName, wpTable, cruiseSpeed, patrolSpeed, startTi
     
 	if type(wpTable) ~= "table" or #wpTable == 0 then return end
 
-    local poly = {}
-    
     -- 1. Nettoyage initial : on enlève les entrées vides au début proprement
     while #wpTable > 0 and (wpTable[1] == "" or wpTable[1] == nil) do
         table.remove(wpTable, 1)
@@ -122,6 +105,11 @@ function ShipGroupMovement(groupName, wpTable, cruiseSpeed, patrolSpeed, startTi
 				for group_n,group in ipairs(country.ship.group) do							--go through groups
 					if groupName == group.name then											--ship group found
 					
+						--vitesses : nombres, vide dans le trigger = valeur par defaut
+						cruiseSpeed = tonumber(cruiseSpeed)
+						patrolSpeed = tonumber(patrolSpeed)
+						if not cruiseSpeed or cruiseSpeed <= 0 then cruiseSpeed = 8 end			--vitesse vide dans le trigger (m/s)
+
 						--determine ship route
 						local route = {}																		--local table to build group route
 
@@ -134,7 +122,7 @@ function ShipGroupMovement(groupName, wpTable, cruiseSpeed, patrolSpeed, startTi
 						if #poly >=3 then
 							route[1] = randomPointInPoly(poly)
 						else
-							route[1] = poly[1]												--store x-y coordnates of that trigger zone
+							route[1] = { x = poly[1].x, y = poly[1].y }						--copie : la zone d'origine ne doit pas etre modifiee
 						end
 
 						route[1].time = startTime
@@ -151,10 +139,12 @@ function ShipGroupMovement(groupName, wpTable, cruiseSpeed, patrolSpeed, startTi
 						--wpt indefini si CV, sinon ils risquent d etre au stop
 						-- local QteWptConnu = false
 						local nTotal
-						if (string.find(group.units[1].name, "CV")  or string.find(group.units[1].name, "LHA") )then
+						local isCarrier = string.find(group.units[1].name, "CV") or string.find(group.units[1].name, "LHA")
+						if isCarrier then
 							nTotal = 10
 							cruiseSpeed = Data_configuration.CV_Vmax
 							patrolSpeed = Data_configuration.CV_Vmax
+							route[1].speed = cruiseSpeed
 						else
 							-- Si on veut au moins un mouvement, on peut forcer nTotal 
 							-- à une valeur fixe ou au nombre de points dans le polygone choisi.
@@ -173,71 +163,28 @@ function ShipGroupMovement(groupName, wpTable, cruiseSpeed, patrolSpeed, startTi
 							--oriente les CV dans le sens du vent au tout d�but
 							testTxt = testTxt.." 01 "
 
-							if (n == 2 ) and (string.find(group.units[1].name, "CV")  or string.find(group.units[1].name, "LHA") )then
+							if n == 2 and isCarrier and #poly > 1 then
 
-								if  n == 2 then
+								--le wpt 2 est dans le vent, sinon on deplace le wpt 1 et on recommence
+								local distWind = Data_configuration.CV_Vmax * (mission_ini.startup_time_player * 4 / 3)
 
-									if poly and #poly > 1 then
-
-										local foundWpt_2 = false
-										local i_tot = 0
-
-										local i_2 = 0
-										local distFctSpeed_2 = Data_configuration.CV_Vmax * (100) *2
-										local WptInWind_2 = {}
-
-										local j = 0
-
-										repeat
-
-											distFctSpeed_2 = Data_configuration.CV_Vmax * ( mission_ini.startup_time_player + (mission_ini.startup_time_player/3))
-											-- local WptInWind_2 = GetOffsetPoint(route[2], WindDirection, distFctSpeed_2)
-											WptInWind_2 = {}
-											local j_2 = 0
-
-
-											repeat
-
-												WptInWind_2 = GetOffsetPoint(route[1], WindDirection , distFctSpeed_2)
-												if CheckPointInPolygon(WptInWind_2, poly) == true then
-													foundWpt_2 = true
-												end
-
-												j_2 = j_2+1
-											until foundWpt_2 or j_2 > 10
-
-
-											if foundWpt_2 then
-												route[2] = {
-													x = WptInWind_2.x,
-													y = WptInWind_2.y,
-													speed = Data_configuration.CV_Vmax
-												}
-
-												route[2].time = route[1].time + GetDistance(route[1], route[2]) / Data_configuration.CV_Vmax
-
-											end
-
-											i_tot = i_tot+1
-
-											if not foundWpt_2  then
-												--si on ne peux pas placer un wpt 2 dans le vent, on bouge le WPT1 et on recommence
-												route[1] = randomPointInPoly(poly)
-												route[1].time = startTime
-												route[1].speed = cruiseSpeed
-
-												foundWpt_2 = false
-
-											end
-
-										until (foundWpt_2 ) or i_tot >= 500
-
-										if not route[2] then
-											route[2] = randomPointInPoly(poly)
-										end
-
+								for i = 1, 500 do
+									local windWpt = GetOffsetPoint(route[1], WindDirection, distWind)
+									if #poly == 2 or (CheckPointInPolygon(windWpt, poly) and legInPoly(route[1], windWpt, poly)) then
+										route[2] = { x = windWpt.x, y = windWpt.y }
+										break
+									end
+									if #poly >= 3 then
+										route[1] = randomPointInPoly(poly)
+										route[1].time = startTime
+										route[1].speed = cruiseSpeed
 									end
 								end
+
+								if not route[2] then
+									route[2] = nextPointInPoly(route[1], poly, 1)
+								end
+
 							else
 								testTxt = testTxt.." 02 "
 
@@ -265,23 +212,8 @@ function ShipGroupMovement(groupName, wpTable, cruiseSpeed, patrolSpeed, startTi
 									}
 								elseif #poly > 2 then														--poly has more than two points
 
-									--get random point within polygon
-									-- DC_NE_Debug02	maximizes the distance between two ship turns
-									if n >= 4 then
-										local distBtw  = {}
-										local tabTestWPT = {}
-										local maxDistId = 1
-										for i = 1 , maxLoop do
-											tabTestWPT[i] = randomPointInPoly(poly)
-											distBtw[i] =  GetDistance(route[n - 1], tabTestWPT[i])
-											if distBtw[i] > distBtw[maxDistId] then
-												maxDistId = i
-											end
-										end
-										route[n] = tabTestWPT[maxDistId]
-									else
-										route[n] = randomPointInPoly(poly)
-									end
+									--point au hasard ; a partir du 4e, on eloigne les demi-tours
+									route[n] = nextPointInPoly(route[n - 1], poly, n >= 4 and maxLoop or 1)
 								end
 							end
 
@@ -336,18 +268,12 @@ function ShipGroupMovement(groupName, wpTable, cruiseSpeed, patrolSpeed, startTi
 										nextWP = poly[2]
 									end
 								elseif #poly > 2 then											--poly has more than two points, patrol in random pattern within this polygon
-									local distBtw  = {}
-									local tabTestWPT = {}
-									local maxDistId = 1
-									for i = 1 , maxLoop do
-										tabTestWPT[i] = randomPointInPoly(poly)
-										distBtw[i] =  GetDistance(route[#route], tabTestWPT[i])
-										if distBtw[i] > distBtw[maxDistId] then
-											maxDistId = i
-										end
-									end
-
-									nextWP = tabTestWPT[maxDistId]
+									nextWP = nextPointInPoly(route[#route], poly, maxLoop)
+								else															--un seul point : on tourne autour
+									nextWP = {
+										x = poly[1].x + math.random(-1500, 1500),
+										y = poly[1].y + math.random(-1500, 1500),
+									}
 								end
 
 
@@ -415,14 +341,17 @@ function ShipGroupMovement(groupName, wpTable, cruiseSpeed, patrolSpeed, startTi
 
 									end
 									local intercalWP = GetOffsetPoint(route[n], bearing, 3000)
-									waypoint = {
-										x = intercalWP.x,
-										y = intercalWP.y,
-										speed = patrolSpeed,
-										time =  0
-									}
 
-									table.insert(routeModif, waypoint )
+									--pas de point intercalaire hors de la zone dessinee
+									if #poly < 3 or (legInPoly(routeModif[#routeModif], intercalWP, poly) and legInPoly(intercalWP, route[n], poly)) then
+										waypoint = {
+											x = intercalWP.x,
+											y = intercalWP.y,
+											speed = patrolSpeed or route[n].speed,
+											time =  0
+										}
+										table.insert(routeModif, waypoint )
+									end
 								end
 
 								if angle ~= 0 then

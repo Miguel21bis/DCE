@@ -3,7 +3,7 @@
 --Chargé par ATO_RouteGenerator.lua (ne pas charger seul, l'ordre des fichiers compte)
 -------------------------------------------------------------------------------------------------------
 if not versionDCE then versionDCE = {} end
-versionDCE["ATO_RG_40_Route.lua"] = "1.1.0"
+versionDCE["ATO_RG_40_Route.lua"] = "1.2.0"
 -------------------------------------------------------------------------------------------------------
 
 local assemblePlanePtDist = RouteGen.assemblePlanePtDist
@@ -632,11 +632,11 @@ function GetRoute(basePoint, target, profile, sideName, task, time, multipackn, 
 	elseif task == "CAP" or task == "AWACS" or task == "Refueling" or task == "AFAC" then
 
 		--set orbit points (orbit leg 3 minutes)
-		local orbit_lenght = target.patternLength or profile.vAttack * 180		--zone "pattern" de camp_zones
+		local orbit_lenght = target.patternLength or tonumber(target.legLength) or profile.vAttack * 180		--camp_zones, puis targetlist
 
 		local axeStart = route_axis + 90
 		local axeEnd = route_axis - 90
-		local axis = target.patternAxis or target.axis						--camp_zones prioritaire
+		local axis = target.patternAxis or target.threatAxis or target.axis	--camp_zones, puis threatAuto, puis targetlist
 		if axis then
 			axeStart = axis														--centre -> Station 1
 			axeEnd = axis + 180

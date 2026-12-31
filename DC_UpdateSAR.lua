@@ -3,7 +3,7 @@
 ------------------------------------------------------------------------------------------------------- 
 -- last modification:  adjustement_m
 if not versionDCE then versionDCE = {} end
-versionDCE["DC_UpdateSAR.lua"] = "1.4.25"
+versionDCE["DC_UpdateSAR.lua"] = "1.4.26"
 -------------------------------------------------------------------------------------------------------
 -- adjustement_g			(f coldAtStart)(d: enregistre les ref des circles dans la mission)(c inTheEnemyCamp)(b detect not camp_ZoneSAR.blue )(a boundary)
 -- cleanCode_a
@@ -159,8 +159,9 @@ end
 local function saveJournal()
     if not journalActif or #journalLines == 0 then return end
     local path = "Debug/EjectedPilot_Journal.log"
-    if DebriefFilePath and tonumber(camp.mission) then
-        path = DebriefFilePath(tonumber(camp.mission), "EjectedPilot_Journal.log")
+    local folderMission = DebriefLogMission or tonumber(camp.mission)
+    if DebriefFilePath and folderMission then
+        path = DebriefFilePath(folderMission, "EjectedPilot_Journal.log")
     end
     local file = io.open(path, "a")
     if not file then

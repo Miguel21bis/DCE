@@ -1610,7 +1610,12 @@ function createATO_table(draftPriority)
 
 				if isDebugModeC and next(escortRejectReasons) then
 					for squadName, reasons in pairs(escortRejectReasons) do
-						debugLog(draft.id.." ESCORT_REJECT "..squadName.." => "..table.concat(reasons, " | "))
+						--chaque raison est une table { sujet, reasonCode, cause } : on n'affiche que le texte
+						local texts = {}
+						for _, reason in ipairs(reasons) do
+							texts[#texts + 1] = tostring(reason.sujet)
+						end
+						debugLog(draft.id.." ESCORT_REJECT "..squadName.." => "..table.concat(texts, " | "))
 					end
 				end
 

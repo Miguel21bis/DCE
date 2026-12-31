@@ -824,7 +824,11 @@ addFileTrigger("ATC_ShutUp_GENERIC.lua")													-- Psyko Modification		M59
 addFileTrigger("GCIdata.lua")
 addFileTrigger("DCE_GCIscript.lua")
 addFileTrigger("DCE_ARM_Defence_Script.lua")
+addFileTrigger("DCE_BombMon.lua")							-- sorti de DCE_CustomTasksScript : avant lui
+addFileTrigger("DCE_Attack.lua")							-- attaques Custom...Attack (idem)
+addFileTrigger("DCE_AFAC.lua")								-- AFAC (idem)
 addFileTrigger("DCE_CustomTasksScript.lua")
+addFileTrigger("DCE_Refuel.lua")							-- escale helico LandRefuel : apres DCE_CustomTasksScript et DCE_Altitude
 addFileTrigger("DCE_CarrierIntoWindScript.lua")
 addFileTrigger("DCE_Pedro.lua")
 addFileTrigger("DCE_SAR.lua")
@@ -1725,7 +1729,15 @@ do
 				if type(flights) == "table" then
 					for _, flight in pairs(flights) do
 						if type(flight) == "table" and flight.groupName then
-							flightByName[flight.groupName] = { task = flight.task, pack = packN, target = flight.target_name }
+							--escales helico (LandRefuel) : positions lues par DEBRIEF_StatsEvaluation
+							local stops
+							for _, pt in ipairs(flight.route or {}) do
+								if pt.id == "LandRefuel" then
+									stops = stops or {}
+									table.insert(stops, { x = pt.x, y = pt.y })
+								end
+							end
+							flightByName[flight.groupName] = { task = flight.task, pack = packN, target = flight.target_name, refuel = stops }
 						end
 					end
 				end
@@ -1742,7 +1754,14 @@ do
 					local flightName = string.gsub(group.name, "^Recovery ", "")
 					local info = flightByName[flightName]
 					if info then
-						campL.groupInfo[group.name] = { task = info.task, pack = info.pack, target = info.target, planeGuard = group.DCE_planeGuard }
+						campL.groupInfo[group.name] = { task = info.task, pack = info.pack, target = info.target, planeGuard = group.DCE_planeGuard, refuel = info.refuel }
+					end
+					--DC_Final_steps retire briefing_name de tous les WP : DCE_Refuel en a besoin sur l'escale
+					--(seulement si le WP est bien un atterrissage, voir refuelStopFix)
+					for _, point in ipairs(group.route and group.route.points or {}) do
+						if point.name == "LandRefuel" and point.type == "LandingReFuAr" then
+							point.briefing_name = "LandRefuel"
+						end
 					end
 				end
 			end
@@ -1916,7 +1935,11 @@ if PlayerFlight then
 	miz:zipAddFile("l10n/DEFAULT/GCIdata.lua", "GCIdata.lua")
 	miz:zipAddFile("l10n/DEFAULT/DCE_GCIscript.lua", "../../../ScriptsMod."..VersionPackageICM.."/Mission Scripts/DCE_GCIscript.lua")
 	miz:zipAddFile("l10n/DEFAULT/DCE_ARM_Defence_Script.lua", "../../../ScriptsMod."..VersionPackageICM.."/Mission Scripts/DCE_ARM_Defence_Script.lua")
+	miz:zipAddFile("l10n/DEFAULT/DCE_BombMon.lua", "../../../ScriptsMod."..VersionPackageICM.."/Mission Scripts/DCE_BombMon.lua")
+	miz:zipAddFile("l10n/DEFAULT/DCE_Attack.lua", "../../../ScriptsMod."..VersionPackageICM.."/Mission Scripts/DCE_Attack.lua")
+	miz:zipAddFile("l10n/DEFAULT/DCE_AFAC.lua", "../../../ScriptsMod."..VersionPackageICM.."/Mission Scripts/DCE_AFAC.lua")
 	miz:zipAddFile("l10n/DEFAULT/DCE_CustomTasksScript.lua", "../../../ScriptsMod."..VersionPackageICM.."/Mission Scripts/DCE_CustomTasksScript.lua")
+	miz:zipAddFile("l10n/DEFAULT/DCE_Refuel.lua", "../../../ScriptsMod."..VersionPackageICM.."/Mission Scripts/DCE_Refuel.lua")
 	miz:zipAddFile("l10n/DEFAULT/DCE_AirGroundAttackScript.lua", "../../../ScriptsMod."..VersionPackageICM.."/Mission Scripts/DCE_AirGroundAttackScript.lua")
 	miz:zipAddFile("l10n/DEFAULT/DCE_CarrierIntoWindScript.lua", "../../../ScriptsMod."..VersionPackageICM.."/Mission Scripts/DCE_CarrierIntoWindScript.lua")
 	miz:zipAddFile("l10n/DEFAULT/DCE_Util_Common.lua", "../../../ScriptsMod."..VersionPackageICM.."/Mission Scripts/DCE_Util_Common.lua")					-- Chantier A DCE InGame

@@ -61,6 +61,15 @@ function HeliBaseNoTaxi(baseName)
 	return false
 end
 
+--Temps passe au sol a un waypoint LandRefuel (ravitaillement helico), en secondes.
+--L'ETA du waypoint est l'heure d'ARRIVEE : le temps d'arret s'ajoute sur le troncon qui repart de ce point.
+local refuelTime = 900
+
+local function stopTime(wp)
+	if wp and wp.id == "LandRefuel" then return refuelTime end
+	return 0
+end
+
 --- Recalcule les ETA d'une portion de route après suppression d'un ou plusieurs waypoints.
 --- Repart d'un point d'ancrage (anchorIndex) dont l'ETA reste fiable, et propage vers l'avant
 --- en utilisant la vitesse déjà stockée sur chaque waypoint (pas besoin de redéterminer vAttack/
@@ -92,7 +101,7 @@ function RecalcEtaFromAnchor(route, anchorIndex, endIndex, fallbackSpeed)
 
 				if speed and speed > 0 then
 					local leg = GetDistance(prevWp, wp)
-					eta = eta + (leg / speed)
+					eta = eta + stopTime(prevWp) + (leg / speed)
 
 					wp.eta = eta
 
@@ -139,7 +148,7 @@ function RecalcEtaBackwardFromAnchor(route, anchorIndex, startIndex, fallbackSpe
 
 				if speed and speed > 0 then
 					local leg = GetDistance(prevWp, wp)
-					eta = eta - (leg / speed)
+					eta = eta - (leg / speed) - stopTime(prevWp)
 
 					prevWp.eta = eta
 
@@ -194,6 +203,7 @@ for sideName, packs in pairs(ATO) do
 	for k,p in ipairs(pack_n) do
 
 		local player_start_shift = 0																			--waypoint time shift to start player at mission start
+		local shiftDefined = false																				--vrai des qu'un vol joueur / client du package a fixe le decalage
 
 		local mainFlight = packs[p].main[1]
 		local tot = 0 																							--set time on target in seconds after mission start
@@ -294,13 +304,15 @@ for sideName, packs in pairs(ATO) do
 			if mainFlight.task == "Transport" and mainFlight.route then
 				local isAirlift = false
 				local routeLen = 0
+				local stops = 0
 				for w = 1, #mainFlight.route do
+					stops = stops + stopTime(mainFlight.route[w])
 					if mainFlight.route[w].id == "Load" then isAirlift = true end
 					if w > 1 then routeLen = routeLen + GetDistance(mainFlight.route[w - 1], mainFlight.route[w]) end
 				end
 				local vRef = (mainFlight.loadout and mainFlight.loadout.vCruise) or mainFlight.vCruise
 				if isAirlift and vRef and vRef > 0 then
-					earliest = earliest + routeLen / (vRef * 0.9)			--0.9 = meme vitesse mini que le calcul des ETA en amont
+					earliest = earliest + routeLen / (vRef * 0.9) + stops	--0.9 = meme vitesse mini que le calcul des ETA en amont
 				end
 			end
 
@@ -442,7 +454,7 @@ for sideName, packs in pairs(ATO) do
 					--TODO, inutile ou bizarre, les transport sont interdit plus haut
 					if mainFlight.task == "Transport" or mainFlight.task == "Nothing" then
                         for w = 3, #flight[f].route - 1 do                              --iterate through all waypoints that require lateral offset (taxi, departure and landing WP exluded)
-                            if flight[f].route[w].id ~= "Target" then                   --Target WP does not need lateral offset
+                            if flight[f].route[w].id ~= "Target" and flight[f].route[w].id ~= "LandRefuel" then   --Target and refuel WP do not need lateral offset
                                 local inbound_heading = GetHeadingDegre(flight[f].route[w - 1], flight[f].route[w]) --inbound heading to WP of lead flight
                                 local outbound_heading = GetHeadingDegre(flight[f].route[w], flight[f].route[w + 1]) --outbound heading from WP of lead flight
                                 local delta_heading = GetDeltaHeading(inbound_heading, outbound_heading) --amount of heading change at WP
@@ -468,7 +480,7 @@ for sideName, packs in pairs(ATO) do
 
 						if #flight[f].route >= 4 then
 							for w = 3, #flight[f].route - 1 do															--iterate through all waypoints that require lateral offset (taxi, departure and landing WP exluded)
-								if flight[f].route[w].id ~= "Target" and flight[f].route[w].id ~= "WPT Before Landing" then --Target WP does not need lateral offset
+								if flight[f].route[w].id ~= "Target" and flight[f].route[w].id ~= "WPT Before Landing" and flight[f].route[w].id ~= "LandRefuel" then --Target and refuel WP do not need lateral offset
 
 									local inbound_heading, outbound_heading, delta_heading
 
@@ -725,7 +737,7 @@ for sideName, packs in pairs(ATO) do
 
 						local leg = GetDistance(flight[f].route[w - 1], flight[f].route[w])	--measure lenght of the next route leg
 						if speed and speed > 0 then
-							eta = eta + leg / speed
+							eta = eta + stopTime(flight[f].route[w - 1]) + leg / speed
 						else
 							print("AtoT Critical: invalid speed")
 						end								--calculate ETA at next waypoint
@@ -814,6 +826,8 @@ for sideName, packs in pairs(ATO) do
 						else
 							print("AtoT Critical C: invalid speed")
 						end
+						eta = eta - stopTime(flight[f].route[w - 1])
+						etaSpawn = etaSpawn - stopTime(flight[f].route[w - 1])
 
 
 						flight[f].route[w-1]["debug"] = (flight[f].route[w-1]["debug"] or "")..
@@ -849,7 +863,11 @@ for sideName, packs in pairs(ATO) do
 						flight[f].route[w].speed = speed
 
 						if (flight[f].player or flight[f].client) and w - 1 == 1 then
-							player_start_shift = 0 - eta
+							--plusieurs vols humains : celui qui doit partir le plus tot part au debut de mission
+							if not shiftDefined or -eta > player_start_shift then
+								player_start_shift = 0 - eta
+								shiftDefined = true
+							end
 						end
 					end
 				end
@@ -913,6 +931,7 @@ for sideName, packs in pairs(ATO) do
 						--TODO, revoir cette partie, y'a souvent erreur d'ETA ici
 						local dist = flight[f].route[w + 1].eta * flight[f].route[w + 1].speed							--distance covered from mission start to first positive ETA
 
+						local wasRefuel = flight[f].route[w].id == "LandRefuel"		--air start sur le point d'escale d'un helico
 						if dist > GetDistance(flight[f].route[w], flight[f].route[w + 1]) then	--if distance is ahead of WP (caused by extra minutes at take off WP), keep spawn point over take off point but adjust id and alt for air spawn
 
 							flight[f].route[w].name = "Create Spawn Wp in AtoTiming "..flight[f].route[w].id.." "..tostring(debug.getinfo(1).currentline)
@@ -920,6 +939,7 @@ for sideName, packs in pairs(ATO) do
 							--v1.7.73 : le Spawn prend l'altitude du WP suivant (avant : alt = alt, donc l'altitude du WP au sol, ex. 7 m)
 							flight[f].route[w].alt = flight[f].route[w + 1].alt
 							flight[f].route[w].eta = 0											--ETA of WP is at mission start
+							if wasRefuel then flight[f].route[w].etaSpawn = nil end				--sinon une ETA negative revient plus bas
 
 						else							--else move the spawn point to new location
 

@@ -6,7 +6,6 @@
 -------------------------------------------------------------------------------------------------------
 if not versionDCE then versionDCE = {} end
 versionDCE["ATO_Gen_30_Sorties.lua"] = "1.21.142"
---1.21.141 : trace MP (MP_TRACE) : fichier Debug/Wargame/ScriptsModPart/MP_Trace.log, ecrit seulement en multijoueur (Multi.NbGroup >= 1).
 --1.21.140 : MP, un seul draft par (squad, loadout, variante) avec TOUT le nombre demande par le joueur (avant : boucle par paquets de 4 -> 6 demandes = 6 + 2 avions),
 --           nombre force EXACTEMENT a la demande, sans limite de stock (MP_IGNORE_STOCK). Les drafts MP ne comptent plus dans targetAssignedFirepower
 --           (le complement IA est calcule dans ATO_Gen_60_Package.lua, MP_COMPLEMENT). Chercher "MP_ONE_DRAFT" / "MP_IGNORE_STOCK".
@@ -22,52 +21,43 @@ if MP_IGNORE_STOCK == nil then MP_IGNORE_STOCK = true end
 if CSAR_SELECTED_UNIT_ONLY == nil then CSAR_SELECTED_UNIT_ONLY = false end
 if CSAR_PROXI_KM == nil then CSAR_PROXI_KM = 100 end
 
---MP_TRACE : journal dedie a la generation multijoueur (pourquoi tant de vols sur la cible MP ?). Mettre MP_TRACE = false pour couper.
---Fichier : Campaigns\<campagne>\Debug\Wargame\ScriptsModPart\MP_Trace.log (ecrase au 1er passage, complete aux passes suivantes)
-if MP_TRACE == nil then MP_TRACE = true end
-MP_TRACE_DIR = "Debug/Wargame/ScriptsModPart"
-MP_TRACE_FILE = MP_TRACE_DIR.."/MP_Trace.log"
+--HELI_REFUEL_AI = true : les helicos IA profitent aussi des escales. false : joueurs / clients seulement.
+--ATTENTION : en jeu, l'IA ne fait que survoler LandRefuel tant que DCE_InGame ne la detruit / recree pas sur place.
+if HELI_REFUEL_AI == nil then HELI_REFUEL_AI = true end
 
-function MpTrace(msg)
-	if not MP_TRACE then return end
-	if not (Multi and Multi.NbGroup and Multi.NbGroup >= 1) then return end
+--Journal du ravitaillement helico : Campaigns\<campagne>\Debug\HeliRefuel.log
+--Ecrase au 1er passage, complete aux passes suivantes. HELI_REFUEL_LOG = false pour couper.
+if HELI_REFUEL_LOG == nil then HELI_REFUEL_LOG = true end
 
-	local mode = "a"
-	if not MP_TraceStarted then
-		mode = "w"
-		local dir = string.gsub(MP_TRACE_DIR, "/", "\\")
-		os.execute('if not exist "'..dir..'" mkdir "'..dir..'"')
-	end
+local heliRefuelSeen = {}	--une meme ligne n'est ecrite qu'une fois par passe
 
-	local f = io.open(MP_TRACE_FILE, mode)
+function HeliRefuelLog(msg)
+	if not HELI_REFUEL_LOG or heliRefuelSeen[msg] then return end
+	heliRefuelSeen[msg] = true
+
+	local f = io.open("Debug/HeliRefuel.log", HeliRefuelLogStarted and "a" or "w")
 	if f then
-		MP_TraceStarted = true
-		f:write(tostring(msg).."\n")
+		HeliRefuelLogStarted = true
+		f:write(msg.."\n")
 		f:close()
 	end
 end
+
+HeliRefuelLog("=== passe "..tostring(GeneratorPass).." | "..os.date("%H:%M:%S").." | portee jamais doublee | escales IA : "..tostring(HELI_REFUEL_AI).." ===")
+
+local function km(distance)
+	return math.floor((distance or 0) / 1000 + 0.5).." km"
+end
+
+--Anciennes traces MP supprimees : ATO_Gen_60_Package.lua appelle encore ces deux fonctions, elles sont vides.
+function MpTrace() end
+function MpTraceSupports() return "" end
 
 --true si ce nom de cible est la cible MP choisie par le joueur pour ce camp
 function MpIsTarget(sideName, targetName)
 	return Multi ~= nil and Multi.Target ~= nil and Multi.Target[sideName] ~= nil and Multi.Target[sideName] == targetName
 end
 
---resume lisible des supports d'un draft : "Escort:421st TFS x4, Strike:615th TFS x4(B)"
-function MpTraceSupports(draft)
-	local out = {}
-	if draft and draft.support then
-		for supportTask, tbl in pairs(draft.support) do
-			if type(tbl) == "table" then
-				for k, v in pairs(tbl) do
-					if type(v) == "table" and v.name then
-						out[#out + 1] = tostring(supportTask)..":"..tostring(v.name).." x"..tostring(v.number)..(v.overideMP_B and "(B)" or "")
-					end
-				end
-			end
-		end
-	end
-	return table.concat(out, ", ")
-end	--true : le nombre d'avions demande par un client n'est pas limite par le stock du squad
 -------------------------------------------------------------------------------------------------------
 --1.21.139 : MP, le nombre d'avions demande par le joueur (Multi.Group[k].NbPlane) etait compare a multiPlaneSet[..].NbPlane,
 --           qui vaut 0 des l'initialisation (ATO_Gen_Main.lua) : le relevement ne se faisait jamais (UH-1H CSAR x3 -> 1, C-130J Transport x4 -> 2 ou 3).
@@ -164,10 +154,9 @@ end
 -------------------------------------------------------------------------------------------------------
 --ESCALE DE RAVITAILLEMENT SUR FARP (helicopteres) + SAR_FALLBACK
 -------------------------------------------------------------------------------------------------------
---HELI_CLIENT_RANGE_X2 : ancien comportement, la portee des helicos clients (MP) est doublee (FARP "occasionnels").
---true = on garde (corrige : une seule fois par loadout, avant : x2 a chaque variante jour/nuit donc x4)
---false = plus de bonus, seules les escales FARP allongent la portee.
-if HELI_CLIENT_RANGE_X2 == nil then HELI_CLIENT_RANGE_X2 = true end
+--Portee des helicos : la portee du loadout n'est jamais multipliee. Pour aller plus loin, l'helico se ravitaille
+--sur un FARP (de preference) ou une base amie : waypoint LandRefuel ajoute par PlanRefuelStops.
+--Un point humainOnly ne sert qu'aux joueurs / clients.
 
 --SAR_FALLBACK : squads qui volent en SAR a la place du CSAR demande par un client. [side][squad] = true
 --(rempli par ATO_Gen_Main.lua a chaque passe, lu par processEligibleLoadout et AnnounceMpExtras)
@@ -181,61 +170,125 @@ function FarpHumainDraft(draftContext, unit)
 	return (unit and (unit.player or unit.client)) and true or false
 end
 
---Cherche le FARP d'escale le plus proche de la cible : base -> FARP dans l'autonomie aller-retour (range * 2),
---FARP -> cible dans la portee (range). Retourne le FARP et sa distance a la cible, ou nil et toTarget.
---humain = false : les FARP humainOnly sont ignores.
+--Points de ravitaillement du camp : liste 1 = FARP (prioritaires), liste 2 = bases amies (ni navire, ni base virtuelle)
+local refuelPointsCache = {}
+
+local function getRefuelPoints(sideName)
+
+	if refuelPointsCache[sideName] then return refuelPointsCache[sideName] end
+
+	local farps, bases = {}, {}
+
+	for _, farp in pairs((baseFARP and baseFARP[sideName]) or {}) do
+		if farp.x and farp.y and farp.inactive ~= true then
+			farps[#farps + 1] = farp
+		end
+	end
+
+	for baseName, base in pairs(db_airbases) do
+		if base.side == sideName and base.x and base.y and base.inactive ~= true and not base.unitname and not base.BaseAirStart
+			and base.type ~= "FARP" and not (type(baseName) == "string" and string.find(baseName, "FARP", 1, true)) then
+
+			bases[#bases + 1] = {x = base.x, y = base.y, h = base.elevation or 0, name = baseName, humainOnly = base.humainOnly}
+		end
+	end
+
+	refuelPointsCache[sideName] = {farps, bases}
+	return refuelPointsCache[sideName]
+end
+
+--Test rapide avant le calcul de route : point d'escale a portee de la base (range * 2) et a portee de la cible (range).
+--Retourne le point et sa distance a la cible, ou nil et toTarget.
 function FindStopoverFARP(sideName, basePoint, target, toTarget, range, humain)
 
-	local bestFarp = nil
-	local bestDist = toTarget
+	if not (humain or HELI_REFUEL_AI) then return nil, toTarget end
 
-	for farpN, farp in pairs((baseFARP and baseFARP[sideName]) or {}) do
-		if farp.x and farp.y and farp.inactive ~= true and (humain or not farp.humainOnly) then
-			if GetDistance(basePoint, farp) <= range * 2 then
-				local farpToTarget = GetDistance(farp, target)
-				if farpToTarget <= range and farpToTarget < bestDist then
-					bestFarp = farp
-					bestDist = farpToTarget
+	for _, list in ipairs(getRefuelPoints(sideName)) do
+		local best, bestDist = nil, toTarget
+		for _, point in ipairs(list) do
+			local fromBase = GetDistance(basePoint, point)
+			if (humain or not point.humainOnly) and fromBase > 1000 and fromBase <= range * 2 then
+				local pointToTarget = GetDistance(point, target)
+				if pointToTarget <= range and pointToTarget < bestDist then
+					best, bestDist = point, pointToTarget
 				end
 			end
 		end
+		if best then return best, bestDist end
 	end
 
-	return bestFarp, bestDist
+	return nil, toTarget
 end
 
---Tronçons d'une route avec escale (waypoint LandRefuel). Un humain se pose au FARP a l'aller, et au retour si besoin :
---  A = depart -> FARP, B = FARP -> cible -> retour jusqu'au point Split, puis Split -> FARP, C = FARP -> base.
---Retourne A, B, C (m) ou nil si la route n'a pas d'escale.
-function RouteLegsViaFarp(route, farp)
+--Ajoute a la route (trop longue) l'escale aller, et l'escale retour si besoin, sur le meme point.
+--budget = autonomie entre deux pleins (range * 2). Chaque troncon doit tenir dans le budget.
+--Retourne le point et le nombre d'escales (1 ou 2), ou nil + motif du refus (route inchangee).
+--Une IA n'a droit qu'a une seule escale (aller) ; seul un humain peut aussi en avoir une au retour.
+function PlanRefuelStops(sideName, route, budget, humain)
 
 	local nbWp = #route
-	if nbWp < 4 then return nil end
+	if nbWp < 3 or not route.lenght then return nil, "route incomplete" end
 
-	local idx = nil
-	for n = 1, nbWp do
-		if route[n].id == "LandRefuel" then
-			idx = n
+	--l'escale aller se place apres Join, a defaut apres Departure, a defaut apres le depart
+	local after = 1
+	for n = 1, nbWp - 2 do
+		if route[n].id == "Join" then
+			after = n
 			break
+		elseif route[n].id == "Departure" then
+			after = n
 		end
 	end
 
-	if not idx or idx >= nbWp - 1 then return nil end
-
-	local legA = 0
-	for n = 1, idx - 1 do
-		legA = legA + GetDistance(route[n], route[n + 1])
+	local cumul = {[1] = 0}
+	for n = 2, nbWp do
+		cumul[n] = cumul[n - 1] + GetDistance(route[n - 1], route[n])
 	end
 
-	local legB = 0
-	for n = idx, nbWp - 2 do
-		legB = legB + GetDistance(route[n], route[n + 1])
+	--l'escale retour ne peut etre placee qu'apres l'objectif
+	local firstBack = after + 1
+	for n = after + 1, nbWp - 1 do
+		if route[n].id == "Target" or route[n].id == "Attack" then firstBack = n end
 	end
-	legB = legB + GetDistance(route[nbWp - 1], farp)
 
-	local legC = GetDistance(farp, route[nbWp])
+	local nbPoints = 0
+	for _, list in ipairs(getRefuelPoints(sideName)) do
+		local best, bestTotal, bestBack = nil, math.huge, nil
+		nbPoints = nbPoints + #list
 
-	return legA, legB, legC
+		for _, point in ipairs(list) do
+			local legA = cumul[after] + GetDistance(route[after], point)
+
+			if (humain or not point.humainOnly) and legA <= budget and GetDistance(route[1], point) > 1000 then
+				local toNext = GetDistance(point, route[after + 1])
+				local rest = toNext + cumul[nbWp] - cumul[after + 1]		--escale -> atterrissage
+				if rest <= budget then
+					if legA + rest < bestTotal then
+						best, bestTotal, bestBack = point, legA + rest, nil
+					end
+				elseif humain then
+					for k = firstBack, nbWp - 1 do		--escale retour entre les points k et k + 1
+						local legB = toNext + cumul[k] - cumul[after + 1] + GetDistance(route[k], point)
+						local legC = GetDistance(point, route[k + 1]) + cumul[nbWp] - cumul[k + 1]
+						if legB <= budget and legC <= budget and legA + legB + legC < bestTotal then
+							best, bestTotal, bestBack = point, legA + legB + legC, k
+						end
+					end
+				end
+			end
+		end
+
+		if best then
+			if bestBack then		--le retour d'abord : l'index "after" reste valable
+				table.insert(route, bestBack + 1, {x = best.x, y = best.y, id = "LandRefuel", alt = best.h, humainOnly = best.humainOnly, debug = "refuel retour " .. tostring(best.name)})
+			end
+			table.insert(route, after + 1, {x = best.x, y = best.y, id = "LandRefuel", alt = best.h, humainOnly = best.humainOnly, debug = "refuel aller " .. tostring(best.name)})
+			route.lenght = route.lenght + bestTotal - cumul[nbWp]
+			return best, (bestBack and 2 or 1)
+		end
+	end
+
+	return nil, nbPoints.." FARP / base(s) amie(s), aucun ne permet des troncons de "..km(budget).." au plus"..(humain and "" or " avec une seule escale")
 end
 
 --Annonce dans le briefing (une seule fois par squad / tache / cible) : SAR a la place du CSAR, escale FARP.
@@ -262,7 +315,8 @@ function AnnounceMpExtras(draft)
 	end
 
 	if draft.viaFARPName then
-		mpAddBriefing("Refuel stop for "..tostring(draft.name)..": land at "..tostring(draft.viaFARPName).." (waypoint LandRefuel) on the way out, and on the way back if needed.")
+		local when = draft.refuelStops == 2 and "on the way out and on the way back" or "on the way out"
+		mpAddBriefing("Refuel stop for "..tostring(draft.name)..": land at "..tostring(draft.viaFARPName).." (waypoint LandRefuel) "..when..".")
 	end
 end
 
@@ -355,6 +409,7 @@ local function buildDraftSorties(
 			rejected = {},
 			main_overideMP = draftContext.overideMP_A,
 			viaFARPName = draftContext.state.viaFARP and draftContext.state.viaFARP.name or nil,
+			refuelStops = draftContext.state.viaFARP and draftContext.state.refuelStops or nil,
 			remainingFirepower = draftContext.state.remainingFirepower,
 			firepowerContribution = firepowerContribution,
 			packageTarget = target.titleName,
@@ -367,10 +422,6 @@ local function buildDraftSorties(
 
 		draftSortiesEntry.scoreAdd = 0.000011
 		draftSortiesEntry.scoreCoef = 1
-
-		if HO_TRACE and HumainOnlyUnit(unit) then
-			HoLog("  DRAFT_CREE id="..tostring(draftSortiesEntry.id).." squad="..tostring(unit.name).." task="..tostring(task).." cible="..tostring(target.titleName).." nb_avions="..tostring(draftSortiesEntry.number).." playable="..tostring(draftSortiesEntry.playable).." multipack="..tostring(multipack).." main_overideMP="..tostring(draftSortiesEntry.main_overideMP).." airlift="..tostring(target.wargameLogistic))
-		end
 
 		local route_threat = draftContext.state.route.threats.ground_total
 			+ draftContext.state.route.threats.air_total
@@ -466,13 +517,6 @@ local function buildDraftSorties(
 
 		draftSorties[sideName][#draftSorties[sideName] + 1] = draftSortiesEntry
 		if MemTick then MemTick("A draft") end
-
-		if MpIsTarget(sideName, target.titleName) then
-			MpTrace("DRAFT_CREE id="..tostring(draftSortiesEntry.id).." squad="..tostring(unit.name).." type="..tostring(unit.type).." task="..tostring(task)
-				.." loadout="..tostring(currentLoadout.name).." fp_loadout="..tostring(currentLoadout.firepower)
-				.." number="..tostring(draftSortiesEntry.number).." main_overideMP="..tostring(draftSortiesEntry.main_overideMP)
-				.." variant="..tostring(draftContext.state.variant).." score="..tostring(draftSortiesEntry.score).." multipack="..tostring(multipack))
-		end
 
 		table.insert(
 			pendingPackages[target.titleName].sorties,
@@ -597,12 +641,6 @@ function processEligibleLoadout(draftContext, sideName, task, target, target_nam
 			draftContext.clientPlayer = true
 		end
 
-		if MpIsTarget(sideName, target_name) then
-			MpTrace("ELIGIBLE squad="..tostring(unit.name).." type="..tostring(unit.type).." task="..tostring(task).." loadout="..tostring(currentLoadout.name)
-				.." mpTask_Check="..tostring(mpTask_Check ~= nil).." mp_Data="..tostring(mp_Data ~= nil).." overideMP_A="..tostring(draftContext.overideMP_A)
-				.." mpRequestedNb="..tostring(getMultiRequestedNb(sideName, unit.name, unit.type, task, mp_Data)))
-		end
-
 		if isDebugModeA3 then
 			debugLog("draftId"..draftId.." "..debugMulti)
 		end
@@ -629,10 +667,6 @@ function processEligibleLoadout(draftContext, sideName, task, target, target_nam
 			else
 				passHumain = (unit.player or unit.client) and true or false
 			end
-		end
-
-		if HO_TRACE and HumainOnlyUnit(unit) then
-			HoLog("  PASS_HUMAIN squad="..tostring(unit.name).." task="..tostring(task).." cible="..tostring(target_name).." loadout="..tostring(currentLoadout.name).." Multi.NbGroup="..tostring(Multi and Multi.NbGroup).." overideMP_A="..tostring(draftContext.overideMP_A).." unit.player="..tostring(unit.player).." unit.client="..tostring(unit.client).." -> passHumain="..tostring(passHumain).." | "..HoAcft(unit.name))
 		end
 
 		--firepower individuelle apportée par ce squad
@@ -801,8 +835,6 @@ function processEligibleLoadout(draftContext, sideName, task, target, target_nam
 					debugLog("draftId"..draftId.." AtoG passe A_16 "..tostring(draftContext.state.varian).." "..tostring(Daytime).." Befor variant Condition "..target_name)
 				end
 
-				draftContext.state.viaFARP = nil
-
 				--create draft sortie for this target, loadout and route variant
 				while draftContext.state.variant > 0 do
 					if draftContext.state.variant ~= 1 then
@@ -820,6 +852,8 @@ function processEligibleLoadout(draftContext, sideName, task, target, target_nam
 					status_counter_sorties = status_counter_sorties + 1									--status report
 
 					draftContext.state.route = {}
+					draftContext.state.viaFARP = nil		--renseigne seulement si une escale est ajoutee a la route
+					draftContext.state.refuelStops = nil
 
 					if task == "Intercept" then															--intercept task only get a stub route
 						draftContext.state.route = {
@@ -837,6 +871,9 @@ function processEligibleLoadout(draftContext, sideName, task, target, target_nam
 							['lenght'] = target.radius * 2,												--interception task radius *2 because below it is compared with range *2
 						}
 					elseif task == "SAR" then															--intercept task only get a stub route
+						--helico : un rayon de zone SAR plus grand que la portee ne doit pas faire refuser l'alerte
+						local sarRadius = target.radius
+						if IsHelicopter[unit.type] then sarRadius = math.min(sarRadius, currentLoadout.range) end
 						draftContext.state.route = {
 							[1] = {
 								['y'] = airbasePoint.y,
@@ -849,7 +886,7 @@ function processEligibleLoadout(draftContext, sideName, task, target, target_nam
 								ground_total = 0.5,
 								air_total = 0.5
 							},
-							['lenght'] = target.radius * 2,												--interception task radius *2 because below it is compared with range *2
+							['lenght'] = sarRadius * 2,												--interception task radius *2 because below it is compared with range *2
 						}
 					else																				--all other tasks than intercept
 						local toTarget = 9999999
@@ -859,26 +896,17 @@ function processEligibleLoadout(draftContext, sideName, task, target, target_nam
 						else
 							toTarget = GetDistance(airbasePoint, target)								--direct distance to target
 
-							draftContext.state.viaFARP = nil
-
-							local rangeBase = currentLoadout.rangeOrig or currentLoadout.range		--portee d'origine du loadout (avant le x2 des helico client)
-
-							if IsHelicopter[unit.type] and toTarget > rangeBase then
-								--escale de ravitaillement ; un FARP humainOnly n'est utilisable que par un humain (FarpHumainDraft)
-								local farpFound, farpDist = FindStopoverFARP(sideName, airbasePoint, target, toTarget, rangeBase, FarpHumainDraft(draftContext, unit))
-								if farpFound then
-									toTarget = farpDist
-									draftContext.state.viaFARP = farpFound
+							--trop loin en direct : un humain peut passer par une escale (le waypoint est ajoute apres le calcul de route)
+							if IsHelicopter[unit.type] and toTarget > currentLoadout.range then
+								local humain = FarpHumainDraft(draftContext, unit)
+								local farpFound, farpDist = FindStopoverFARP(sideName, airbasePoint, target, toTarget, currentLoadout.range, humain)
+								if humain or HELI_REFUEL_AI then
+									HeliRefuelLog((humain and "HUMAIN" or "IA").." | DIRECT trop loin | "..tostring(unit.name).." "..tostring(unit.type).." "..tostring(task).." -> "..tostring(target_name)
+										.." | distance "..km(toTarget).." > portee "..km(currentLoadout.range)
+										.." | "..(farpFound and ("escale possible : "..tostring(farpFound.name)) or "REFUS : aucune escale possible"))
 								end
+								if farpFound then toTarget = farpDist end
 							end
-						end
-
-						--augmente le rayon d'action pour les helico client (ils peuvent se ravitailler sur des FARP occasionel)
-						--HELI_CLIENT_RANGE_X2 : portee doublee des helicos clients (ancien comportement), appliquee UNE seule fois par loadout
-						if HELI_CLIENT_RANGE_X2 and draftContext.overideMP_A and IsHelicopter[unit.type] and not currentLoadout.rangeDoubled then
-							currentLoadout.rangeOrig = currentLoadout.range
-							currentLoadout.rangeDoubled = true
-							currentLoadout.range = currentLoadout.range * 2
 						end
 
 						if isDebugModeA3 then
@@ -920,17 +948,16 @@ function processEligibleLoadout(draftContext, sideName, task, target, target_nam
 							if draftContext.state.variant == 1 or draftContext.state.variant == 4 then
 								tempDebug = tempDebug.."\n"..("AtoG passe  A_27a day")
 													-- GetRoute(basePoint, target, profile,		sideName,	task, time,	multipackn,	multipackmax, unit,	viaFARP)
-								draftContext.state.route = GetRoute(airbasePoint, target, currentLoadout, sideName, task, "day", math.random(1,multipack), multipack,    unit, draftContext.state.viaFARP)	or {}
+								draftContext.state.route = GetRoute(airbasePoint, target, currentLoadout, sideName, task, "day", math.random(1,multipack), multipack,    unit)	or {}
 
 							elseif draftContext.state.variant == 2 or draftContext.state.variant == 3 then
 								tempDebug = tempDebug.."\n"..("AtoG passe  A_27b night")
-								draftContext.state.route = GetRoute(airbasePoint, target, currentLoadout, sideName, task, "night", math.random(1,multipack), multipack,    unit, draftContext.state.viaFARP)	or {}
+								draftContext.state.route = GetRoute(airbasePoint, target, currentLoadout, sideName, task, "night", math.random(1,multipack), multipack,    unit)	or {}
 							end
 
-							if draftContext.state.route then
-								validateStep(draftContext.state.route, "route")
+							if draftContext.state.route and draftContext.state.route.lenght then
+								validateStep(draftContext, "route")
 							else
-								if not draftContext.state.route or not draftContext.state.route.lenght then
 										rejectStep( draftContext, "route", "route_not_found",
 											{
 												target = target.titleName,
@@ -940,7 +967,6 @@ function processEligibleLoadout(draftContext, sideName, task, target, target_nam
 											"BLOCK_A",
 											SafeGetLine()
 										)
-								end
 							end
 
 						else
@@ -975,14 +1001,19 @@ function processEligibleLoadout(draftContext, sideName, task, target, target_nam
 					--if sortie route lenght is within range of aircraft-loadout
 					local routeLenOk = draftContext.state.route and draftContext.state.route.lenght and draftContext.state.route.lenght <= currentLoadout.range * 2
 
-					--escale FARP d'un humain : le ravitaillement coupe la route en troncons, chacun dans l'autonomie (aller-retour) du loadout
-					if not routeLenOk and draftContext.state.route and draftContext.state.route.lenght
-					and draftContext.state.viaFARP and FarpHumainDraft(draftContext, unit) then
+					--helico d'un humain, route trop longue : on ajoute le(s) ravitaillement(s), meme si la distance directe passait
+					if not routeLenOk and altiPass and IsHelicopter[unit.type] and (HELI_REFUEL_AI or FarpHumainDraft(draftContext, unit))
+						and draftContext.state.route and draftContext.state.route.lenght then
 
-						local legA, legB, legC = RouteLegsViaFarp(draftContext.state.route, draftContext.state.viaFARP)
-						local budget = (currentLoadout.rangeOrig or currentLoadout.range) * 2
-
-						if legA and legA <= budget and legB <= budget and legC <= budget then
+						local humain = FarpHumainDraft(draftContext, unit)
+						local point, stops = PlanRefuelStops(sideName, draftContext.state.route, currentLoadout.range * 2, humain)
+						--si point == nil, "stops" contient le motif du refus
+						HeliRefuelLog((humain and "HUMAIN" or "IA").." | ROUTE | "..tostring(unit.name).." "..tostring(unit.type).." "..tostring(task).." -> "..tostring(target_name)
+							.." | autonomie "..km(currentLoadout.range * 2).." | route "..km(draftContext.state.route.lenght)
+							.." | "..(point and (stops.." escale(s) a "..tostring(point.name)) or ("REFUS : "..tostring(stops))))
+						if point then
+							draftContext.state.viaFARP = point
+							draftContext.state.refuelStops = stops
 							routeLenOk = true
 						end
 					end

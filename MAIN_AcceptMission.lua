@@ -2,7 +2,7 @@
 --Initiated by Debrief_Master.lua, BAT_FirstMission.lua or BAT_RedoMission.lua
 ------------------------------------------------------------------------------------------------------- 
 if not versionDCE then versionDCE = {} end
-versionDCE["MAIN_AcceptMission.lua"] = "1.10.66"
+versionDCE["MAIN_AcceptMission.lua"] = "1.10.67"
 -- -------------------------------------------------------------------------------------------------------
 
 ----- unpack template mission file ----
@@ -157,7 +157,11 @@ ZoneSARFile:close()
 
 --***********NEW function***************--
 --***********NEW function***************--
+-- LoadFileAndUpdate relance DC_UpdateSAR.lua alors que camp.mission est deja augmente :
+-- ses journaux doivent rester dans le dossier de la mission jouee
+DebriefLogMission = camp.mission - 1
 LoadFileAndUpdate("MAIN_AcceptMission "..debug.getinfo(1).currentline)
+DebriefLogMission = nil
 --***********NEW function***************--
 --***********NEW function***************--
 

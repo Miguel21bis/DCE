@@ -2,7 +2,7 @@
 --Initiated by DEBRIEF_Master.lua
 -------------------------------------------------------------------------------------------------------
 if not versionDCE then versionDCE = {} end
-versionDCE["DEBRIEF_StatsEvaluation.lua"] = "2.9.78"
+versionDCE["DEBRIEF_StatsEvaluation.lua"] = "2.9.81"
 ------------------------------------------------------------------------------------------------------- 
 
 if Debug.debug then
@@ -106,7 +106,11 @@ end
 require("Active/last_Mission")
 
 -- dofile("../../../ScriptsMod."..VersionPackageICM.."/DC_UpdateSAR.lua")
+-- debrief accepte : camp.mission vient d'etre augmente, mais les journaux des pilotes ejectes
+-- doivent rester dans le dossier de la mission jouee
+if AcceptedMission then DebriefLogMission = camp.mission - 1 end
 Include("DC_UpdateSAR.lua")
+DebriefLogMission = nil
 
 --reset air oob last mission stats
 for side_name,side in pairs(oob_air) do														--iterate through all sides
@@ -441,6 +445,27 @@ end
 
 local tabTransport = {}
 
+--escale helico "LandRefuel" : l'IA se pose, est retiree (destroy) puis recreee avec le meme nom
+local bornOnce = {}			--unites ayant deja eu un "birth"
+local recreatedUnit = {}	--unites touchees puis recreees a l'escale : endommagees, pas perdues
+
+--positions d'escale du groupe de cette unite (campL.groupInfo, rempli par MAIN_NextMission) ; nil si aucune
+local function refuelStopsOf(unitName)
+	local groupName = string.gsub(unitName, "%-%d+$", "")
+	local info = campL and campL.groupInfo and campL.groupInfo[groupName]
+	return info and info.refuel
+end
+
+--vrai si cet evenement "land" a eu lieu sur l'escale (3 km : une base est etendue)
+local function isRefuelStopLanding(ev)
+	local stops = ev.initiator and ev.x and ev.y and refuelStopsOf(ev.initiator)
+	if not stops then return false end
+	for _, stop in pairs(stops) do
+		if math.sqrt((ev.x - stop.x)^2 + (ev.y - stop.y)^2) < 3000 then return true end
+	end
+	return false
+end
+
 --------------------------------------------------------
 -- cache de résolution des killers air (clé = initiator)
 --------------------------------------------------------
@@ -704,7 +729,12 @@ for e = 1, #events do
 	end
 
 	--review all events for stats updates
-	if eventType == "birth" then																		--hit events
+	if eventType == "birth" then
+		--2e "birth" d'une IA avec escale = recreation : un coup recu avant ne la rend pas perdue
+		if bornOnce[initiator] and hitTbl_KillerByTarget[initiator] and not clientControl[initiator] and refuelStopsOf(initiator) then
+			recreatedUnit[initiator] = true
+		end
+		bornOnce[initiator] = true
 		statutObject[initiator] = {
 			birth = true,
 			hit = false,
@@ -722,6 +752,7 @@ for e = 1, #events do
 
 	-- elseif eventType == "hit"  and  not statutObject[target]["unit lost"] then				--  statutObject[target] ~= "unit lost"														--hit events
 	elseif eventType == "hit" and target and not statutObject[target].kill and not statutObject[target].crash then
+		recreatedUnit[target] = nil		--touche de nouveau : la sante de ce coup fait foi
 		hitTbl_KillerByTarget[target] = initiator												--store who hits a target (subsequent hits overwrite previous hits)
 		statutObject[target].hit = true
 		health_table[target] = events[e].health												--store health of the target
@@ -1038,7 +1069,8 @@ for e = 1, #events do
 			end
 		end
 
-		if events[e].initiator and string.find(events[e].initiator,"Transport") and not tabTransport[initiator] then
+		--l'atterrissage sur l'escale ne livre pas la cargaison
+		if events[e].initiator and string.find(events[e].initiator,"Transport") and not tabTransport[initiator] and not isRefuelStopLanding(events[e]) then
 			local payload = 0
 
 			if PayloadType[events[e].type_name] then
@@ -1276,7 +1308,7 @@ for hit_unit,hitter in pairs(hitTbl_KillerByTarget) do													--iterate thr
 	for side_name,side in pairs(oob_air) do													--iterate through all sides
 		for unit_n,unit in pairs(side) do													--iterate through all air units
 			if string.find(hit_unit, " " .. unit.name .. " ", 1, true) and health_table[hit_unit] then					--if hit unit is part of air unit name
-				if  health_table[hit_unit] > 50 then											--if health of hit unit is bigger than 50%
+				if  health_table[hit_unit] > 50 or recreatedUnit[hit_unit] then											--if health of hit unit is bigger than 50%
 					unit.roster.damaged = unit.roster.damaged + 1							--increase counter for damaged aircraft total
 					unit.score_last.damaged = unit.score_last.damaged + 1					--increase counter for damaged aircraft in last mission
 				else																		--if health of hit unit is lower than 50%, the aircraft is written off

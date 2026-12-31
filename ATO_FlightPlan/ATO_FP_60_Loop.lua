@@ -2065,7 +2065,7 @@ end
 -- Code d'origine inchangé (décalé de 4 tabulations vers la gauche). Les paramètres sont les variables de la boucle / du vol utilisées.
 -- Rend : speed
 local function WpStationAssemble(flight, f, p, groupName, is_helicopter, pack, speed, w, waypoints)
-if flight[f].route[w].id == "Station" and flight[f].route[w + 1].id == "Station" then
+if flight[f].route[w].id == "Station" and flight[f].route[w + 1] and flight[f].route[w + 1].id == "Station" then
 	if flight[f].task == "CAP" then
 		local task_entry = {
 			["enabled"] = true,
@@ -2246,7 +2246,7 @@ end
 
 -- ************* A-A TACAN for tankers, activate TACAN on first orbit WP *************
 --w == 1 : suite au bug des tacan qui ne s'active plus en cours du plan de vol, sauf sur le wpt 0
-if (flight[f].route[w].id == "Station" and flight[f].route[w + 1].id == "Station") or w == 1 then
+if (flight[f].route[w].id == "Station" and flight[f].route[w + 1] and flight[f].route[w + 1].id == "Station") or w == 1 then
 	if flight[f].task == "Refueling" then
 		-- if flight[f]["type"] == "KC-135" or flight[f]["type"] == "KC130" or flight[f]["type"] == "KC135BDA" or flight[f]["type"] == "S-3B Tanker" or flight[f]["type"] == "KC135MPRS" then	--only specific tanker types have air-air TACAN
 			if flight[1].tacan == nil then
@@ -2317,7 +2317,7 @@ if w > 2 and (flight[f].route[w-1].id == "Station" and flight[f].route[w - 2].id
 end
 
 -- ************* orbit on station
-if flight[f].route[w].id == "Station" and flight[f].route[w + 1].id == "Station" then
+if flight[f].route[w].id == "Station" and flight[f].route[w + 1] and flight[f].route[w + 1].id == "Station" then
 	local tempAltitude = flight[f].loadout.hAttack
 	if flight[f].target.alt then
 		tempAltitude = flight[f].target.alt
@@ -2459,7 +2459,7 @@ if isHumain then																				--flight is player flight
 		local distance = GetDistance(waypoints[w - 1], waypoints[w])									--distance between waypoints
 		local distanceStr = tostring(distance)
 		local suffixe = " KM"
-		if waypoints[w].name == "Target" then
+		if waypoints[w].name == "Target" and waypoints[w - 2] then
 			distance = GetDistance(waypoints[w - 2], waypoints[w])										--for target waypoint measure distance from IP, since attack point is removed for player flight
 		end
 		if distance > 0 then																			--distance is not zero
@@ -2926,7 +2926,7 @@ for n = 1, flight[f].number do
 			["gun"] =  flight[f].loadout.stores.gun,										-- ATO_FP_Debug04 Gun = 0 uniquement sur un Flight
 			['DCE_payloadtName'] = flight[f].loadout.name,
 		},
-		["AddPropAircraft"] = flight[f].loadout.AddPropAircraft,
+		["AddPropAircraft"] = flight[f].loadout.AddPropAircraft and DeepCopy(flight[f].loadout.AddPropAircraft),	-- une copie par avion
 		["speed"] = waypoints[1].speed,
 		["unitId"] = unitIdTemp,
 		["alt_type"] = waypoints[1].alt_type,
@@ -3171,7 +3171,7 @@ if Data_divers[flight[f].type] and Data_divers[flight[f].type].datalinks and Dat
 			
 			elseif units[n]["AddPropAircraft"]["TN_IDM_LB"] then
 				
-				units[n]["AddPropAircraft"]["SADLTN_IDM_LB_TN"] =  get_IDM_Id()
+				units[n]["AddPropAircraft"]["TN_IDM_LB"] = tostring(get_IDM_Id())
 				if not pack_IDM_unitId[p] then pack_IDM_unitId[p] = {} end
 				table.insert(pack_IDM_unitId[p], units[n].unitId)
 			
@@ -3179,14 +3179,14 @@ if Data_divers[flight[f].type] and Data_divers[flight[f].type].datalinks and Dat
 
 			--["VoiceCallsignLabel"] = "CT",
 			--callsign["name"] = "Ragin71",
-			if units[n].callsign and units[n].callsign.name then
+			if type(units[n].callsign) == "table" and units[n].callsign.name then
 				local tempName = string.sub( units[n].callsign.name, 1, -3)
 				local tempName1 = tempName:sub(1,1)
 				local tempName2 = tempName:sub(-1,-1)
 				units[n].AddPropAircraft.VoiceCallsignLabel = string.upper(tempName1..tempName2)
 			end
 
-			if units[n].callsign and units[n].callsign[3] then
+			if type(units[n].callsign) == "table" and units[n].callsign[3] then
 				units[n].AddPropAircraft.VoiceCallsignNumber = units[n].callsign[2]..units[n].callsign[3]
 			end
 
@@ -3235,17 +3235,19 @@ if Data_divers[flight[f].type] and Data_divers[flight[f].type].datalinks and Dat
 
 			local tempName, tempName1, tempName2
 			local suffixe = units[n]["AddPropAircraft"]["TN_IDM_LB"]
-			if units[n].callsign and units[n].callsign.name then
+			if type(units[n].callsign) == "table" and units[n].callsign.name then
 				tempName = string.sub( units[n].callsign.name, 1, -3)
 				tempName1 = tempName:sub(1,1)
 				tempName2 = tempName:sub(-1,-1)
 			end
 
-			if units[n].callsign and units[n].callsign[3] then
+			if type(units[n].callsign) == "table" and units[n].callsign[3] then
 				suffixe = units[n].callsign[2]..units[n].callsign[3]
 			end
 
-			units[n].AddPropAircraft.OwnshipCallSign = string.upper(tempName1..tempName2)..suffixe
+			if tempName1 and suffixe then
+				units[n].AddPropAircraft.OwnshipCallSign = string.upper(tempName1..tempName2)..suffixe
+			end
 
 			--pour les receveir uniquement						
 			for pr, preset in ipairs(units[n].datalinks[typeDatalink].network.presets) do
@@ -3392,6 +3394,7 @@ local function FlightFrequencyAndGroup(flight, f, p, sideName, goupTaskTemp, gro
 			if speedFix and speedFix > 0 then
 				local legFix = GetDistance(waypoints[w - 1], waypoints[w])
 				etaFix = etaFix + (legFix / speedFix)
+				if waypoints[w - 1].briefing_name == "LandRefuel" then etaFix = etaFix + 900 end	--escale helico : 900 s au sol
 				waypoints[w]["ETA"] = etaFix
 			end
 		end
@@ -3664,7 +3667,7 @@ local function FlightGroupAndSpawn(flight, f, p, role, addMessageForGroup, baseI
 						dbg("AtoFP passe FFb  NbPlanetDeck >= LimitedParkNb")
 
 						local infoFrom =  " NbPlanetDeck >= db_airbases[flight[f].base].LimitedParkNb "..debug.getinfo(1).currentline
-						local airSpawnTIme = waypoints[1]["etaSpawn"]
+						local airSpawnTIme = waypoints[1]["etaSpawn"] or waypoints[1]["ETA"]
 						spawnOn( "air", waypoints, group, pn, airSpawnTIme, infoFrom, flight, f, role)
 					end
 				end
@@ -3675,7 +3678,7 @@ local function FlightGroupAndSpawn(flight, f, p, role, addMessageForGroup, baseI
 					dbg("AtoFP passe LLLa BaseAirStart ")
 					local infoFrom =  " limitedParkTiming or BaseAirStart "..debug.getinfo(1).currentline
 
-					local airSpawnTIme = waypoints[1]["etaSpawn"]
+					local airSpawnTIme = waypoints[1]["etaSpawn"] or waypoints[1]["ETA"]
 					spawnOn( "air", waypoints, group, pn, airSpawnTIme, infoFrom, flight, f, role)
 					--TODO vérifier si c'est utile:
 					modify_Activate_GroupTime(group, airSpawnTIme - 1, debug.getinfo(1).currentline)
@@ -4461,6 +4464,7 @@ end
 -- Code d'origine inchangé (décalé de 4 tabulations vers la gauche). Les paramètres sont les variables de la boucle / du vol utilisées.
 local function FlightRecovery(flight, f, p, group, isHumain, is_helicopter, altRole, pn)
 local groupRTB = {}
+local addRtbWpt2 = false
 if mission_ini.MP_PlaneRecovery and Multi.NbGroup >= 1 and isHumain then
 
 	groupRTB = DeepCopy(group)
@@ -4530,16 +4534,7 @@ if mission_ini.MP_PlaneRecovery and Multi.NbGroup >= 1 and isHumain then
 		groupRTB['x'] = tempWPT['x']
 		groupRTB['y'] = tempWPT['y']
 
-		-- direction = GetHeading(groupRTB.route.points[2], groupRTB.route.points[3])					
-		distance = 1000
-		tempWPT = GetOffsetPoint(groupRTB.route.points[1], direction, distance)
-
-		groupRTB.route.points[2] = groupRTB.route.points[1]
-		groupRTB.route.points[2].x = tempWPT['x']
-		groupRTB.route.points[2].y = tempWPT['y']
-		groupRTB.route.points[1]['ETA'] = 10
-		groupRTB.route.points[2]["speed_locked"] = false
-		groupRTB.route.points[2]["ETA_locked"] = true
+		addRtbWpt2 = true		-- le point 2 est cree plus bas, apres les ajustements d'altitude du point 1
 	end
 
 	groupRTB.name = "Recovery "..groupRTB.name
@@ -4641,6 +4636,18 @@ if mission_ini.MP_PlaneRecovery and Multi.NbGroup >= 1 and isHumain then
 	end
 
 
+
+	-- point 2 : copie du point 1 (et non la meme table), 1000 m plus loin
+	if addRtbWpt2 then
+		local point2 = DeepCopy(groupRTB.route.points[1])
+		local pos = GetOffsetPoint(groupRTB.route.points[1], direction, 1000)
+		point2.x = pos.x
+		point2.y = pos.y
+		point2["ETA"] = 10
+		point2["speed_locked"] = false
+		point2["ETA_locked"] = true
+		groupRTB.route.points[2] = point2
+	end
 
 	for n, unit in pairs(groupRTB.units) do
 		if unit["AddPropAircraft"] then
@@ -5213,6 +5220,12 @@ for wtpN, wptData in ipairs(group.route.points) do
 			infoCompl = " (incl. baseStartup "..tostring(wptData.baseStartup)..")"
 		end
 
+		-- escale helico : 900 s d'arret avant de repartir (meme valeur que refuelTime dans ATO_Timing.lua)
+		if wptData.briefing_name == "LandRefuel" then
+			calPostETA = calPostETA + 900
+			infoCompl = " (incl. escale 900 s)"
+		end
+
 		--cherche si un cercle est demandé:
 		local diversParamsTiming = false
 		local debutParams = ""
@@ -5715,6 +5728,7 @@ local function HeliGroupFix(res, flight, f, p, sideName, goupTaskTemp, groupName
 			local speedFix = waypoints[w]["speed"] or fl.loadout.vCruise
 			if speedFix and speedFix > 0 then
 				etaFix = etaFix + (GetDistance(waypoints[w - 1], waypoints[w]) / speedFix)
+				if waypoints[w - 1].briefing_name == "LandRefuel" then etaFix = etaFix + 900 end	--escale helico : 900 s au sol
 				waypoints[w]["ETA"] = etaFix
 			end
 		end
@@ -5733,6 +5747,12 @@ local function HeliFinish(flight, f, p, sideName, group, groupName, groupRTB, is
 	local info = heliInfo[fl] or {}
 	local ceiling = info.ceiling or HeliCeiling(fl.type)
 	local wp1 = group.route.points[1]
+
+	-- SAR / CSAR : evitement des tirs (option 1 = reaction a la menace, valeur 2 = manoeuvres d'evitement)
+	if (fl.task == "SAR" or fl.task == "CSAR") and wp1 and wp1["task"] and wp1["task"]["params"] and wp1["task"]["params"]["tasks"] then
+		local tasks = wp1["task"]["params"]["tasks"]
+		table.insert(tasks, Task_Option(tasks, "reaction to threats, avoidance of fire (SAR/CSAR)", 1, 2, true))
+	end
 
 	local airStart = wp1 ~= nil and wp1["type"] == "Turning Point" and wp1["action"] == "Turning Point"
 
@@ -5821,6 +5841,48 @@ local function AddFormationSwapOption(flight, f, group, isHumain)
 	})
 end
 
+--= = = = = = = =  = = = = = = = = = =  = = = = = = = = = =  ==  = = =
+-- Waypoint "LandRefuel" (escale helico) : vrai atterrissage avec ravitaillement DCS (LandingReFuAr), IA et joueurs.
+-- Le FARP / la base est retrouve dans db_airbases par sa position.
+local function refuelStopFix(res, flight, f, sideName, isHumain, waypoints)
+	for n = 1, #waypoints do
+		local wp = waypoints[n]
+		if wp.briefing_name == "LandRefuel" then
+			local base, baseName, bestDist = nil, nil, 500
+			for name, b in pairs(db_airbases) do
+				if b.side == sideName and b.airdromeId and b.x and b.y and not b.unitname then
+					local d = GetDistance(wp, b)
+					if d < bestDist then base, baseName, bestDist = b, name, d end
+				end
+			end
+
+			if base then
+				wp["type"] = "LandingReFuAr"
+				wp["action"] = "LandingReFuAr"
+				wp["alt"] = base.elevation or wp["alt"]
+				wp["alt_type"] = "BARO"
+
+				local padId = base.helipadId or (base.airdromeId >= 100 and base.airdromeId)
+				if padId then
+					wp.helipadId = padId
+					wp.linkUnit = padId
+				else
+					wp.airdromeId = base.airdromeId
+				end
+			else
+				AddLog("AtoFP LandRefuel: no base/FARP found at this point, no landing for " .. tostring(flight[f].name) .. " (" .. tostring(flight[f].target_name) .. ")")
+			end
+
+			if HeliRefuelLog then
+				local result = "aucune base/FARP dans db_airbases a ce point, waypoint inchange"
+				if base then result = "atterrissage LandingReFuAr sur " .. tostring(baseName) end
+				HeliRefuelLog("PLAN DE VOL " .. tostring(flight[f].name) .. " (" .. tostring(flight[f].target_name) .. ") " ..
+					(isHumain and "joueur" or "IA") .. " : " .. result)
+			end
+		end
+	end
+end
+
 -- Export vers ATO_FlightPlan.lua (dans l'ordre d'exécution)
 AtoFP.PrepBaseAndModules = PrepBaseAndModules
 AtoFP.PrepParking = PrepParking
@@ -5837,7 +5899,7 @@ AtoFP.WpTaskByRole = WpTaskByRole
 AtoFP.WpStationAssemble = WrapAfter(WrapAfter(WpStationAssemble, HeliAssembleFix), TankerOrbitFix)	-- hélicos : orbite Assemble (relief de la base) ; ravitailleurs : orbite à l'altitude Station (hors nuages)
 AtoFP.WpSeadEgressRecon = WpSeadEgressRecon
 AtoFP.WpHumanBriefing = WpHumanBriefing
-AtoFP.FlightAfterWaypoints = FlightAfterWaypoints
+AtoFP.FlightAfterWaypoints = WrapAfter(FlightAfterWaypoints, refuelStopFix)		-- hélicos : escale = atterrissage + ravitaillement
 AtoFP.FlightCreateUnits = FlightCreateUnits
 AtoFP.FlightDatalink = FlightDatalink
 AtoFP.FlightFrequencyAndGroup = WrapAfter(FlightFrequencyAndGroup, HeliGroupFix)	-- hélicos : spawn au-dessus de la base si pas de donnée, pas d'étagement d'altitude

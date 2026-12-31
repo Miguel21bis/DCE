@@ -13,62 +13,6 @@ if Debug.debug then
 	print("START ATO_Gen_Main.lua "..versionDCE["ATO_Gen_Main.lua"].." =-=-=-=-=-=-=-=-=-=-=-=-=-=-=")
 end
 
---PERF etape 3a : chronometre de DeepCopy, SANS rien changer ailleurs (actif seulement si Debug.debug).
---Il ecrit, en fin de generation, les 10 endroits du code qui copient le plus (fichier:ligne, nombre d'appels, temps cumule).
---DeepCopyReport() (appelee en fin de ATO_Gen_Main.lua) remet le DeepCopy d'origine : aucun residu apres la generation.
-local genT0 = os.clock()
-DeepCopyStats = {}
-
-if Debug.debug and not DeepCopyOrig then
-	DeepCopyOrig = DeepCopy
-
-	local function DeepCopyProfiled(orig, copies)
-		if copies ~= nil or type(orig) ~= "table" then return DeepCopyOrig(orig, copies) end		--appel recursif ou valeur simple : on ne compte pas
-
-		local info = debug.getinfo(2, "Sl")
-		local key = info and (tostring(info.short_src)..":"..tostring(info.currentline)) or "?"
-		local st = DeepCopyStats[key]
-		if not st then st = { n = 0, t = 0 } ; DeepCopyStats[key] = st end
-
-		DeepCopy = DeepCopyOrig		--pas de surcout sur les appels recursifs pendant la copie
-		local t0 = os.clock()
-		local result = DeepCopyOrig(orig)
-		st.t = st.t + (os.clock() - t0)
-		st.n = st.n + 1
-		DeepCopy = DeepCopyProfiled
-		return result
-	end
-
-	DeepCopy = DeepCopyProfiled
-end
-
-function DeepCopyReport()
-	if not DeepCopyOrig then return end
-	DeepCopy = DeepCopyOrig
-	DeepCopyOrig = nil
-
-	local list, total, totalN = {}, 0, 0
-	for key, st in pairs(DeepCopyStats) do
-		list[#list + 1] = { key = key, n = st.n, t = st.t }
-		total = total + st.t
-		totalN = totalN + st.n
-	end
-	table.sort(list, function(a, b) return a.t > b.t end)
-
-	local txt = string.format("PERF DeepCopy : %d appels, %.2f s cumulees sur %.2f s de generation (os.clock, precision ~1 ms : les petites copies comptent ~0)", totalN, total, os.clock() - genT0)
-	for i = 1, math.min(10, #list) do
-		txt = txt..string.format("\n   %7.2f s  %7d appels  %s", list[i].t, list[i].n, list[i].key)
-	end
-	print(txt)
-
-	--fichier dedie (ajout a chaque tentative), au meme endroit que les autres fichiers Debug du generateur
-	local f = io.open("Debug/Perf_DeepCopy.log", "a")
-	if f then
-		f:write("---- "..os.date("%Y-%m-%d %H:%M:%S").." | passe "..tostring(GeneratorPass).." ----\n"..txt.."\n")
-		f:close()
-	end
-end
-
 -- ============================================================================
 -- REGLAGE : réduction du minscore selon la couverture escorte
 -- ============================================================================
@@ -96,57 +40,10 @@ function HumainOnlyUnit(unit)
 end
 
 -- ============================================================================
--- TRACE humainOnly : un fichier de log rien que pour comprendre pourquoi des vols IA
--- utilisent des appareils d'un squad humainOnly (airlift Solo, mais aussi le reste).
--- Fichier : Campaigns\<campagne>\Debug\Wargame\ScriptsModPart\HumainOnly_Trace.log
--- Ecrase au 1er passage du process, complete aux passes suivantes (tentatives de generation).
--- HO_TRACE = false : plus rien n'est ecrit.
+-- Anciennes traces humainOnly supprimees. ATO_Gen_40_WG_Plan.lua, ATO_Gen_60_Package.lua et MAIN_NextMission.lua
+-- appellent encore HoLog / HoDumpATO : HoLog est vide, HoDumpATO ne sert plus qu'au controle des escales.
 -- ============================================================================
-HO_TRACE = true
-HO_TRACE_DIR = "Debug/Wargame/ScriptsModPart"
-HO_TRACE_FILE = HO_TRACE_DIR.."/HumainOnly_Trace.log"
-HO_TraceStarted = HO_TraceStarted or false
-
---PERF (etape A) : avant, HoLog ouvrait puis fermait le fichier a CHAQUE ligne.
---Maintenant les lignes sont gardees en memoire et ecrites par paquets (une seule ouverture / fermeture par paquet).
---Le fichier reste ferme entre deux paquets (pas de verrou Windows pour DCE_Manager).
---HoFlush() est appele : en fin de HoHeader, en fin de HoDumpATO, en fin de PruneHumainOnlyAI, et tous les HO_TRACE_BUFFER lignes.
---Seul risque : si le process est tue brutalement, on peut perdre au plus HO_TRACE_BUFFER lignes (baisser la valeur pour plus de securite).
-HO_TRACE_BUFFER = 200
-HoBuffer = {}
-
---ecrit les lignes en attente
-function HoFlush()
-	if #HoBuffer == 0 then return end
-
-	local mode = "a"
-	if not HO_TraceStarted then
-		mode = "w"
-		local dir = string.gsub(HO_TRACE_DIR, "/", "\\")
-		os.execute('if not exist "'..dir..'" mkdir "'..dir..'"')
-	end
-
-	local f = io.open(HO_TRACE_FILE, mode)
-	if f then
-		HO_TraceStarted = true
-		f:write(table.concat(HoBuffer, "\n"))
-		f:write("\n")
-		f:close()
-	end
-
-	HoBuffer = {}
-end
-
---ajoute une ligne au paquet en attente
-function HoLog(msg)
-	if not HO_TRACE then return end
-
-	HoBuffer[#HoBuffer + 1] = tostring(msg)
-
-	if #HoBuffer >= HO_TRACE_BUFFER then
-		HoFlush()
-	end
-end
+function HoLog() end
 
 --squad (table oob_air) a partir de son nom, nil si introuvable
 function HoUnit(name)
@@ -159,114 +56,10 @@ function HoUnit(name)
 	return nil
 end
 
---etat des compteurs d'avions d'un squad (pour les lignes de log)
-function HoAcft(name)
-	local a = AcftAvail and AcftAvail[name]
-	if not a then return "AcftAvail=nil" end
-	return "AcftAvail available="..tostring(a.available).." assigned="..tostring(a.assigned).." unassigned="..tostring(a.unassigned)
-end
-
---entete d'une passe : reglages + squads humainOnly (a appeler une fois par passe)
-function HoHeader()
-	if not HO_TRACE then return end
-
-	HoLog("")
-	HoLog("==================================================================================")
-	HoLog("PASSE GENERATEUR "..tostring(GeneratorPass).." | MissionInstance="..tostring(MissionInstance).." | SinglePlayer="..tostring(SinglePlayer).." | Multi.NbGroup="..tostring(Multi and Multi.NbGroup).." | heure "..os.date("%H:%M:%S"))
-	HoLog("REGLAGES airlift : PLAYER_FIRST="..tostring(WG_AIRLIFT_PLAYER_FIRST).." GENERATE="..tostring(WG_AIRLIFT_GENERATE).." MAX_N="..tostring(WG_AIRLIFT_MAX_N).." RANDOM="..tostring(WG_AIRLIFT_RANDOM).." IGNORE_SUPPORT="..tostring(WG_AIRLIFT_IGNORE_SUPPORT))
-
-	local nb = 0
-	for side, squads in pairs(oob_air) do
-		for _, sq in pairs(squads) do
-			if HumainOnlyUnit(sq) then
-				nb = nb + 1
-				local base = db_airbases and db_airbases[sq.base]
-				local ready = "?"
-				if sq.roster then ready = tostring(sq.roster.ready) end
-				HoLog("SQUAD humainOnly : "..tostring(side).." "..tostring(sq.name).." type="..tostring(sq.type).." base="..tostring(sq.base).." | squad.humainOnly="..tostring(sq.humainOnly).." base.humainOnly="..tostring(base and base.humainOnly).." | player="..tostring(sq.player).." client="..tostring(sq.client).." inactive="..tostring(sq.inactive).." roster.ready="..ready.." | "..HoAcft(sq.name))
-			end
-		end
-	end
-	if nb == 0 then HoLog("(aucun squad humainOnly dans oob_air)") end
-
-	HoFlush()
-
-end
-
---liste les vols de l'ATO qui appartiennent a un squad humainOnly.
---apresAssign = false : avant ATO_PlayerAssign (les vols sont "candidat", personne n'est encore affecte)
---apresAssign = true  : apres ATO_PlayerAssign, avec le VERDICT (vol joueur / client / IA)
+--MAIN_NextMission n'appelle HoDumpATO(.., true) qu'une fois, juste apres ATO_PlayerAssign :
+--c'est le moment de controler les vols a escale (PruneRefuelStopAI).
 function HoDumpATO(titre, apresAssign)
-	if not HO_TRACE then return end
-
-	HoLog("")
-	HoLog("---------- "..tostring(titre).." | passe "..tostring(GeneratorPass).." ----------")
-
-	if apresAssign then
-		local cp = camp and camp.player
-		if cp then
-			HoLog("camp.player : side="..tostring(cp.side).." pack_n="..tostring(cp.pack_n).." role="..tostring(cp.role).." flight="..tostring(cp.flight).." groupName="..tostring(cp.groupName).." squad="..tostring(cp.squadName).." task="..tostring(cp.task))
-		else
-			HoLog("camp.player : aucun (TaskRefused="..tostring(TaskRefused).." PlayerFlight="..tostring(PlayerFlight)..")")
-		end
-		if camp and camp.client then
-			HoLog("camp.client : "..#camp.client.." entree(s)")
-		end
-	end
-
-	for side, squads in pairs(oob_air) do
-		for _, sq in pairs(squads) do
-			if HumainOnlyUnit(sq) then
-				local total, humain, ia, avionsIA = 0, 0, 0, 0
-				local lignes = {}
-
-				for s2, packs in pairs(ATO) do
-					for p = 1, #packs do
-						for role, flights in pairs(packs[p]) do
-							if type(flights) == "table" then
-								for f = 1, #flights do
-									local fl = flights[f]
-									if type(fl) == "table" and fl.name == sq.name then
-										local qui = "candidat"
-										if fl.player then
-											qui = "JOUEUR"
-										elseif fl.client then
-											qui = "CLIENT"
-										elseif apresAssign then
-											qui = "IA"
-										end
-
-										total = total + 1
-										if qui == "JOUEUR" or qui == "CLIENT" then
-											humain = humain + 1
-										end
-										if qui == "IA" then
-											ia = ia + 1
-											avionsIA = avionsIA + (fl.number or 0)
-										end
-
-										lignes[#lignes + 1] = "   "..tostring(s2).." pack"..p.." "..tostring(role).."["..f.."] id="..tostring(fl.id).." groupName="..tostring(fl.groupName).." task="..tostring(fl.task).." cible="..tostring(fl.target_name).." nb="..tostring(fl.number).." playable="..tostring(fl.playable).." tot_from="..tostring(fl.tot_from).." -> "..qui
-									end
-								end
-							end
-						end
-					end
-				end
-
-				HoLog("SQUAD "..tostring(sq.name).." ("..tostring(sq.type)..", base "..tostring(sq.base).."): "..total.." vol(s) dans l'ATO")
-				for _, l in ipairs(lignes) do
-					HoLog(l)
-				end
-				if apresAssign then
-					local alerte = ""
-					if ia > 0 then alerte = "   <== BUG : des vols IA utilisent ce squad humainOnly" end
-					HoLog("VERDICT "..tostring(sq.name).." : "..humain.." vol(s) humain(s), "..ia.." vol(s) IA ("..avionsIA.." avion(s) IA)"..alerte)
-				end
-				HoLog("   compteurs : "..HoAcft(sq.name))
-			end
-		end
-	end
-	HoFlush()
+	if apresAssign then PruneRefuelStopAI() end
 end
 
 -- ============================================================================
@@ -285,20 +78,8 @@ end
 -- ============================================================================
 HUMAIN_ONLY_PRUNE = true
 
-function PruneHumainOnlyAI()
-	if not HUMAIN_ONLY_PRUNE then return end
-
-	local humainOnlySquad = {}
-	local nbSquad = 0
-	for _, squads in pairs(oob_air) do
-		for _, sq in pairs(squads) do
-			if type(sq) == "table" and HumainOnlyUnit(sq) and not (IsHumainProhibited and IsHumainProhibited(sq)) then
-				humainOnlySquad[sq.name] = true
-				nbSquad = nbSquad + 1
-			end
-		end
-	end
-	if nbSquad == 0 then return end
+--Retire de l'ATO les vols IA pour lesquels isDoomed(vol) est vrai (jamais les vols du joueur ou des clients).
+local function pruneAIFlights(isDoomed, onFlight)
 
 	--retrouve l'objet vol (table) d'une reference {side, pack_n, role, flight}
 	local function getFlightObj(ref)
@@ -364,12 +145,12 @@ function PruneHumainOnlyAI()
 				if type(flights) == "table" then
 					for f = #flights, 1, -1 do
 						local fl = flights[f]
-						if type(fl) == "table" and fl.name and humainOnlySquad[fl.name] and not fl.player and not fl.client then
+						if type(fl) == "table" and not fl.player and not fl.client and isDoomed(fl) then
 							if role == "main" and protected and #flights <= 1 then
 								--package protege : on garde au moins un vol main (ATO_Timing / DC_Briefing lisent main[1])
-								HoLog("  PRUNE_GARDE (package protege) "..tostring(side).." pack"..p.." id="..tostring(fl.id))
+								if onFlight then onFlight(fl, false) end
 							else
-								HoLog("  PRUNE_RETIRE "..tostring(side).." pack"..p.." "..tostring(role).."["..f.."] id="..tostring(fl.id).." squad="..tostring(fl.name).." task="..tostring(fl.task).." cible="..tostring(fl.target_name))
+								if onFlight then onFlight(fl, true) end
 								table.remove(flights, f)
 								removedHere = removedHere + 1
 							end
@@ -381,7 +162,6 @@ function PruneHumainOnlyAI()
 
 			if removedHere > 0 and not protected and (not pack.main or #pack.main == 0) then
 				anyDropped = true
-				HoLog("  PRUNE_PACKAGE_SUPPRIME "..tostring(side).." pack"..p)
 			else
 				if removedHere > 0 then
 					--roles devenus vides : on retire la cle (sauf main)
@@ -402,12 +182,7 @@ function PruneHumainOnlyAI()
 		end
 	end
 
-	HoFlush()
-	
 	if nbRemoved == 0 then return end
-	HoLog("  PRUNE : "..nbRemoved.." vol(s) IA retire(s) des squads humainOnly")
-	HoFlush()
-	if AddLog then AddLog("PruneHumainOnlyAI: "..nbRemoved.." AI flight(s) removed from humainOnly squads") end
 
 	--renumerotation des references a un numero de package
 	if anyDropped then
@@ -479,6 +254,79 @@ function PruneHumainOnlyAI()
 		end
 		HumainPack = newHP
 	end
+end
+
+function PruneHumainOnlyAI()
+	if not HUMAIN_ONLY_PRUNE then return end
+
+	local humainOnlySquad = {}
+	local nbSquad = 0
+	for _, squads in pairs(oob_air) do
+		for _, sq in pairs(squads) do
+			if type(sq) == "table" and HumainOnlyUnit(sq) and not (IsHumainProhibited and IsHumainProhibited(sq)) then
+				humainOnlySquad[sq.name] = true
+				nbSquad = nbSquad + 1
+			end
+		end
+	end
+	if nbSquad == 0 then return end
+
+	pruneAIFlights(function(fl) return fl.name ~= nil and humainOnlySquad[fl.name] == true end)
+end
+
+--Apres l'affectation des joueurs : retire les vols IA qui n'ont pas droit a leur escale (point humainOnly,
+--ou toute escale si HELI_REFUEL_AI = false), puis ecrit dans HeliRefuel.log qui vole avec une escale.
+function PruneRefuelStopAI()
+
+	--vrai si le vol a une escale ; 2e retour : au moins une escale est sur un point humainOnly
+	local function hasRefuelStop(fl)
+		local found, humainOnly = false, false
+		if fl.route and IsHelicopter[fl.type] then
+			for n = 1, #fl.route do
+				if fl.route[n].id == "LandRefuel" then
+					found = true
+					if fl.route[n].humainOnly then humainOnly = true end
+				end
+			end
+		end
+		return found, humainOnly
+	end
+
+	local function isForbiddenForAI(fl)
+		local found, humainOnly = hasRefuelStop(fl)
+		return found and (humainOnly or not HELI_REFUEL_AI)
+	end
+
+	local function describe(fl)
+		return tostring(fl.name).." "..tostring(fl.type).." "..tostring(fl.task).." -> "..tostring(fl.target_name)
+	end
+
+	HeliRefuelLog("--- apres affectation des joueurs ---")
+
+	pruneAIFlights(isForbiddenForAI, function(fl, removed)
+		if removed then
+			HeliRefuelLog("IA retire | "..describe(fl))
+		else
+			HeliRefuelLog("ALERTE : vol IA avec escale interdite conserve (package protege) | "..describe(fl))
+		end
+	end)
+
+	local nbStop = 0
+	for side, packs in pairs(ATO) do
+		for p = 1, #packs do
+			for role, flights in pairs(packs[p]) do
+				for f = 1, #flights do
+					local fl = flights[f]
+					if hasRefuelStop(fl) then
+						nbStop = nbStop + 1
+						local who = (fl.player and "JOUEUR") or (fl.client and "CLIENT") or "IA"
+						HeliRefuelLog(who.." avec escale | pack "..p.." | "..describe(fl))
+					end
+				end
+			end
+		end
+	end
+	if nbStop == 0 then HeliRefuelLog("aucun vol avec escale") end
 end
 
 local atoMainTaskFound = false
@@ -1270,10 +1118,7 @@ local function csarGroupPossible(sideName, unit)
 				for _, l in pairs(list) do
 					if type(l) == "table" and l.range and sarLoadoutCountryOk(l, unit) then
 
-						local factor = 1
-						if HELI_CLIENT_RANGE_X2 and IsHelicopter[unit.type] then factor = 2 end
-
-						if toTarget <= l.range * factor then
+						if toTarget <= l.range then
 							return true, "pilot in range"
 						end
 
@@ -1335,27 +1180,22 @@ local function sarFallbackInit()
 
 						local txt = "AtoG SAR_FALLBACK groupe "..k.." "..tostring(squadName).." : CSAR remplace par SAR ("..(possible and ("CSAR non servi "..fails.." passe(s)") or why)..")"
 						AddLog(txt)
-						MpTrace(txt)
 						if Debug.debug then print(txt) end
 					else
 						local txt = "AtoG SAR_FALLBACK groupe "..k.." "..tostring(squadName).." : CSAR impossible ("..tostring(why)..") mais aucune cible SAR active sur la base "..tostring(unit.base)
 						AddLog(txt)
-						MpTrace(txt)
 					end
 				end
 
 			elseif unit then
 				local txt = "AtoG SAR_FALLBACK groupe "..k.." "..tostring(squadName).." : pas de repli SAR (tache ou loadout SAR absent)"
 				AddLog(txt)
-				MpTrace(txt)
 			end
 		end
 	end
 end
 
 sarFallbackInit()
-
-HoHeader()		--trace humainOnly : entete de passe
 
 --creat draft sorties
 for sideName, units in pairs(oob_air) do
@@ -2371,7 +2211,7 @@ for sideName, draftT in pairs(draftSorties) do
 								end
 							end
 
-							if Multi.Target[side] == draft.target_name  then
+							if Multi.Target and Multi.Target[side] == draft.target_name  then	--Multi.Target peut etre nil (CAP / SAR)
 
 								--on reserve la place pour un type d'avion prevu pour le MP
 								reserveClient = true
@@ -2646,10 +2486,6 @@ for sideName, draftT in pairs(draftSorties) do
 														-- if isDebugModeB then
 														-- 	debugLog(debuGenTxt1480.."\n"..(tostring(draft.id).." AtoG II pass B_15_g support_requirement passe: humainOnly "..tostring(unitSupport.humainOnly).." passIsClientCondition "..tostring(passIsClientCondition)))
 														-- end
-													end
-
-													if HO_TRACE and HumainOnlyUnit(unitSupport) then
-														HoLog("  SUPPORT_HUMAINONLY draft="..tostring(draft.id).." support_squad="..tostring(unitSupport.name).." reserveClient="..tostring(reserveClient).." overideMP_B="..tostring(overideMP_B).." unit.player="..tostring(unitSupport.player).." unit.client="..tostring(unitSupport.client).." -> passIsClientCondition="..tostring(passIsClientCondition))
 													end
 
 													if isDebugModeB then
@@ -3102,6 +2938,55 @@ for sidePrio, tableauPrio in pairs(targetListPrio) do
 end
 
 
+--HeliRefuel.log : que sont devenus les drafts a escale apres createATO_table ? (lecture seule)
+local function logRefuelDrafts()
+
+	local function hasRefuelStop(draft)
+		for n = 1, #(draft.route or {}) do
+			if draft.route[n].id == "LandRefuel" then return true end
+		end
+		return false
+	end
+
+	local function describe(draft)
+		return tostring(draft.name).." -> "..tostring(draft.target_name)
+			.." | priorite "..tostring(draft.targetPriority).." | score "..string.format("%.2f", draft.score or 0)
+			.." | avions "..tostring(draft.number)
+	end
+
+	for side, drafts in pairs(draftSorties) do
+		local squads = {}	--squads qui ont au moins un draft a escale
+
+		for _, draft in ipairs(drafts) do
+			if hasRefuelStop(draft) then
+				squads[draft.name] = true
+				if draft.atoMainAdded then
+					HeliRefuelLog("PACKAGE cree | "..describe(draft))
+				else
+					local reasons = {}
+					for _, rej in ipairs(draft.rejected or {}) do
+						reasons[#reasons + 1] = tostring(rej.sujet)
+					end
+					if #reasons == 0 then reasons[1] = "aucun motif enregistre" end
+					local avail = AcftAvail and AcftAvail[draft.name]
+					HeliRefuelLog("PACKAGE refuse | "..describe(draft)
+						.." | avions restants "..tostring(avail and avail.unassigned)
+						.." | "..table.concat(reasons, " / "))
+				end
+			end
+		end
+
+		--les missions du meme squad qui sont passees : pour comparer priorite et score
+		for _, draft in ipairs(drafts) do
+			if squads[draft.name] and draft.atoMainAdded and not hasRefuelStop(draft) then
+				HeliRefuelLog("  meme squad, package cree sans escale | "..describe(draft))
+			end
+		end
+	end
+end
+
+logRefuelDrafts()
+
 --log de controle de la preference light / lourd (lecture seule, actif si Debug.debug)
 
 rangePrefReport(draftSorties, ATO)
@@ -3466,13 +3351,6 @@ end
 
 if Debug.debug and Debug.Generator.affiche and string.find(Debug.Generator.chapter, "C") then
 
-	-- local camp_str = "ATO = " .. TableSerialization(ATO, 0)
-	-- local campFile = io.open("Debug/ATO_1_AtoGenerator.lua", "w")
-	-- if campFile then
-	-- 	campFile:write(camp_str)
-	-- 	campFile:close()
-	-- end
-
 	local camp_str = "camp = " .. TableSerialization(camp, 0)
 	local campFile = io.open("Debug/CAMP_Ato_Generator.lua", "w")
 	if campFile then
@@ -3501,8 +3379,5 @@ if Debug.debug then
 
 end
 
-DeepCopyReport()		--PERF 3a : bilan des DeepCopy (log + console), remet le DeepCopy d'origine
 
---trace humainOnly : etat de l'ATO a la fin du generateur (avant l'affectation du joueur)
-HoDumpATO("FIN generateur (avant ATO_PlayerAssign) : vols candidats", false)
 

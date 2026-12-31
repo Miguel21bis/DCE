@@ -1,17 +1,6 @@
 
 
 --//####################### file function:
-function FileExists(path)
-	local file = io.open(path, "r")
-	if file then
-		file:close()
-		return true
-	else
-		return false
-	end
-end
-
-
 function Try_dofile(path)
 	local f3 = io.open(path, "r")
 	if f3 then f3:close(); dofile(path); return true end
@@ -305,6 +294,26 @@ function LoadFileAndUpdate(from)
 		end
 		-- Insérer l'élément à la fin de la table numérique
 		table.insert(targetlist[added.side], added.data)
+	end
+
+	--patrouilles slaved : Init fait autorité sur ces 4 champs (DCE_Manager les modifie en cours de campagne).
+	--CompareTargetLists n'ajoute que les cibles absentes, sans cette recopie Active garderait les anciennes valeurs.
+	for sideInit, targetsInit in pairs(targetlist_init) do
+		local activeByName = {}
+		for _, t in pairs(targetlist[sideInit] or {}) do
+			local name = t.titleName or t.name
+			if name then activeByName[name] = t end
+		end
+		for _, tInit in pairs(targetsInit) do
+			local name = tInit.titleName or tInit.name
+			local tActive = name and activeByName[name]
+			if tActive and (tInit.slaved or tActive.slaved) then
+				tActive.slaved = tInit.slaved and DeepCopy(tInit.slaved)
+				tActive.axis = tInit.axis
+				tActive.threatAuto = tInit.threatAuto
+				tActive.legLength = tInit.legLength
+			end
+		end
 	end
 
 	-- -- Suppression des éléments retirés de targetlist

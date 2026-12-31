@@ -222,6 +222,159 @@ local function checkBug3(txt)
 	end
 end
 
+--=====================================================================================================
+-- threatAuto : position et axe des patrouilles slaved (CAP, AWACS, Refueling, AFAC) selon la menace
+-- Toujours calculé depuis slaved (jamais depuis le résultat précédent) : aucune dérive, aucun hasard.
+-- target.slaved et target.axis ne sont jamais modifiés ; le résultat va dans target.x/y et target.threatAxis.
+--=====================================================================================================
+local TA_SAM_PORTEE_MIN = 15000		-- m : SAM plus courts ignorés
+local TA_SAM_MARGE = 20000			-- m gardés au-delà de la portée
+local TA_ROTATION_MAX = 30			-- degrés autour du maître
+local TA_DEPLACEMENT_MAX = 50000	-- m autour de la position d'origine
+local TA_BASE_DIST_MAX = 600000		-- m : bases aériennes ennemies prises en compte
+local TA_BRANCHE_DEFAUT = 50000		-- m : branche supposée si ni camp_zones ni legLength
+
+local TA_TASKS = { ["CAP"] = true, ["AWACS"] = true, ["Refueling"] = true, ["AFAC"] = true }
+
+local threatAutoLines = {}			-- une ligne par cible, le fichier est réécrit à chaque passe
+
+local function threatAutoLog(key, msg)
+	threatAutoLines[key] = msg
+	local keys = {}
+	for k in pairs(threatAutoLines) do keys[#keys + 1] = k end
+	table.sort(keys)
+	local f = io.open("Debug/ThreatAuto.log", "w")
+	if f then
+		for _, k in ipairs(keys) do f:write(threatAutoLines[k] .. "\n") end
+		f:close()
+	end
+end
+
+-- direction (degrés) d'un ensemble de points vus de p, pondérée en 1/distance² ; nil si aucune
+local function threatBearing(p, points, distMax)
+	local sx, sy = 0, 0
+	for _, t in ipairs(points) do
+		local dx, dy = t.x - p.x, t.y - p.y
+		local d = math.sqrt(dx * dx + dy * dy)
+		if d > 1000 and d <= distMax then
+			sx = sx + dx / (d * d * d)		-- vecteur unitaire (dx/d) pondéré par 1/d²
+			sy = sy + dy / (d * d * d)
+		end
+	end
+	if sx == 0 and sy == 0 then return nil end
+	return math.deg(math.atan2(sy, sx)) % 360
+end
+
+-- bases ennemies ayant au moins un escadron CAP ou Intercept avec des avions prêts
+local function enemyFighterBases(enemySide)
+	local list, done = {}, {}
+	for _, unit in ipairs(oob_air and oob_air[enemySide] or {}) do
+		local base = unit.base and db_airbases[unit.base]
+		if base and not done[unit.base] and not unit.inactive and base.inactive ~= true
+		and base.x and base.y and unit.roster and (unit.roster.ready or 0) > 0
+		and unit.tasks and (unit.tasks["CAP"] or unit.tasks["Intercept"]) then
+			done[unit.base] = true
+			list[#list + 1] = base
+		end
+	end
+	return list
+end
+
+local function enemySams(enemySide)
+	local list = {}
+	for _, t in pairs(groundthreats and groundthreats[enemySide] or {}) do
+		if t.class == "SAM" and not t.hidden and t.x and t.y and (t.range or 0) >= TA_SAM_PORTEE_MIN then
+			list[#list + 1] = t
+		end
+	end
+	return list
+end
+
+-- distance restante entre la branche centrée sur p et la portée du SAM le plus gênant
+local function samMargin(p, axis, leg, sams)
+	local a = GetOffsetPoint(p, axis, leg / 2)
+	local b = GetOffsetPoint(p, axis + 180, leg / 2)
+	local margin, worst = math.huge, nil
+	for _, s in ipairs(sams) do
+		local m = GetTangentDistance(a, b, s) - s.range
+		if m < margin then margin, worst = m, s end
+	end
+	return margin, worst
+end
+
+-- à appeler après le calcul slaved : target.x/y contient alors la position d'origine
+local function applyThreatAuto(sideName, target, master)
+	if target.threatAuto ~= true or not TA_TASKS[target.task] then return end
+	if not groundthreats then return end	--pas de calcul de menaces (ex: debriefing) : slaved/axis tels quels
+
+	local enemySide = DCS_ENI_Side[sideName]
+	local bearing, distance = target.slaved[2], target.slaved[3]
+	local origin = { x = target.x, y = target.y }
+	local key = tostring(sideName) .. "|" .. tostring(target.titleName or target.name)
+
+	local sams = enemySams(enemySide)
+	local threat = threatBearing(origin, enemyFighterBases(enemySide), TA_BASE_DIST_MAX)
+		or threatBearing(origin, sams, math.huge)
+	if not threat then
+		threatAutoLog(key, key .. " : no enemy threat, slaved/axis kept")
+		return
+	end
+
+	local axis = (threat + 90) % 360
+	local leg = target.patternLength or target.legLength or TA_BRANCHE_DEFAUT
+
+	--CAP vers la menace, les autres à l'opposé
+	local ideal = threat
+	if target.task ~= "CAP" then ideal = threat + 180 end
+
+	local rotMax = 0
+	if distance > 0 then
+		local ratio = math.min(1, TA_DEPLACEMENT_MAX / (2 * distance))
+		rotMax = math.min(TA_ROTATION_MAX, math.deg(2 * math.asin(ratio)))
+	end
+	local wanted = (ideal - bearing + 180) % 360 - 180
+	if wanted > rotMax then wanted = rotMax elseif wanted < -rotMax then wanted = -rotMax end
+
+	--rotations essayées : la voulue, puis les autres de la plus proche à la plus éloignée
+	local rotations = { wanted }
+	for r = -rotMax, rotMax, 5 do rotations[#rotations + 1] = r end
+	table.sort(rotations, function(a, b)
+		local da, db = math.abs(a - wanted), math.abs(b - wanted)
+		if da ~= db then return da < db end
+		return a < b
+	end)
+
+	--recul vers le maître par pas de 5 km, seulement si aucune rotation ne convient
+	local best, bestMargin, bestWorst
+	local radius = distance
+	repeat
+		for _, rot in ipairs(rotations) do
+			local p = GetOffsetPoint(master, bearing + rot, radius)
+			if GetDistance(p, origin) <= TA_DEPLACEMENT_MAX + 1 then
+				local margin, worst = samMargin(p, axis, leg, sams)
+				if not bestMargin or margin > bestMargin then
+					best, bestMargin, bestWorst = p, margin, worst
+				end
+				if margin >= TA_SAM_MARGE then break end
+			end
+		end
+		radius = radius - 5000
+	until (bestMargin and bestMargin >= TA_SAM_MARGE) or radius < 0 or distance - radius > TA_DEPLACEMENT_MAX
+
+	if not best then best = origin end
+
+	target.x, target.y = best.x, best.y
+	target.threatAxis = math.floor(axis + 0.5) % 360
+
+	local msg = key .. " : threat bearing " .. math.floor(threat) .. ", axis " .. target.threatAxis
+		.. ", moved " .. math.floor(GetDistance(best, origin) / 1000 + 0.5) .. " km"
+	if bestMargin and bestMargin < TA_SAM_MARGE then
+		msg = msg .. " ; WARNING SAM margin " .. math.floor(bestMargin / 1000) .. " km (" .. tostring(bestWorst and bestWorst.name) .. ")"
+	end
+	threatAutoLog(key, msg)
+end
+
+
 local function checkElementXY(nameSearch, targetside)
 	--pour eviter les doubles target comme base strategique
 	--recherche position xy dans oob_ground
@@ -778,10 +931,9 @@ if camp_ZoneSAR and camp_ZoneSAR ~= nil then
 					print("DcUT Error_04 : No pilot in this SAR zone: "..tostring(zoneName).." for side "..tostring(sideTL) )
 					AddLog("DcUT Error_04 : No pilot in this SAR zone: "..tostring(zoneName).." for side "..tostring(sideTL) )
 					-- os.execute 'pause'
-					break
 				end
 
-				for i = 1, #zPilots do
+				for i = 1, zPilots[1] and #zPilots or 0 do		--une zone vide ne bloque plus les zones suivantes
 
 					if not Index_ejectPil[zPilots[i].name] then
 
@@ -961,6 +1113,13 @@ for sideName, targets in pairs(targetlist) do													--Iterate through all 
 						if zone and zone.shape == "pattern" then							--hippodrome : axe et longueur
 							target.patternAxis = zone.axis
 							target.patternLength = zone.length
+						elseif zone and zone.shape == "polygon" and target.task == "Reconnaissance" then
+							--reco : un point au hasard dans le polygone, le meme pendant toute la generation
+							ReconPoints = ReconPoints or {}
+							local key = tostring(target.titleName or target.name).."|"..target.refpoint
+							ReconPoints[key] = ReconPoints[key] or RandomPointInCampZone(zone)
+							target.x = ReconPoints[key].x
+							target.y = ReconPoints[key].y
 						elseif zone and zone.shape == "line" then							--ligne : une suite de points
 							target.MultiPoints = {}
 							for n = 1, #zone.points do
@@ -975,6 +1134,8 @@ for sideName, targets in pairs(targetlist) do													--Iterate through all 
 			end
 		end
 
+		target.threatAxis = nil															--axe threatAuto : recalculé à chaque passe
+
 		--target position slaved to group/unit
 		if target.slaved then															--target coordinates are slaved relative to a group/unit
 
@@ -986,7 +1147,7 @@ for sideName, targets in pairs(targetlist) do													--Iterate through all 
 			local master_y
 
 			--find either master group or units (vehicle or ship) and get master  x-y coordinates
-			for countryN, country in pairs(oob_ground[sideName]) do										--go through sides(red/blue)
+			for countryN, country in pairs(oob_ground[sideName] or {}) do								--go through sides(red/blue)
 				if country.vehicle then													--country has vehicles
 					for group_n,group in ipairs(country.vehicle.group) do				--go through groups
 						if group.name == master then
@@ -1027,8 +1188,15 @@ for sideName, targets in pairs(targetlist) do													--Iterate through all 
 			if master_x and master_y then													--a master was found
 				target.x = master_x + math.cos(math.rad(bearing)) * distance				--update target position relative to master position
 				target.y = master_y + math.sin(math.rad(bearing)) * distance				--update target position relative to master position
+
+				local ok, err = pcall(applyThreatAuto, sideName, target, { x = master_x, y = master_y })
+				if not ok then																--en cas d'erreur, la position slaved d'origine reste
+					local txt = "DC_UT threatAuto error on target '" .. tostring(target.titleName) .. "': " .. tostring(err)
+					threatAutoLog(tostring(sideName) .. "|" .. tostring(target.titleName), txt)
+					AddLog(txt)
+				end
 			else																			--no master was found
-				checkBug3(" Error_02 target position slaved to group/unit : Master '" .. master .. "' of target '" ..  "' not found!")
+				checkBug3(" Error_02 target position slaved to group/unit : Master '" .. tostring(master) .. "' of target '" .. tostring(target.titleName) .. "' not found!")
 			end
 		end
 
@@ -1106,7 +1274,7 @@ for sideName, targets in pairs(targetlist) do													--Iterate through all 
 						}
 					end
 				end
-				if target.additionalGroupName_MainObjective then
+				if target.additionalGroupName_MainObjective and target.additionalGroupName then
 					for checkGroupN, checkGroupName in pairs(target.additionalGroupName) do
 						checkGroup[checkGroupName] = {
 							MainObjective = true,
@@ -1189,6 +1357,9 @@ for sideName, targets in pairs(targetlist) do													--Iterate through all 
 							table.insert(target.elements, elementTemp)
 						end
 
+					end
+
+					--PERF: une seule passe quand tous les elements sont à jour (avant : répétée pour chaque unité)
 						if GroundthreatsAll then
 							local threats = GroundthreatsAll[DCS_ENI_Side[sideName]]
 							if threats then
@@ -1210,7 +1381,6 @@ for sideName, targets in pairs(targetlist) do													--Iterate through all 
 								end
 							end
 						end
-					end
 
 					target.range = maxRange
 
@@ -1261,7 +1431,7 @@ for sideName, targets in pairs(targetlist) do													--Iterate through all 
 						end
 
 						if not target.inactive and (element.x == 0 or not element.x)  then
-							checkBug3(" Error_05 : this targelist item was not found in oob_ground or base_mission, a space character error or -1?:  |" .. element.name .. "|")
+							checkBug3(" Error_05 : this targelist item was not found in oob_ground or base_mission, a space character error or -1?:  |" .. tostring(element.name) .. "|")
 						end
 					end
 				end
@@ -1286,7 +1456,7 @@ for sideName, targets in pairs(targetlist) do													--Iterate through all 
 						end
 					else
 
-						local txt = "DcUT no found xy "..target.titleName.." (normal message if it's a template activation)"
+						local txt = "DcUT no found xy "..tostring(target.titleName).." (normal message if it's a template activation)"
 						AddLog("DC_UT checkBug_xy :"..txt)
 					end
 				end
@@ -1310,7 +1480,7 @@ for sideName, targets in pairs(targetlist) do													--Iterate through all 
 								target.x = db_airbases[target.name].x						--add x coordinate of target
 								target.y = db_airbases[target.name].y						--add y coordinate of target
 								if not target.x or target.x == nil then
-									checkBug3(" Error_7: this base |"..target.name.."| linked to this objective  (targetlist_ini.lua)|"..target.titleName.."| was not found in the file (db_airbase.lua)")
+									checkBug3(" Error_7: this base |"..tostring(target.name).."| linked to this objective  (targetlist_ini.lua)|"..tostring(target.titleName).."| was not found in the file (db_airbase.lua)")
 
 								end
 							end
@@ -1318,7 +1488,7 @@ for sideName, targets in pairs(targetlist) do													--Iterate through all 
 					end
 				end
 				if not target.foundOobGround then
-					checkBug3(" Error_8: this base |"..target.name.."| linked to this objective  (targetlist_ini.lua)|"..target.titleName.."| was not found in the file (db_airbase.lua)")
+					checkBug3(" Error_8: this base |"..tostring(target.name).."| linked to this objective  (targetlist_ini.lua)|"..tostring(target.titleName).."| was not found in the file (db_airbase.lua)")
 				end
 
 			end
@@ -1391,8 +1561,8 @@ for sideName, targets in pairs(targetlist) do													--Iterate through all 
 			end
 
 
-			-- if not target.foundOobGround then checkBug3("DC_UT Anti-ship Strike error Not Found "..target.titleName) end
-			if not target.foundOobGround then checkBug3(" Error_9: this Ship |"..target.name.."| linked to this objective  (targetlist_ini.lua)|"..target.titleName.."| was not found in the file (base_mission.miz or template)") end
+			-- if not target.foundOobGround then checkBug3("DC_UT Anti-ship Strike error Not Found "..tostring(target.titleName)) end
+			if not target.foundOobGround then checkBug3(" Error_9: this Ship |"..tostring(target.name).."| linked to this objective  (targetlist_ini.lua)|"..tostring(target.titleName).."| was not found in the file (base_mission.miz or template)") end
 
 		elseif target.task == "Transport" and target.wargameLogistic == "airlift" then		--WARGAME airlift (DCE_Manager) : destination = point WG_POINT_..., PAS un aerodrome
 			--Pourquoi: la branche native Transport/Nothing plus bas lit db_airbases[target.destination].x : ca plante
@@ -1417,21 +1587,28 @@ for sideName, targets in pairs(targetlist) do													--Iterate through all 
 			elseif target.destination and not db_airbases[target.destination].x then
 				print("DcUT from targetlist/destination, no found |"..tostring(target.destination).."| xy position, in db_airbases ")
 			end
-			target.x = db_airbases[target.destination].x
-			target.y = db_airbases[target.destination].y
+			local destBase = target.destination and db_airbases[target.destination]
+			if destBase and destBase.x and destBase.y then
+				target.x = destBase.x
+				target.y = destBase.y
+			else																			--avant : plantage de la génération
+				target.ATO = false
+				AddLog("DC_UT Error_13: destination |"..tostring(target.destination).."| of target |"..tostring(target.titleName).."| unusable, target removed from ATO")
+			end
 
 		elseif target.task == "CSAR" then
 			target.alive = 100
 			target.alive_last = 0
 
 			if not target.x then
-				checkBug3(" Error_10: The x and y positions of this CSAR position are missing:  '" .. target.titleName .. "!")
+				checkBug3(" Error_10: The x and y positions of this CSAR position are missing:  '" .. tostring(target.titleName) .. "!")
 			end
+			local nbElem = math.max(1, target.elements and #target.elements or 1)		--un pilote éjecté n'a pas d'elements
 			if target.dead then															--if target element is dead
-				target.alive = target.alive - 100 / #target.elements				--reduce target alive percentage
+				target.alive = target.alive - 100 / nbElem							--reduce target alive percentage
 			end
 			if target.dead_last then
-				target.alive_last = target.alive_last + 100 / #target.elements		--add target died in last mission percentage
+				target.alive_last = target.alive_last + 100 / nbElem				--add target died in last mission percentage
 			end
 
 			target.alive = math.floor(target.alive)
@@ -1445,7 +1622,7 @@ for sideName, targets in pairs(targetlist) do													--Iterate through all 
 
 			-- local t_ru = os.clock()
 
-			debugTxt = debugTxt.." 0 "..target.db_airbaseName
+			debugTxt = debugTxt.." 0 "..tostring(target.db_airbaseName)
 
 			if db_airbases[target.db_airbaseName] then									--if the target airbase has an entry in db_airbases table
 
@@ -1579,7 +1756,7 @@ for sideName, targets in pairs(targetlist) do													--Iterate through all 
 
 				else
 					local txtBug = "DcUT The information runway hdg and lenght and position runway.x, runway.y are missing in the file db_airbases.lua to create the portions to attack.\n"
-					txtBug = txtBug .."DcUT Bug related to the targetlist_init.lua file in the target: : "..target.titleName.."\n"
+					txtBug = txtBug .."DcUT Bug related to the targetlist_init.lua file in the target: : "..tostring(target.titleName).."\n"
 
 					AddLog(txtBug)
 
@@ -1590,12 +1767,12 @@ for sideName, targets in pairs(targetlist) do													--Iterate through all 
 				end
 
 				if not target.x or target.x == nil then
-					checkBug3(" Error_11: this base |"..target.db_airbaseName.."| linked to this objective  (targetlist_ini.lua)|"..target.titleName.."| was not found in the file (db_airbase.lua)")
+					checkBug3(" Error_11: this base |"..tostring(target.db_airbaseName).."| linked to this objective  (targetlist_ini.lua)|"..tostring(target.titleName).."| was not found in the file (db_airbase.lua)")
 				end
 			end
 
 			if not target.foundOobGround then
-				local txt = " Error_12: this base |"..target.db_airbaseName.."| linked to this objective  (targetlist_ini.lua)|"..target.titleName.."| was not found in the file (db_airbase.lua) "..tostring(debugTxt)
+				local txt = " Error_12: this base |"..tostring(target.db_airbaseName).."| linked to this objective  (targetlist_ini.lua)|"..tostring(target.titleName).."| was not found in the file (db_airbase.lua) "..tostring(debugTxt)
 				checkBug3(txt)
 			end
 
@@ -2019,7 +2196,7 @@ for targetSide, targets in pairs(targetlist) do
 
 				if element.class and element.class == "MapObject" and element.dead and not oob_scen[element.name] then
 
-					-- print("DC_UpdateScen_B4a (+) add MapObject scen "..element.name)
+					-- print("DC_UpdateScen_B4a (+) add MapObject scen "..tostring(element.name))
 
 					oob_scen[element.name] = {
 						x = element.x,

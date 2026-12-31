@@ -17,7 +17,7 @@
 -- Coordonnees .miz : x = nord, y = est.
 -------------------------------------------------------------------------------------------------------
 if not versionDCE then versionDCE = {} end
-versionDCE["DC_EjectedPilotWalk.lua"] = "0.6.0"
+versionDCE["DC_EjectedPilotWalk.lua"] = "0.6.1"
 -------------------------------------------------------------------------------------------------------
 
 local journalWalk = true		-- ecriture des journaux (la marche a lieu dans les deux cas)
@@ -51,10 +51,11 @@ local function walkLog(txt)
 	logLines[#logLines + 1] = txt
 end
 
--- chemin d'ecriture : dossier Debriefing de la mission en cours
+-- chemin d'ecriture : dossier Debriefing de la mission jouee (debrief) ou en preparation (generation)
 local function outputPath(fileName)
-	if DebriefFilePath and tonumber(camp.mission) then
-		return DebriefFilePath(tonumber(camp.mission), fileName)
+	local folderMission = DebriefLogMission or tonumber(camp.mission)
+	if DebriefFilePath and folderMission then
+		return DebriefFilePath(folderMission, fileName)
 	end
 	return "Debug/" .. fileName
 end
@@ -643,10 +644,10 @@ end
 -------------------------------------------------------------------------------------------------------
 -- historique (debug)
 -------------------------------------------------------------------------------------------------------
--- l'historique le plus recent : mission en cours, sinon les precedentes (sans creer leurs dossiers)
+-- l'historique le plus recent : dossier courant, sinon les precedents (sans creer leurs dossiers)
 local function loadHistory()
 	local chunk, err = nil, nil
-	for n = tonumber(camp.mission) or 0, 1, -1 do
+	for n = DebriefLogMission or tonumber(camp.mission) or 0, 1, -1 do
 		local path = string.format("Debriefing/Mission_%02d/%s", n, HISTORY_NAME)
 		local f = io.open(path, "r")
 		if f then
