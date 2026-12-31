@@ -65,6 +65,9 @@ local Task_EngageAir = AtoFP.Task_EngageAir
 local getTankerTACAN = AtoFP.getTankerTACAN
 local Task_Service = AtoFP.Task_Service
 local Task_Orbit = AtoFP.Task_Orbit
+local Task_Refueling = AtoFP.Task_Refueling
+--ravitaillement en vol : choix des vols et waypoint "Refuel", avant la boucle du plan de vol (voir Debug\AirRefuel.log)
+Include("ATO_AirRefuel.lua")
 local Task_Option = AtoFP.Task_Option
 local getCallsign = AtoFP.getCallsign
 local start_Set_Ai_Task = AtoFP.start_Set_Ai_Task
@@ -462,7 +465,8 @@ local function PrepTaskCheck(flight, f, goupTaskTemp, typeCible)
 local breakloop = false
 local goodTask = true
 local id_task = ""
-if not TaskByPlane[goupTaskTemp][flight[f].type] or not GoupTaskByTypeTarget[typeCible][goupTaskTemp] then
+if not (TaskByPlane[goupTaskTemp] and TaskByPlane[goupTaskTemp][flight[f].type])
+or not (GoupTaskByTypeTarget[typeCible] and GoupTaskByTypeTarget[typeCible][goupTaskTemp]) then
 
 	local txt = "AtoFP if not TaskByPlane[GoupTaskTemp][flight[f].type]  "..tostring(goupTaskTemp).." type: "..tostring(flight[f].type)
 	AddLog(txt)
@@ -474,7 +478,7 @@ if not TaskByPlane[goupTaskTemp][flight[f].type] or not GoupTaskByTypeTarget[typ
 		for type_, value in pairs(plane) do
 			if type_ == flight[f].type then
 				--iteration de la table id/task possible
-				for task_, idStrike in pairs(GoupTaskByTypeTarget[typeCible]) do
+				for task_, idStrike in pairs(GoupTaskByTypeTarget[typeCible] or {}) do
 					if groupTaskTemp == task_ then
 						for idStrike_, value2 in pairs(idStrike) do
 							if idStrike_ and idStrike_ ~= nil then
@@ -523,7 +527,7 @@ if not TaskByPlane[goupTaskTemp][flight[f].type] or not GoupTaskByTypeTarget[typ
 else
 
 	--iteration de la table id/task possible
-	for task_, idStrike in pairs(GoupTaskByTypeTarget[typeCible]) do
+	for task_, idStrike in pairs(GoupTaskByTypeTarget[typeCible] or {}) do
 		for idStrike_, value2 in pairs(idStrike) do
 			if idStrike_ and idStrike_ ~= nil then
 				if GoupTask[goupTaskTemp] and  GoupTask[goupTaskTemp][idStrike_] then
@@ -1298,7 +1302,7 @@ if flight[f].route[w].id == "Departure" or flight[f].route[w].id == "Spawn" then
 
 			-- ** ignorer le ravito Vol WPT1
 			task_entry = {
-				["number"] = 4,
+				["number"] = #waypoints[w]["task"]["params"]["tasks"] + 1,
 				["auto"] = false,
 				["id"] = "WrappedAction",
 				["name"] = "BINGO RTB: ignorer le ravito Vol WPT1",
@@ -1318,7 +1322,10 @@ if flight[f].route[w].id == "Departure" or flight[f].route[w].id == "Spawn" then
 			}
 
 
-			table.insert(waypoints[w]["task"]["params"]["tasks"], task_entry)
+			--ravitaillement impose a un joueur / client : ses ailiers IA doivent pouvoir ravitailler
+			if not (flight[f].airRefuel and (flight[f].player or flight[f].client)) then
+				table.insert(waypoints[w]["task"]["params"]["tasks"], task_entry)
+			end
 
 		end --heavyBomber or not
 
@@ -2064,6 +2071,39 @@ end
 -- Waypoint (B9) : Station / Assemble (ravitailleurs, AWACS), empilement.
 -- Code d'origine inchangé (décalé de 4 tabulations vers la gauche). Les paramètres sont les variables de la boucle / du vol utilisées.
 -- Rend : speed
+--= = = = = = = =  = = = = = = = = = =  = = = = = = = = = =  ==  = = =
+-- Ravitaillement en vol (waypoint "Refuel" ajoute par ATO_AirRefuel.lua) : taches des vols IA.
+-- Refuel : orbite d'attente, ravitaillement autorise, tache Refueling. Join : ravitaillement a nouveau interdit, orbite jusqu'a l'ETA.
+local function airRefuelTasks(flight, f, is_helicopter, w, waypoints)
+	local wp = flight[f].route[w]
+	if not flight[f].airRefuel or is_helicopter then return end
+
+	if wp.id == "Refuel" then
+		waypoints[w].refuelStop = wp.refuelStop			--lu par les recalculs d'ETA et le detecteur +T13
+	end
+	if flight[f].player or flight[f].client then return end	--humains : point de passage et briefing seulement
+
+	if wp.id == "Refuel" then
+		waypoints[w]["ETA_locked"] = false
+		waypoints[w]["speed_locked"] = true
+		if not wp.tankerOk then return end
+
+		local tasks = waypoints[w]["task"]["params"]["tasks"]
+		table.insert(tasks, Task_Orbit(tasks, "orbit (Refuel)", waypoints[w]["alt"], "Circle", waypoints[w]["speed"], wp.eta + 180))
+		table.insert(tasks, Task_Option(tasks, "BINGO RTB: ravito autorise (Refuel)", 6, true))
+		table.insert(tasks, Task_Refueling(tasks, "Refueling", wp.eta + wp.refuelStop + 300))
+
+	elseif wp.id == "Join" then
+		waypoints[w]["ETA_locked"] = false				--la duree du ravitaillement varie : l'orbite cale l'heure
+		waypoints[w]["speed_locked"] = true
+
+		local tasks = waypoints[w]["task"]["params"]["tasks"]
+		table.insert(tasks, Task_Option(tasks, "BINGO RTB: ignorer le ravito (apres Refuel)", 6, false))
+		table.insert(tasks, Task_Orbit(tasks, "orbit (Join apres Refuel)", waypoints[w]["alt"], "Circle", waypoints[w]["speed"], waypoints[w]["ETA"]))
+	end
+end
+
+
 local function WpStationAssemble(flight, f, p, groupName, is_helicopter, pack, speed, w, waypoints)
 if flight[f].route[w].id == "Station" and flight[f].route[w + 1] and flight[f].route[w + 1].id == "Station" then
 	if flight[f].task == "CAP" then
@@ -2119,7 +2159,7 @@ if flight[f].route[w].id == "Station" and flight[f].route[w + 1] and flight[f].r
 			local laserCode3 = 0
 			local LaserCode = ""
 
-			if not pack[p].main[f].target.LaserCode then
+			if not (pack[p].main[f] and pack[p].main[f].target.LaserCode) then
 
 				laserCode1 = math.random(1,7)
 				laserCode2 = math.random(1,8)
@@ -2326,6 +2366,7 @@ if flight[f].route[w].id == "Station" and flight[f].route[w + 1] and flight[f].r
 	local task_entry = Task_Orbit(waypoints[w]["task"]["params"]["tasks"], nil, tempAltitude, "Race-Track", flight[f].loadout.vAttack, flight[f].route[w + 1].eta)
 	table.insert(waypoints[w]["task"]["params"]["tasks"], task_entry)
 end
+airRefuelTasks(flight, f, is_helicopter, w, waypoints)
 return speed
 end
 
@@ -2720,7 +2761,7 @@ if flight[f].task == "CSAR" then
 			waypoints[n]["alt"] = altEjected
 
 			--demande à tous les ejectedPilot de la zone d'allumer leur radio à 10mn avant l'eta
-			for m=1, #camp.SAR.pilotEjected do
+			for m=1, #(camp.SAR and camp.SAR.pilotEjected or {}) do
 				if camp.SAR.pilotEjected[m].MGRS_Chute == flight[f].target_name
 				and camp.SAR.pilotEjected[m].side == sideName then
 					camp.SAR.pilotEjected[m].radio_start = waypoints[n].ETA - 600
@@ -3050,7 +3091,7 @@ for n = 1, flight[f].number do
 
 			if isHumain then
 				-- print("passe C10 isHumain")
-				if Data_divers[type_withProp] and Data_divers[type_withProp].alignment_PropAircraft and Data_divers[flight[f].type].alignment_PropAircraft[mission_ini.alignment_Mode] then
+				if Data_divers[type_withProp] and Data_divers[type_withProp].alignment_PropAircraft and Data_divers[type_withProp].alignment_PropAircraft[mission_ini.alignment_Mode] then
 
 					--règle la/les valeurs des variables de vitesse d'alignement dans la table AddPropAircraft 
 					for key, value in pairs(Data_divers[type_withProp].alignment_PropAircraft[mission_ini.alignment_Mode]) do
@@ -3395,6 +3436,7 @@ local function FlightFrequencyAndGroup(flight, f, p, sideName, goupTaskTemp, gro
 				local legFix = GetDistance(waypoints[w - 1], waypoints[w])
 				etaFix = etaFix + (legFix / speedFix)
 				if waypoints[w - 1].briefing_name == "LandRefuel" then etaFix = etaFix + 900 end	--escale helico : 900 s au sol
+				etaFix = etaFix + (waypoints[w - 1].refuelStop or 0)								--ravitaillement en vol
 				waypoints[w]["ETA"] = etaFix
 			end
 		end
@@ -3720,9 +3762,10 @@ local function FlightGroupAndSpawn(flight, f, p, role, addMessageForGroup, baseI
 						if flagInsertSixpack then																		--si le vol postulait pour le sixpack, on le supprime de la table
 							table.remove(cv_testSixPack[flight[f].base])
 							flagInsertSixpack  = false
-							for forTiming, value in pairs(cv_deckReservations[flight[f].base]) do
-								if value == group.name then
-									cv_deckReservations[flight[f].base][value] = nil
+							local reservations = cv_deckReservations[flight[f].base] or {}
+							for n = #reservations, 1, -1 do
+								if reservations[n].groupName == group.name then
+									table.remove(reservations, n)
 								end
 							end
 						end
@@ -5224,6 +5267,11 @@ for wtpN, wptData in ipairs(group.route.points) do
 		if wptData.briefing_name == "LandRefuel" then
 			calPostETA = calPostETA + 900
 			infoCompl = " (incl. escale 900 s)"
+		end
+
+		if wptData.refuelStop then
+			calPostETA = calPostETA + wptData.refuelStop
+			infoCompl = " (incl. ravitaillement "..tostring(wptData.refuelStop).." s)"
 		end
 
 		--cherche si un cercle est demandé:

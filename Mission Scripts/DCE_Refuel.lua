@@ -39,7 +39,8 @@ local function dist(x1, y1, x2, y2)
 end
 
 local function isStopPoint(p)
-	return type(p) == "table" and (p.briefing_name == "LandRefuel" or p.type == "LandingReFuAr")
+	-- pas de test sur p.type : l'atterrissage final peut aussi etre "LandingReFuAr"
+	return type(p) == "table" and p.briefing_name == "LandRefuel"
 end
 
 local function findStop(points)

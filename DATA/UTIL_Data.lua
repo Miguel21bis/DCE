@@ -2,7 +2,7 @@
 ------------------------------------------------------------------------------------------------------- 
 ------------------------------------------------------------------------------------------------------- 
 if not versionDCE then versionDCE = {} end
-versionDCE["UTIL_Data.lua"] = "1.15.95"
+versionDCE["UTIL_Data.lua"] = "1.15.96"
 ------------------------------------------------------------------------------------------------------- 
 
 if Debug.debug then
@@ -757,7 +757,7 @@ Data_divers = {
 		folderModName = "AV8BNA",
 		vCruise = 230,
 		hCruise = 4500,
-		refuellingReceptacleType = "drogue"
+		tanker_type = 2			--2 = panier
 	},
 	["A-4E-C"] = 	{--mod
 		instrumentUnits = "imperial",
@@ -767,14 +767,14 @@ Data_divers = {
 		folderModName = "A-4E-C",
 		vCruise = 221,
 		hCruise = 10630,--TODO a confirmer
-		refuellingReceptacleType = "drogue"
+		tanker_type = 2			--2 = panier
 	},
 	["A6E"] = 	{--natif ED mais folder name particulier
 		instrumentUnits = "imperial",
 		moduleName = "A-6E",
 		folderModName = "A-6E",
 		EPLRS_Capacity = false,
-		refuellingType = "drogue",
+		tanker_type = 2,			--2 = panier
 		vCruise = 216,
 		hCruise = 10670,
 	},
@@ -899,7 +899,7 @@ Data_divers = {
 		vCruise = 245,		--TODO a confirmer
 		hCruise = 5486.4,
 		playable = true,
-		refuellingReceptacleType = "drogue"
+		tanker_type = 2			--2 = panier
 	},
 
 	["vwv_crusader"] = 	{				--Mod
@@ -934,7 +934,7 @@ Data_divers = {
 		folderModName = "A-10",
 		vCruise = 154,
 		hCruise = 7600,
-		refuellingReceptacleType = "probe"
+		tanker_type = 1			--1 = boom
 	},
 
 	["A-10C"] = 	{
@@ -949,7 +949,7 @@ Data_divers = {
 
 		vCruise = 154,
 		hCruise = 7600,
-		refuellingReceptacleType = "probe"
+		tanker_type = 1			--1 = boom
 	},
 	["A-10C_2"] = 	{
 		instrumentUnits = "imperial",
@@ -966,7 +966,7 @@ Data_divers = {
 		playable = true,
 		vCruise = 154,
 		hCruise = 7600,
-		refuellingReceptacleType = "probe"
+		tanker_type = 1			--1 = boom
 	},
 
 	["a_37_dragonfly"] = 	{							--name, next to DisplayName
@@ -1081,7 +1081,7 @@ Data_divers = {
 		EPLRS_Capacity = false,
 		folderModName = "F-100D",
 		playable = true,
-		refuellingReceptacleType = "drogue"
+		tanker_type = 2			--2 = panier
 	},
 
 	["vwv_rf101b"] = 	{
@@ -1162,7 +1162,7 @@ Data_divers = {
 		},
 		vCruise = 215,--a peaufiner
 		hCruise = 9000,--a peaufiner
-		refuellingReceptacleType = "probe"
+		tanker_type = 1			--1 = boom
 	},
 	["F-5E-3"] = 	{
 		instrumentUnits = "imperial",
@@ -1181,7 +1181,7 @@ Data_divers = {
 		addTasks = {                     -- defined in db_units_planes.lua
 			aircraft_task("Escort"),
 		},
-		refuellingReceptacleType = "drogue"
+		tanker_type = 2			--2 = panier
 	},
 	["F-14"] = 	{--Common aircraft definitions
 		instrumentUnits = "imperial",
@@ -1206,7 +1206,7 @@ Data_divers = {
 		},
 		vCruise = 230,
 		hCruise = 9140,
-		refuellingReceptacleType = "drogue"
+		tanker_type = 2			--2 = panier
 	},
 	["F-14A-135-GR-Early"] = 	{
 		folderModName = "F14",
@@ -1227,7 +1227,7 @@ Data_divers = {
 		},
 		vCruise = 230,
 		hCruise = 9140,
-		refuellingReceptacleType = "drogue"
+		tanker_type = 2			--2 = panier
 	},
 
 	["F-14A-135-GR"] = 	{
@@ -1249,7 +1249,7 @@ Data_divers = {
 		},
 		vCruise = 230,
 		hCruise = 9140,
-		refuellingReceptacleType = "drogue"
+		tanker_type = 2			--2 = panier
 	},
 
 	["F-14B"] = 	{
@@ -1271,7 +1271,7 @@ Data_divers = {
 		},
 		vCruise = 230,
 		hCruise = 9140,
-		refuellingReceptacleType = "drogue"
+		tanker_type = 2			--2 = panier
 	},
 
 	["F-14BU"] = 	{
@@ -1293,7 +1293,7 @@ Data_divers = {
 		},
 		vCruise = 230,
 		hCruise = 9140,
-		refuellingReceptacleType = "drogue"
+		tanker_type = 2			--2 = panier
 	},
 
 	
@@ -1335,7 +1335,7 @@ Data_divers = {
 		-- },-- end of Tasks
 		vCruise = 250,
 		hCruise = 12670,
-		refuellingReceptacleType = "probe"
+		tanker_type = 1			--1 = boom
 	},
 	["F-16C_50"] = 	{
 		instrumentUnits = "imperial",
@@ -1355,7 +1355,7 @@ Data_divers = {
 		playable = true,
 		vCruise = 220,
 		hCruise = 9140,
-		refuellingReceptacleType = "probe"
+		tanker_type = 1			--1 = boom
 	},
 	["F-16C bl.52d"] = 	{
 		instrumentUnits = "imperial",
@@ -1393,7 +1393,7 @@ Data_divers = {
 		playable = true,
 		vCruise = 230,
 		hCruise = 7548,
-		refuellingReceptacleType = "drogue"
+		tanker_type = 2			--2 = panier
 	},
 
 	["H-6J"] = 	{
@@ -1430,7 +1430,7 @@ Data_divers = {
 	["Mirage-F1"] = {
 		folderModName = "Mirage-F1",
 		inherited_All_Mod_From = "Mirage-F1C",	--defaut : radio lue sur le Mirage-F1C (surchargé par BE)
-		-- volontairement absent ici : refuellingReceptacleType (a verifier version par version)
+		-- volontairement absent ici : tanker_type (a verifier version par version)
 		-- et instrumentUnits (jamais renseigne sur les Mirage officiels)
 	},
 
@@ -1449,7 +1449,7 @@ Data_divers = {
 				["INSStartMode"] = 0,
 			}
 		},
-		refuellingReceptacleType = "drogue",
+		tanker_type = 2,			--2 = panier
 	},
 	["Mirage-F1BE"] = {
 		playable = true,
@@ -1475,7 +1475,7 @@ Data_divers = {
 			}
 		},
 
-		refuellingReceptacleType = "drogue",
+		tanker_type = 2,			--2 = panier
 		vCruise = 250,
 		hCruise = 8000,
 	},
@@ -2125,7 +2125,7 @@ Data_divers = {
 		instrumentUnits = "imperial",
 		EPLRS_Capacity = false,
 		flyingAlone = true,
-		refuellingType = "drogue",
+		tanker_type = 2,			--2 = panier
 		vCruise = 180,
 		hCruise = 1828.8,
 	},
@@ -2134,7 +2134,7 @@ Data_divers = {
 		EPLRS_Capacity = false,
 		vCruise = 185,
 		hCruise = 7345,
-		refuellingType = "drogue"
+		tanker_type = 2			--2 = panier
 	},
 	["KC-135"] = {
 		instrumentUnits = "imperial",
@@ -2145,15 +2145,17 @@ Data_divers = {
 		},
 		vCruise = 185,
 		hCruise = 7345,
-		refuellingType = "probe"
+		tanker_type = 1			--1 = boom
 	},
 	["KC130"] = {
 		instrumentUnits = "imperial",
 		EPLRS_Capacity = false,
+		tanker_type = 2,			--2 = panier
 	},
 	["IL-78M"] = {
 		instrumentUnits = "russian",
 		EPLRS_Capacity = false,
+		tanker_type = 2,			--2 = panier
 	},
 
 	["Su-24MR"] = {
@@ -4527,6 +4529,25 @@ function DataCompilation_DataDiscoveryA2(opts)
 		return techIndex[aircraftName]
 	end
 
+	-- tanker_type lu dans la definition DCS du module : 0 = pas d'AAR, 1 = perche rigide (boom), 2 = panier.
+	-- La valeur 1 ou 2 du module est prioritaire sur Data_divers. Un 0 ne remplace jamais une valeur
+	-- saisie a la main (certains mods le laissent a 0 alors que l'avion ravitaille).
+	local function applyTankerType(dst, planeType, value)
+		if value ~= 0 and value ~= 1 and value ~= 2 then return end		-- absent, stub ou valeur inconnue
+
+		local old = dst.tanker_type
+		if value == 0 then
+			if old == nil then dst.tanker_type = 0 end
+			return
+		end
+
+		if old ~= nil and old ~= value then
+			log("DataDiscoveryA2 [" .. tostring(planeType) .. "] tanker_type : module = " .. value
+				.. ", Data_divers = " .. tostring(old) .. " ; valeur du module retenue")
+		end
+		dst.tanker_type = value
+	end
+
 	local function discoverPlane(planeType, planeData)
 
 		local folderModName = planeData.folderModName
@@ -4605,6 +4626,10 @@ function DataCompilation_DataDiscoveryA2(opts)
 			if wanted then
 				if isWantedAircraft(aircraft, wanted, #collected == 1) then
 					matched = true
+
+					if not radioOnly then
+						applyTankerType(dst, planeType, aircraft.tanker_type)
+					end
 
 					local tasksOk = cleanTasks(aircraft.Tasks)
 

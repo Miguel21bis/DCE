@@ -36,6 +36,10 @@ mission_ini_check = {
 	persistentACFT_FileNameCache  = "",      -- @ui text group="Aircraft" label="(F-4E option) Damaged aircraft cache filename" help=Filename of the damaged aircraft cache, in the Heatblur folder (example: "NAM_Campaign"). [default: ""]
 	persistentACFT_TailNb         = "",      -- @ui text group="Aircraft" label="(F-4E option) Damaged aircraft tail number" help=Tail number of the damaged aircraft (example: "021" for "FT-021"). [default: ""]
 		
+	--***air-to-air refueling***
+	airRefuel_AI_maxPack          = 2,       -- @ui numeric min=0 max=4 group="Air refueling" label="AI packages refueled per side" help=Number of AI strike packages per side that refuel in flight on the way in (farthest targets first). 0 = disabled. [default: 2]
+	airRefuel_player              = true,    -- @ui checkbox group="Air refueling" label="Mandatory refueling for players" help=Adds a Refuel waypoint near a compatible tanker to player/client flights and shifts the flight plan accordingly. [default: true]
+
 	--***in-flight failures***
 	failure                       = false,   -- @ui checkbox group="Failures" label="Enable in-flight failures" help=Activates random aircraft failures. Works in SOLO; buggy in multiplayer. [default: false]
 	failureProbMax                = 5,       -- @ui numeric min=1 max=100 group="Failures" label="Failure probability (%)" help=Probability of a given failure occurring. [default: 5]

@@ -268,6 +268,31 @@ end
 
 --= = = = = = = =  = = = = = = = = = =  = = = = = = = = = =  ==  = = =
 -- Ce que ce fichier rend à ATO_FlightPlan.lua
+--Ravitaillement en vol : l'IA rejoint le ravitailleur le plus proche (tache DCS "Refueling", sans parametre).
+--stopTime : securite, les IA restent parfois accrochees au ravitailleur.
+local function Task_Refueling(tasks, label, stopTime)
+	return {
+		["enabled"] = true,
+		["auto"] = false,
+		["id"] = "ControlledTask",
+		["name"] = label,
+		["number"] = #tasks + 1,
+		["params"] =
+		{
+			["task"] =
+			{
+				["id"] = "Refueling",
+				["params"] = {},
+			},
+			["stopCondition"] =
+			{
+				["time"] = stopTime,
+			},
+		},
+	}
+end
+
+AtoFP.Task_Refueling = Task_Refueling
 AtoFP.Task_Option = Task_Option
 AtoFP.Task_Script = Task_Script
 AtoFP.Task_EngageAir = Task_EngageAir

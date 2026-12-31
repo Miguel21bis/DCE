@@ -3,7 +3,7 @@
 ------------------------------------------------------------------------------------------------------- 
 -- -- last modification: debug_k
 -- if not versionDCE then versionDCE = {} end
--- versionDCE["DC_Briefing.lua"] = "1.25.160"
+-- versionDCE["DC_Briefing.lua"] = "1.25.161"
 -- ------------------------------------------------------------------------------------------------------- 
 
 -- if Debug.debug then
@@ -1661,6 +1661,33 @@ for sideName, packs in pairs(ATO) do																		--iterate through sides in
 						end
 					end
 
+					--ravitaillement en vol impose (ATO_AirRefuel.lua)
+					local ownFlight = ATO[tempPlayer.side][tempPlayer.pack_n]
+					ownFlight = ownFlight and ownFlight[tempPlayer.role] and ownFlight[tempPlayer.role][tempPlayer.flight]
+					if ownFlight and ownFlight.airRefuel then
+						for _, wp in ipairs(ownFlight.route) do
+							if wp.id == "Refuel" then
+								s = s .. "\nAIR REFUELING (mandatory): Refuel waypoint at " .. FormatTime(camp.time + wp.eta, "hh:mm") .. ".\n"
+							end
+						end
+						local present = {}
+						for _, name in ipairs(ownFlight.airRefuel.tankers or {}) do present[name] = true end
+						local found = false
+						for _, pack in pairs(ATO[tempPlayer.side]) do
+							for _, roles in pairs(pack) do
+								for _, role in pairs(roles) do
+									if role.task == "Refueling" and present[role.groupName] then
+										found = true
+										s = s .. "Tanker " .. tostring(role.callsign) .. " (" .. tostring(role.type) .. "), " .. tostring(role.frequency) .. " MHz"
+										if role.tacan then s = s .. ", TACAN " .. role.tacan .. "Y" end
+										s = s .. "\n"
+									end
+								end
+							end
+						end
+						if not found then s = s .. "Warning: no compatible tanker is planned on station at that time.\n" end
+					end
+
 					-- for copy_vN, copyValue in pairs(copy_tanker_freq) do
 					-- 	if tonumber(copyValue.freq) == freqA  then
 					-- 		-- call = call .. ""..copyValue.callsign.." ("..copyValue.time..")"
@@ -1717,10 +1744,10 @@ for sideName, packs in pairs(ATO) do																		--iterate through sides in
 								end
 							elseif role[1] and role[1].task == "Refueling" then											--if first flight is tanker
 
-								if Data_divers[tempPlayer.type] and Data_divers[tempPlayer.type].refuellingReceptacleType then
+								if Data_divers[tempPlayer.type] and (Data_divers[tempPlayer.type].tanker_type or 0) > 0 then	--0 = pas d'AAR
 
-									if Data_divers[role[1].type] and Data_divers[role[1].type].refuellingType and
-										Data_divers[role[1].type].refuellingType == Data_divers[tempPlayer.type].refuellingReceptacleType then
+									if Data_divers[role[1].type] and Data_divers[role[1].type].tanker_type and
+										Data_divers[role[1].type].tanker_type == Data_divers[tempPlayer.type].tanker_type then
 
 										for fr = 1 , #role do
 											local timeIn, timeOut, trackAlt = StationWindow(role[fr].route)
