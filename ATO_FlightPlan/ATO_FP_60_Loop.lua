@@ -66,6 +66,8 @@ local getTankerTACAN = AtoFP.getTankerTACAN
 local Task_Service = AtoFP.Task_Service
 local Task_Orbit = AtoFP.Task_Orbit
 local Task_Refueling = AtoFP.Task_Refueling
+local Task_FollowTanker = AtoFP.Task_FollowTanker
+local Task_RefuelingPlain = AtoFP.Task_RefuelingPlain
 --ravitaillement en vol : choix des vols et waypoint "Refuel", avant la boucle du plan de vol (voir Debug\AirRefuel.log)
 Include("ATO_AirRefuel.lua")
 local Task_Option = AtoFP.Task_Option
@@ -2073,7 +2075,24 @@ end
 -- Rend : speed
 --= = = = = = = =  = = = = = = = = = =  = = = = = = = = = =  ==  = = =
 -- Ravitaillement en vol (waypoint "Refuel" ajoute par ATO_AirRefuel.lua) : taches des vols IA.
--- Refuel : orbite d'attente, ravitaillement autorise, tache Refueling. Join : ravitaillement a nouveau interdit, orbite jusqu'a l'ETA.
+-- Refuel : orbite d'attente, ravitaillement autorise, suivi du ravitailleur, tache Refueling.
+-- Join : ravitaillement a nouveau interdit, orbite jusqu'a l'ETA.
+
+local followTanker = true		--false : ancien comportement (tache Refueling seule, avec heure d'arret)
+local followBack = 70			--m derriere le ravitailleur (x0,7 = environ 100 m en echelon gauche)
+local followLeft = 70			--m a gauche
+
+local aarTankerIds = {}			--nom du groupe ravitailleur -> groupId, quand il est cree
+local aarWaiting = {}			--nom du groupe ravitailleur -> taches Follow creees avant lui
+
+local function airRefuelLog(msg)
+	local logFile = io.open("Debug/AirRefuel.log", "a")
+	if logFile then
+		logFile:write(msg .. "\n")
+		logFile:close()
+	end
+end
+
 local function airRefuelTasks(flight, f, is_helicopter, w, waypoints)
 	local wp = flight[f].route[w]
 	if not flight[f].airRefuel or is_helicopter then return end
@@ -2091,7 +2110,16 @@ local function airRefuelTasks(flight, f, is_helicopter, w, waypoints)
 		local tasks = waypoints[w]["task"]["params"]["tasks"]
 		table.insert(tasks, Task_Orbit(tasks, "orbit (Refuel)", waypoints[w]["alt"], "Circle", waypoints[w]["speed"], wp.eta + 180))
 		table.insert(tasks, Task_Option(tasks, "BINGO RTB: ravito autorise (Refuel)", 6, true))
-		table.insert(tasks, Task_Refueling(tasks, "Refueling", wp.eta + wp.refuelStop + 300))
+		if followTanker and wp.tankerName then
+			--drapeaux, commande et groupId sont completes a l'insertion du groupe (finishAirRefuel)
+			local slot = wp.followSlot or 1			--2 ou 3 : un autre vol IA suit le meme ravitailleur
+			flight[f].airRefuel.tankerName = wp.tankerName
+			table.insert(tasks, Task_FollowTanker(tasks, "AAR follow", 0,
+				{ x = -followBack * slot, y = 0, z = -followLeft * slot }, "", ""))
+			table.insert(tasks, Task_RefuelingPlain(tasks, "AAR refueling"))
+		else
+			table.insert(tasks, Task_Refueling(tasks, "Refueling", wp.eta + wp.refuelStop + 300))
+		end
 
 	elseif wp.id == "Join" then
 		waypoints[w]["ETA_locked"] = false				--la duree du ravitaillement varie : l'orbite cale l'heure
@@ -5931,6 +5959,61 @@ local function refuelStopFix(res, flight, f, sideName, isHumain, waypoints)
 	end
 end
 
+--= = = = = = = =  = = = = = = = = = =  = = = = = = = = = =  ==  = = =
+-- Ravitaillement IA, a l'insertion d'un groupe : le groupId du groupe et l'index des waypoints sont alors definitifs.
+-- Ravitailleur : memorise son groupId. Receveur : ajoute la commande de controle du ravitailleur et les drapeaux.
+-- Ravitailleur jamais cree : son drapeau n'est pas leve, DCS ignore le Follow et execute Refueling.
+local function finishAirRefuel(flight, f, group)
+	local atoFlight = flight[f]
+
+	if atoFlight.task == "Refueling" then
+		aarTankerIds[group.name] = group.groupId
+		for _, waiting in ipairs(aarWaiting[group.name] or {}) do
+			waiting.params.groupId = group.groupId
+			airRefuelLog("SUIVI " .. waiting.receiver .. " -> " .. group.name .. " (groupId " .. group.groupId .. ")")
+		end
+		aarWaiting[group.name] = nil
+		return
+	end
+
+	local tankerName = atoFlight.airRefuel and atoFlight.airRefuel.tankerName
+	if not tankerName then return end
+
+	for index, point in ipairs(group.route.points) do
+		local tasks = point.task and point.task.params and point.task.params.tasks or {}
+		local followAt
+		for n, task in ipairs(tasks) do
+			if task.name == "AAR follow" then followAt = n end
+		end
+
+		if followAt then
+			local follow = tasks[followAt].params
+			local suffix = group.groupId .. "_" .. index
+			local tankerFlag = "DCE_TKOK_" .. suffix
+			follow.condition.userFlag = tankerFlag
+			follow.stopCondition.userFlag = "DCE_AAR_" .. suffix
+
+			local command = "local g = Group.getByName(" .. quote(tankerName) .. ") " ..
+				"local u = g and g:isExist() and g:getUnit(1) " ..
+				"if u and u:isExist() and u:inAir() then trigger.action.setUserFlag(" .. quote(tankerFlag) .. ", true) " ..
+				"else env.info(" .. quote("DCE_AAR ravitailleur absent, suivi ignore : " .. tankerName .. " | " .. group.name) .. ") end"
+
+			--la commande passe en premier sur le waypoint, puis on renumerote
+			table.insert(tasks, 1, Task_Script(tasks, command, "AAR tanker check"))
+			for n, task in ipairs(tasks) do task.number = n end
+
+			local tankerId = aarTankerIds[tankerName]
+			if tankerId then
+				follow.task.params.groupId = tankerId
+				airRefuelLog("SUIVI " .. group.name .. " -> " .. tankerName .. " (groupId " .. tankerId .. ")")
+			else
+				aarWaiting[tankerName] = aarWaiting[tankerName] or {}
+				table.insert(aarWaiting[tankerName], { params = follow.task.params, receiver = group.name })
+			end
+		end
+	end
+end
+
 -- Export vers ATO_FlightPlan.lua (dans l'ordre d'exécution)
 AtoFP.PrepBaseAndModules = PrepBaseAndModules
 AtoFP.PrepParking = PrepParking
@@ -5957,10 +6040,11 @@ AtoFP.FlightInterceptAwacs = FlightInterceptAwacs
 AtoFP.FlightPedroSar = FlightPedroSar
 AtoFP.FlightStartAndCallsign = FlightStartAndCallsign
 AtoFP.FlightRecovery = FlightRecovery
-AtoFP.FlightInsertInMission = function(...)											-- hélicos : Custom_Altitude sur wp1 + journal ; option 35 (formation) ; puis insertion d'origine
+AtoFP.FlightInsertInMission = function(...)											-- ravitaillement IA (finishAirRefuel) ; hélicos : Custom_Altitude sur wp1 + journal ; option 35 (formation) ; puis insertion d'origine
 	HeliFinish(...)
 	local flight, f, p, sideName, group, groupName, groupRTB, isHumain = ...
 	AddFormationSwapOption(flight, f, group, isHumain)
+	finishAirRefuel(flight, f, group)
 	return FlightInsertInMission(...)
 end
 AtoFP.FlightTriggersAndDebug = FlightTriggersAndDebug

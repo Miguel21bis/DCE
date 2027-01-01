@@ -25,6 +25,7 @@ local MAX_DETOUR_AI = 200000	--m : detour maximum accepte pour un vol IA
 local TANKER_MARGIN = 300		--s : le ravitailleur doit etre en station dans cette marge
 
 local lines = {}
+local followers = {}	--nom du ravitailleur -> creneaux {from, to} des vols IA qui vont le suivre
 
 local function refuelLog(msg)
 	lines[#lines + 1] = tostring(msg)
@@ -136,7 +137,9 @@ local function computePlan(flight, tanker)
 	local delta = wp.eta - GetDistance(prevWp, wp) / speed - (prevWp.eta or 0)	--negatif : on decolle plus tot
 	local detour = GetDistance(prevWp, wp) + GetDistance(wp, nextWp) - GetDistance(prevWp, nextWp)
 
-	return { flight = flight, index = index, wp = wp, delta = delta, detour = detour, takeOff = (route[1].eta or 0) + delta }
+	local segment = string.format("entre %s et %s (%d km)", tostring(prevWp.id), tostring(nextWp.id), math.floor(GetDistance(prevWp, nextWp) / 1000))
+
+	return { flight = flight, index = index, wp = wp, delta = delta, detour = detour, takeOff = (route[1].eta or 0) + delta, segment = segment }
 end
 
 local function onStation(tanker, arrival)
@@ -175,7 +178,7 @@ local function nearestInfo(flight, kind, tankers)
 	if not best then return "" end
 	return string.format(" | le plus proche : %s, detour %d km, en station de T+%d a T+%d s, vol attendu vers T+%d s",
 		tostring(tanker.groupName), math.floor(best.detour / 1000), math.floor(tanker.from), math.floor(tanker.to),
-		math.floor(best.wp.eta + math.max(0, -best.takeOff)))
+		math.floor(best.wp.eta + math.max(0, -best.takeOff)))..", "..best.segment
 end
 
 local function shiftPack(pack, shift)
@@ -210,6 +213,39 @@ local function applyPlan(plan)
 	if human and human.tgt_wp and human.tgt_wp >= plan.index then human.tgt_wp = human.tgt_wp + 1 end
 end
 
+--ravitailleurs presents a l'heure, le meilleur en premier : celui qui reste tout le ravitaillement, sinon le plus longtemps
+--(evite de designer un ravitailleur qui rentre pendant la releve)
+local function presentTankers(plan, tankers, arrival)
+	local list = {}
+	for _, tanker in ipairs(tankers) do
+		if tanker.kind == plan.tanker.kind and tanker.target_name == plan.tanker.target_name and onStation(tanker, arrival) then
+			table.insert(list, tanker)
+		end
+	end
+	local finish = arrival + plan.wp.refuelStop
+	table.sort(list, function(a, b)
+		local wholeA, wholeB = a.to >= finish, b.to >= finish
+		if wholeA ~= wholeB then return wholeA end
+		if a.to ~= b.to then return a.to > b.to end
+		return tostring(a.groupName) < tostring(b.groupName)
+	end)
+	local names = {}
+	for _, tanker in ipairs(list) do table.insert(names, tanker.groupName) end
+	return names
+end
+
+--place derriere le ravitailleur : 1, puis 2 et 3 si d'autres vols IA le suivent en meme temps
+--(3 au maximum : DCE_Refuel.lua demande de rester a moins de 300 m)
+local function followSlot(tankerName, from, to)
+	followers[tankerName] = followers[tankerName] or {}
+	local slot = 1
+	for _, other in ipairs(followers[tankerName]) do
+		if from < other.to and to > other.from then slot = slot + 1 end
+	end
+	table.insert(followers[tankerName], { from = from, to = to })
+	return math.min(slot, 3)
+end
+
 --applique les plans d'un package, retarde le package si besoin, puis note les ravitailleurs presents
 local function commitPack(pack, plans, shift, tankers)
 	for _, plan in ipairs(plans) do applyPlan(plan) end
@@ -219,23 +255,21 @@ local function commitPack(pack, plans, shift, tankers)
 	end
 	for _, plan in ipairs(plans) do
 		local arrival = plan.wp.eta	--le retard du package est deja inclus (shiftPack)
-		local present = {}
-		for _, tanker in ipairs(tankers) do
-			if tanker.kind == plan.tanker.kind and tanker.target_name == plan.tanker.target_name and onStation(tanker, arrival) then
-				table.insert(present, tanker.groupName)
-			end
-		end
+		local present = presentTankers(plan, tankers, arrival)
 		plan.flight.airRefuel.tankers = present
 		--plan.wp est la table inseree dans la route : FP_60 lit ces champs
 		for _, wp in ipairs(plan.flight.route) do
 			if wp.id == "Refuel" then
 				wp.tankerOk = #present > 0
 				wp.tankerName = present[1]
+				if present[1] and not isHuman(plan.flight) then
+					wp.followSlot = followSlot(present[1], wp.eta, wp.eta + wp.refuelStop)
+				end
 				arrival = wp.eta
 			end
 		end
-		refuelLog(string.format("RAVITAILLEMENT %s | arrivee T+%d s | arret %d s | detour %d km | %s",
-			label(plan.flight), math.floor(arrival), plan.wp.refuelStop, math.floor(plan.detour / 1000),
+		refuelLog(string.format("RAVITAILLEMENT %s | arrivee T+%d s | arret %d s | detour %d km | %s | %s",
+			label(plan.flight), math.floor(arrival), plan.wp.refuelStop, math.floor(plan.detour / 1000), plan.segment,
 			#present > 0 and ("ravitailleur "..table.concat(present, ", ")) or "ATTENTION : aucun ravitailleur en station a cette heure"))
 	end
 end
@@ -345,7 +379,7 @@ if maxPack > 0 or forcePlayer then
 	refuelLog("--- "..os.date("%Y-%m-%d %H:%M:%S").." | airRefuel_AI_maxPack = "..maxPack.." | airRefuel_player = "..tostring(forcePlayer))
 	local dataVersion = versionDCE and versionDCE["UTIL_Data.lua"]
 	refuelLog("UTIL_Data.lua charge : version "..tostring(dataVersion))
-	if tankerType("KC-135") == 0 then
+	if Data_divers["KC-135"] and tankerType("KC-135") == 0 then	--absent si aucun KC-135 dans la campagne (CleanDataDivers)
 		refuelLog("ATTENTION : le KC-135 n'a pas de tanker_type -> UTIL_Data.lua trop ancien (1.15.96 minimum)")
 	end
 	local ok, err = pcall(function()

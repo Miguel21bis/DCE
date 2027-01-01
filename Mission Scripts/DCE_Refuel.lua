@@ -4,6 +4,10 @@
 -- A charger APRES DCE_Util_Common, DCE_CustomTasksScript et DCE_Altitude.
 -- Aucun autre fichier n'est modifie : retirer celui-ci suffit a revenir en arriere.
 -- Dependances : Deepcopy, LastInjectFlightPlan, SatusGroupAircraft, campL, Custom_Altitude.
+--
+-- Ravitaillement EN VOL des avions IA (partie DCE_AAR, en fin de fichier) :
+-- la mission pose "Follow tanker" (arret sur le flag DCE_AAR_...) puis "Refueling" ; ici on leve le flag quand
+-- le vol est en place et que la place derriere le tanker est libre (un vol a la fois par tanker).
 -------------------------------------------------------------------------------------------------------
 
 local REFUEL_ON    = true	-- false : fichier sans effet
@@ -32,6 +36,13 @@ end
 
 local function log(txt)
 	if LOG_ON and campL and campL.debug then env.info("DCE_REFUEL " .. tostring(txt)) end
+end
+
+-- chrono d'une fonction (temps processeur) ; timer.getTime() n'avance pas pendant une fonction
+local function perf(label, f)
+	local t0 = os and os.clock and os.clock()
+	f()
+	if t0 then env.info(string.format("DCE_PERF DCE_Refuel %s : %.1f ms", label, (os.clock() - t0) * 1000)) end
 end
 
 local function dist(x1, y1, x2, y2)
@@ -647,7 +658,7 @@ end
 -------------------------------------------------------------------------------------------------------
 if REFUEL_ON then
 	local ok, err = pcall(function()
-		readMission()
+		perf("lecture helicos", readMission)
 		if not next(groups) then
 			log("aucun helico IA avec escale dans cette mission")
 			return
@@ -661,6 +672,323 @@ if REFUEL_ON then
 		timer.scheduleFunction(tick, nil, timer.getTime() + PERIOD)
 	end)
 	if not ok then logErr("demarrage : " .. tostring(err)) end
+end
+
+-------------------------------------------------------------------------------------------------------
+-- RAVITAILLEMENT EN VOL (avions IA) : fin du Follow par flag, aucun plan de vol n'est injecte
+-------------------------------------------------------------------------------------------------------
+local aarOn          = true			-- false : les flags ne sont plus leves (le Follow ne s'arrete alors jamais)
+local aarPrefix      = "DCE_AAR_"	-- debut du nom des flags poses par ScriptsMod
+local aarPeriod      = 5			-- s : surveillance
+local aarDistWpt     = 10000		-- m : la surveillance ne commence qu'a l'approche du waypoint de ravitaillement
+local aarDistJoin    = 350			-- m : chef de vol "en place" (le 3e vol en attente est a 300 m)
+local aarDistNear    = 20000		-- m : a partir de cette distance, le delai maximum court
+local aarTimeBase    = 300			-- s : delai maximum = base
+local aarTimePlane   = 240			-- s : + par avion (le vol et ceux qui passent avant lui)
+local aarBack        = 300			-- m : couloir surveille, derriere le tanker seulement
+local aarSide        = 40			-- m : demi-largeur du couloir
+local aarHeight      = 60			-- m : demi-hauteur du couloir
+local aarFreeTime    = 30			-- s : le couloir doit rester vide
+local aarDistGone    = 3000			-- m : un avion plus loin a fini avec ce tanker
+local aarMinAgl      = 1500			-- m sol : tanker plus bas apres avoir ete haut = il rentre
+
+local aarGroups = {}	-- [nom du groupe receveur] = { list = passages dans l'ordre, n = passage en cours }
+local aarActive = {}	-- [nom du groupe libere] = { tanker, units, size, limit } : il ravitaille
+local aarTankers = {}	-- [nom du tanker] = { seen, high }
+
+local function aarLog(txt)
+	if LOG_ON and campL and campL.debug then env.info("DCE_AAR " .. tostring(txt)) end
+end
+
+-- premiere unite vivante d'un groupe, ou nil
+local function aarLeader(name)
+	local grp = Group.getByName(name)
+	if not grp or not grp:isExist() then return nil end
+	for _, u in ipairs(grp:getUnits()) do
+		if u and u:isExist() and u:isActive() then return u end
+	end
+	return nil
+end
+
+local function aarReadMission()
+	local nameById, planes = {}, {}
+	for sideName, side in pairs(env.mission.coalition) do
+		if (sideName == "blue" or sideName == "red") and side.country then
+			for _, country in pairs(side.country) do
+				if country.plane and country.plane.group then
+					for _, grp in pairs(country.plane.group) do
+						if grp.groupId then nameById[grp.groupId] = grp.name end
+						planes[#planes + 1] = grp
+					end
+				end
+			end
+		end
+	end
+
+	for _, grp in ipairs(planes) do
+		local human = false
+		for _, unit in ipairs(grp.units or {}) do
+			if unit.skill == "Client" or unit.skill == "Player" then human = true end
+		end
+
+		local list = {}
+		local points = grp.route and grp.route.points or {}
+		for i = 1, #points do
+			for _, t in pairs(tasksOf(points[i]) or {}) do
+				local prm = type(t) == "table" and t.id == "ControlledTask" and t.params
+				local flag = prm and prm.stopCondition and prm.stopCondition.userFlag
+				local follow = prm and prm.task and prm.task.id == "Follow" and prm.task.params
+				if follow and type(flag) == "string" and string.sub(flag, 1, #aarPrefix) == aarPrefix then
+					local tanker = nameById[follow.groupId]
+					if not tanker then
+						logErr("AAR " .. tostring(grp.name) .. " : tanker inconnu, groupId " .. tostring(follow.groupId))
+					end
+					-- tanker inconnu : le flag sera leve a la premiere surveillance
+					list[#list + 1] = { flag = flag, tanker = tanker, x = points[i].x, y = points[i].y }
+				end
+			end
+		end
+
+		if #list > 0 then
+			if human then
+				aarLog(grp.name .. " : groupe avec joueur, ignore")
+			else
+				aarGroups[grp.name] = { list = list, n = 1 }
+				aarLog(grp.name .. " : " .. #list .. " ravitaillement(s) suivi(s)")
+			end
+		end
+	end
+end
+
+-- nombre d'avions vivants du groupe
+local function aarSize(name)
+	local grp = Group.getByName(name)
+	if not grp or not grp:isExist() then return 0 end
+	local n = 0
+	for _, u in ipairs(grp:getUnits()) do
+		if u and u:isExist() then n = n + 1 end
+	end
+	return n
+end
+
+local function aarDist3(a, b)
+	return math.sqrt((a.x - b.x) ^ 2 + (a.y - b.y) ^ 2 + (a.z - b.z) ^ 2)
+end
+
+-- leve le flag du passage en cours ; occupy = le vol part ravitailler, les suivants l'attendent
+local function aarRaise(name, g, pass, why, occupy)
+	trigger.action.setUserFlag(pass.flag, true)
+	aarLog(string.format("%s | flag %s leve (%s) | tanker = %s | t = %.0f", name, pass.flag, why,
+		tostring(pass.tanker), timer.getTime()))
+	g.n = g.n + 1
+	g.leave = pass		-- passage suivant : il faut d'abord avoir quitte ce waypoint
+
+	local grp = occupy and Group.getByName(name)
+	if not grp then return end
+	local units, size = {}, 0
+	for _, u in ipairs(grp:getUnits()) do
+		if u and u:isExist() then
+			units[u:getName()] = { done = false }
+			size = size + 1
+		end
+	end
+	aarActive[name] = { tanker = pass.tanker, units = units, size = size,
+		limit = timer.getTime() + aarTimeBase + aarTimePlane * size }
+end
+
+-- un vol libere a fini : chaque avion vivant a decroche ou est parti (ou delai depasse)
+local function aarUpdateActive()
+	for name, act in pairs(aarActive) do
+		local tanker = aarLeader(act.tanker)
+		local busy = false
+		if tanker and timer.getTime() < act.limit then
+			local t = tanker:getPoint()
+			for uName, st in pairs(act.units) do
+				local u = Unit.getByName(uName)
+				if not st.done and u and u:isExist() then
+					if aarDist3(u:getPoint(), t) > aarDistGone then st.done = true else busy = true end
+				end
+			end
+		end
+		if not busy then
+			aarActive[name] = nil
+			local how = " | ravitaillement termine avec "
+			if timer.getTime() >= act.limit then how = " | delai depasse, fin de ravitaillement non constatee avec " end
+			aarLog(name .. how .. tostring(act.tanker))
+		end
+	end
+end
+
+-- personne derriere le tanker (ni a gauche ni a droite : seul le couloir arriere compte)
+local function aarCorridorFree(tanker, ownName)
+	local v = tanker:getVelocity()
+	local speed = math.sqrt(v.x * v.x + v.z * v.z)
+	if speed < 1 then return false end
+	local fx, fz = v.x / speed, v.z / speed
+	local t = tanker:getPoint()
+	local tankerName = tanker:getName()
+	for _, grp in ipairs(coalition.getGroups(tanker:getCoalition(), Group.Category.AIRPLANE) or {}) do
+		if grp:isExist() and grp:getName() ~= ownName then
+			for _, u in ipairs(grp:getUnits()) do
+				if u and u:isExist() and u:getName() ~= tankerName then
+					local p = u:getPoint()
+					local dx, dz = p.x - t.x, p.z - t.z
+					local along = dx * fx + dz * fz
+					local side = dz * fx - dx * fz
+					if along < 0 and along > -aarBack and math.abs(side) <= aarSide and math.abs(p.y - t.y) <= aarHeight then
+						return false
+					end
+				end
+			end
+		end
+	end
+	return true
+end
+
+-- avions qui passent avant ce vol sur le meme tanker, et le vol est-il le premier de la file
+local function aarQueue(name, pass)
+	local ahead, first = 0, true
+	for _, act in pairs(aarActive) do
+		if act.tanker == pass.tanker then ahead, first = ahead + act.size, false end
+	end
+	for other, g in pairs(aarGroups) do
+		local p = g.list[g.n]
+		if other ~= name and p and p.tanker == pass.tanker and p.inPlace
+			and (not pass.arrival or p.arrival < pass.arrival or (p.arrival == pass.arrival and other < name)) then
+			ahead = ahead + aarSize(other)
+			if pass.inPlace then first = false end
+		end
+	end
+	return ahead, first
+end
+
+local function aarCheck(name, g)
+	local pass = g.list[g.n]
+	if not pass then
+		aarGroups[name] = nil
+		return
+	end
+	if not pass.tanker then
+		aarRaise(name, g, pass, "tanker inconnu")
+		return
+	end
+	pass.inPlace = false
+
+	local leader = aarLeader(name)
+	if not leader or not leader:inAir() then return end
+	local a = leader:getPoint()
+
+	if g.leave then
+		if dist(a.x, a.z, g.leave.x, g.leave.y) <= aarDistWpt then return end
+		g.leave = nil
+	end
+
+	-- avant le waypoint de ravitaillement, le Follow n'a pas commence : on ne leve rien
+	if not pass.armedAt then
+		if dist(a.x, a.z, pass.x, pass.y) > aarDistWpt then return end
+		pass.armedAt = timer.getTime()
+	end
+
+	local now = timer.getTime()
+	local size = aarSize(name)
+	local state = aarTankers[pass.tanker]
+	if not state then
+		state = {}
+		aarTankers[pass.tanker] = state
+	end
+
+	local tanker = aarLeader(pass.tanker)
+	if not tanker then
+		-- deja vu puis disparu : detruit. Jamais vu : pas encore apparu, on attend (avec le delai maximum)
+		if state.seen then
+			aarRaise(name, g, pass, "tanker disparu")
+		elseif now - pass.armedAt > aarTimeBase + aarTimePlane * size then
+			aarRaise(name, g, pass, "tanker absent")
+		end
+		return
+	end
+	state.seen = true
+
+	local b = tanker:getPoint()
+	local agl = b.y - land.getHeight({ x = b.x, y = b.z })
+	if tanker:inAir() and agl >= aarMinAgl then
+		state.high = true
+	elseif state.high then
+		aarRaise(name, g, pass, "tanker pose ou en descente")
+		return
+	end
+
+	local d = aarDist3(a, b)
+	if d <= aarDistNear and not pass.nearSince then pass.nearSince = now end
+
+	if d <= aarDistJoin then
+		pass.inPlace = true
+		pass.arrival = pass.arrival or now
+	end
+
+	local ahead, first = aarQueue(name, pass)
+	pass.ahead = math.max(pass.ahead or 0, ahead)	-- le delai ne raccourcit pas quand la file avance
+
+	if pass.inPlace and first and aarCorridorFree(tanker, name) then
+		pass.freeSince = pass.freeSince or now
+		if now - pass.freeSince >= aarFreeTime then
+			aarRaise(name, g, pass, string.format("place libre, a %.0f m", d), true)
+			return
+		end
+	else
+		pass.freeSince = nil
+	end
+
+	if pass.nearSince and now - pass.nearSince > aarTimeBase + aarTimePlane * (size + pass.ahead) then
+		aarRaise(name, g, pass, string.format("delai maximum, a %.0f m", d), true)
+	end
+end
+
+local function aarTick()
+	local okA, errA = pcall(aarUpdateActive)
+	if not okA then
+		logErr("AAR suivi : " .. tostring(errA))
+		aarActive = {}
+	end
+	for name, g in pairs(aarGroups) do
+		local ok, err = pcall(aarCheck, name, g)
+		if not ok then
+			logErr("AAR " .. name .. " : " .. tostring(err))
+			-- en cas d'erreur on libere le vol plutot que de le laisser suivre
+			for i = g.n, #g.list do pcall(trigger.action.setUserFlag, g.list[i].flag, true) end
+			aarGroups[name] = nil
+		end
+	end
+	if not next(aarGroups) and not next(aarActive) then return nil end
+	return timer.getTime() + aarPeriod
+end
+
+-- contact / decrochage des avions d'un vol libere
+local eventHandlerAar = {}
+function eventHandlerAar:onEvent(event)
+	if not event then return end
+	local stop = event.id == world.event.S_EVENT_REFUELING_STOP
+	if not stop and event.id ~= world.event.S_EVENT_REFUELING then return end
+	local ok, err = pcall(function()
+		local uName = event.initiator:getName()
+		for _, act in pairs(aarActive) do
+			if act.units[uName] then act.units[uName].done = stop end
+		end
+	end)
+	if not ok then logErr("AAR event : " .. tostring(err)) end
+end
+
+if aarOn then
+	local ok, err = pcall(function()
+		perf("lecture avions (AAR)", aarReadMission)
+		if not next(aarGroups) then
+			aarLog("aucun ravitaillement avec Follow dans cette mission")
+			return
+		end
+		world.addEventHandler(eventHandlerAar)
+		timer.scheduleFunction(aarTick, nil, timer.getTime() + aarPeriod)
+	end)
+	if not ok then logErr("AAR demarrage : " .. tostring(err)) end
 end
 
 env.info("DCE_REFUEL END OF LOADING")

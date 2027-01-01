@@ -292,6 +292,54 @@ local function Task_Refueling(tasks, label, stopTime)
 	}
 end
 
+--Suivi du ravitailleur avant la tache "Refueling" (l'IA s'en approche, DCE_Refuel.lua leve stopFlag).
+--startFlag : la tache est ignoree si ce drapeau n'est pas leve quand l'IA l'atteint (ravitailleur absent).
+--pos : x devant, y haut, z droite (m), par rapport au ravitailleur.
+local function Task_FollowTanker(tasks, label, groupId, pos, startFlag, stopFlag)
+	return {
+		["enabled"] = true,
+		["auto"] = false,
+		["id"] = "ControlledTask",
+		["name"] = label,
+		["number"] = #tasks + 1,
+		["params"] =
+		{
+			["task"] =
+			{
+				["id"] = "Follow",
+				["params"] =
+				{
+					["groupId"] = groupId,
+					["pos"] = pos,
+					["lastWptIndexFlag"] = false,
+				},
+			},
+			["condition"] =
+			{
+				["userFlag"] = startFlag,
+			},
+			["stopCondition"] =
+			{
+				["userFlag"] = stopFlag,
+			},
+		},
+	}
+end
+
+--Tache "Refueling" seule, sans condition d'arret (a la suite de Task_FollowTanker).
+local function Task_RefuelingPlain(tasks, label)
+	return {
+		["enabled"] = true,
+		["auto"] = false,
+		["id"] = "Refueling",
+		["name"] = label,
+		["number"] = #tasks + 1,
+		["params"] = {},
+	}
+end
+
+AtoFP.Task_FollowTanker = Task_FollowTanker
+AtoFP.Task_RefuelingPlain = Task_RefuelingPlain
 AtoFP.Task_Refueling = Task_Refueling
 AtoFP.Task_Option = Task_Option
 AtoFP.Task_Script = Task_Script
